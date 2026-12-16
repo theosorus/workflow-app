@@ -163,14 +163,6 @@ func verifyExecution(runtime: RuntimeSettings, storage: URL, output: URL, size: 
 
 @MainActor
 private extension FeedbackHost {
-    func replaceFocusedText(_ text: String) async throws {
-        try await wait("le champ à corriger") { self.window.firstResponder is NSTextView }
-        guard let editor = window.firstResponder as? NSTextView else {
-            throw StudioError("Le contrôle actif n’est pas un éditeur de texte.")
-        }
-        editor.insertText(text, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
-    }
-
     func pressReturn(_ modifiers: NSEvent.ModifierFlags = []) throws {
         guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
                                            timestamp: ProcessInfo.processInfo.systemUptime,

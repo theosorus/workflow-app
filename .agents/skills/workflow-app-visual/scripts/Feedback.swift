@@ -466,6 +466,9 @@ struct Feedback {
             if enabled("graph") {
                 runs.append(await verifyGraph(runtime: runtime, storage: work, output: output, size: size))
             }
+            if enabled("history") {
+                runs.append(await verifyHistory(runtime: runtime, storage: work, output: output, size: size))
+            }
             if enabled("execution") {
                 runs.append(await verifyExecution(runtime: fixture, storage: work, output: output, size: size))
                 for action in LiveScenario.allCases {

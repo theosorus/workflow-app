@@ -5,30 +5,6 @@ import SwiftUI
 #endif
 
 @MainActor
-private extension FeedbackHost {
-    func menu(containing title: String) -> NSPopUpButton? {
-        func find(_ view: NSView) -> NSPopUpButton? {
-            if let menu = view as? NSPopUpButton, menu.itemTitles.contains(title), !menu.isHiddenOrHasHiddenAncestor {
-                return menu
-            }
-            for child in view.subviews {
-                if let menu = find(child) { return menu }
-            }
-            return nil
-        }
-        return find(view)
-    }
-
-    func choose(_ value: String, inMenuContaining key: String) throws {
-        guard let popup = menu(containing: key), popup.itemTitles.contains(value), popup.isEnabled else {
-            throw StudioError("Le sélecteur de « \(key) » ne propose pas « \(value) ».")
-        }
-        guard let menu = popup.menu else { throw StudioError("Menu natif absent.") }
-        menu.performActionForItem(at: popup.indexOfItem(withTitle: value))
-    }
-}
-
-@MainActor
 func verifyAgentRouting(runtime: RuntimeSettings, storage: URL, output: URL) async -> FeedbackRun {
     let trace = FeedbackTrace(output: output, relativeOutput: "agent-routing", size: "1200x780")
     let studio = Studio(storage: storage.appendingPathComponent("agent-routing", isDirectory: true))

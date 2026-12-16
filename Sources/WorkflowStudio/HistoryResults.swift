@@ -1,0 +1,196 @@
+import SwiftUI
+
+struct HistoryResults: View {
+    let studio: Studio
+    let run: HistoryRun
+    let snapshot: RunInspection
+    @State private var expandedCalls: Set<String> = []
+    @State private var lastExpanded: String?
+
+    private var receipt: RunReceipt? { studio.historyBrowser.receipt }
+    private var latest: RunInspection.Generation? { snapshot.generations.last }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            results.onChange(of: lastExpanded) {
+                if let id = lastExpanded { proxy.scrollTo(id) }
+            }
+        }
+    }
+
+    private var results: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 15) {
+                overview
+                warnings
+                if let result = receipt?.result {
+                    ResultCard(title: "Résultat du workflow", value: result, target: "history.copy-result")
+                } else if studio.displayedStatus(for: run) == "completed" {
+                    Text(receipt == nil ? "Aucun bilan local pour cette exécution. Les réponses disponibles figurent dans le journal."
+                                         : "Le script s’est terminé sans renvoyer de valeur.")
+                        .font(.system(size: 12)).foregroundStyle(Palette.muted).lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack {
+                    SectionCaption(text: "Appels du journal")
+                    Text(snapshot.replayEntries.count.formatted()).font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Palette.muted)
+                    Spacer()
+                }
+                .padding(.top, 5)
+                if snapshot.replayEntries.isEmpty {
+                    Text("Aucun appel d’agent enregistré.").font(.system(size: 13)).foregroundStyle(Palette.muted)
+                } else {
+                    ForEach(snapshot.replayEntries) { entry in call(entry).id(entry.id) }
+                }
+                if snapshot.generations.count > 1 {
+                    DisclosureGroup("Exécution initiale et reprises") {
+                        VStack(spacing: 10) {
+                            ForEach(snapshot.generations.reversed(), id: \.generation) { item in
+                                HStack {
+                                    Text(generationName(item.generation)).fontWeight(.semibold)
+                                    Text("\(item.started) \(item.started == 1 ? "lancé" : "lancés") · \(item.reused) \(item.reused == 1 ? "réutilisé" : "réutilisés")")
+                                        .foregroundStyle(Palette.muted)
+                                    Spacer()
+                                    StatusMark(status: item.unconfirmed == true ? "unconfirmed" : item.status ?? "incomplete")
+                                }
+                            }
+                        }.padding(.top, 11)
+                    }
+                    .font(.system(size: 12)).padding(12)
+                    .background(Palette.panel, in: RoundedRectangle(cornerRadius: 10))
+                }
+                reference
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(18)
+        }
+    }
+
+    private var overview: some View {
+        let started = latest?.started ?? run.started ?? 0
+        let reused = latest?.reused ?? run.reused ?? 0
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 17) {
+                RunMetric(name: started == 1 ? "Appel lancé" : "Appels lancés", value: "\(started)", icon: "play", tint: Palette.sky)
+                if reused > 0 {
+                    RunMetric(name: reused == 1 ? "Réutilisé" : "Réutilisés", value: "\(reused)",
+                              icon: "arrow.counterclockwise", tint: Palette.sky)
+                }
+                if let time = receipt?.durationMs {
+                    RunMetric(name: "Durée", value: runDuration(time), icon: "timer")
+                }
+            }
+            if let receipt, receipt.input > 0 || receipt.output > 0 {
+                HStack(spacing: 17) {
+                    RunMetric(name: "Jetons d’entrée", value: receipt.input.formatted())
+                    RunMetric(name: "Jetons de sortie", value: receipt.output.formatted())
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var warnings: some View {
+        if studio.displayedStatus(for: run) == "running" {
+            RunNotice(message: "Exécution en cours. Ouvre le suivi pour voir les dernières réponses.",
+                      icon: "waveform", tint: Palette.sky)
+        } else if run.status == "unconfirmed" || latest?.unconfirmed == true {
+            RunNotice(message: "L’arrêt n’a pas été confirmé. Vérifie les effets possibles sur les fichiers avant de reprendre.")
+        } else if run.status == "incomplete" || (run.unfinishedWriters ?? 0) > 0 {
+            RunNotice(message: "Le journal est incomplet. Vérifie si des agents ont encore des modifications en cours avant de reprendre.")
+        } else if run.status == "aborted" {
+            RunNotice(message: "L’exécution a été arrêtée. Les appels déjà terminés restent disponibles.", icon: "stop.circle")
+        } else if let error = receipt?.error {
+            RunNotice(message: error, icon: "xmark.circle.fill", tint: Palette.rose)
+        }
+        if snapshot.incompleteTail { RunNotice(message: "Les dernières lignes du journal sont incomplètes.") }
+        if let message = studio.historyBrowser.receiptError { RunNotice(message: message) }
+        if let receipt {
+            ForEach(Array((receipt.warnings + receipt.permissions).enumerated()), id: \.offset) { warning in
+                RunNotice(message: warning.element)
+            }
+        }
+        if !studio.canResume(run) {
+            if let path = studio.library.previousRuns?[run.id]?.path {
+                RunNotice(message: "Rouvre le fichier d’origine depuis la bibliothèque pour pouvoir reprendre.\n\(path)",
+                          icon: "doc.badge.ellipsis")
+            } else {
+                RunNotice(message: "Les paramètres de lancement d’origine ne sont pas disponibles sur ce Mac.",
+                          icon: "info.circle", tint: Palette.muted)
+            }
+        }
+    }
+
+    private func call(_ entry: RunInspection.Entry) -> some View {
+        let expanded = expandedCalls.contains(entry.id)
+        let old = latest.map { entry.generation < $0.generation } == true
+        let executor = Harness(rawValue: entry.executor)?.title ?? entry.executor
+        let requested = entry.requestedExecutor.map { "\(Harness(rawValue: $0)?.title ?? $0) demandé" }
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                if expanded {
+                    expandedCalls.remove(entry.id)
+                    lastExpanded = nil
+                } else {
+                    expandedCalls.insert(entry.id)
+                    lastExpanded = entry.id
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 11, weight: .bold)).frame(width: 14)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(entry.label).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.ink)
+                            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        Text([executor, requested, old ? generationName(entry.generation) : nil, entry.slot].compactMap { $0 }.joined(separator: " · "))
+                            .font(.system(size: 11)).foregroundStyle(Palette.muted).lineLimit(1).truncationMode(.middle)
+                    }
+                    Spacer(minLength: 4)
+                    StatusMark(status: entry.status)
+                }
+                .padding(12)
+            }
+            .buttonStyle(StudioPlainButton(selected: expanded))
+            .accessibilityValue(expanded ? "Déplié" : "Replié")
+            .feedbackTarget("history.agent." + entry.id)
+            if expanded {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let value = entry.value?.formatted {
+                        ResultCard(title: "Réponse de l’agent", value: value, target: "history.copy-agent." + entry.id, accent: Palette.sky)
+                    }
+                    if let message = entry.error?.description {
+                        RunNotice(message: message, icon: "xmark.circle", tint: Palette.rose)
+                    }
+                    let name = generationName(entry.generation)
+                    if let usage = entry.usage {
+                        Text("\(name) · \(usage.input.formatted()) jetons d’entrée · \(usage.output.formatted()) de sortie")
+                            .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                            .padding(.horizontal, 14)
+                    } else {
+                        Text(name).font(.system(size: 12)).foregroundStyle(Palette.muted).padding(.horizontal, 14)
+                    }
+                }
+                .padding(.bottom, 12)
+            }
+        }
+        .background(Palette.panel, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func generationName(_ generation: Int) -> String {
+        generation == 0 ? "Exécution initiale" : "Reprise \(generation)"
+    }
+
+    private var reference: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider().overlay(Palette.line)
+            Text([run.id, run.date.formatted(date: .long, time: .standard)].joined(separator: " · "))
+                .font(.system(size: 11)).foregroundStyle(Palette.muted).textSelection(.enabled)
+            if let file = studio.file(for: run), studio.canResume(run) {
+                Button { studio.select(file) } label: {
+                    Label("Ouvrir le workflow", systemImage: "arrow.up.right")
+                }
+                .buttonStyle(StudioButton()).feedbackTarget("history.open")
+                .help(file.path)
+            }
+        }
+    }
+}
