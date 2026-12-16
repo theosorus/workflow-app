@@ -455,6 +455,10 @@ struct Feedback {
 
         _ = NSApplication.shared
         NSApplication.shared.setActivationPolicy(.prohibited)
+        // Optional isolated integration. Never run it as part of the simulation suites.
+        if suite == "codex-local" {
+            return try await LocalCodexProof.run(runtime: runtime, storage: work, output: output, size: sizes[0], endpoint: arguments[5])
+        }
         var runs: [FeedbackRun] = []
         let fixture = RuntimeSettings(cli: arguments[5])
         for size in sizes {

@@ -34,3 +34,18 @@ Le test joue le parcours à 940 × 570 et 1200 × 780 points. Il actionne les bo
 Il ouvre aussi les réglages de deux workflows avec le même catalogue simulé. Il coche puis enregistre un modèle pour le premier, vérifie que la simulation reste active et que le second garde sa propre sélection. Le sélecteur de modèle du Builder est testé séparément avec ce catalogue, et le modèle est retrouvé en revenant à la conversation.
 
 La commande affiche le chemin de `feedback.json`, qui associe résultat attendu, résultat observé et PNG à chaque étape. Un échec donne un code de sortie non nul. Choisis une seule taille avec `--size 940x570`. La simulation et la bibliothèque temporaire sont les mêmes que pour les captures. Les options `--output` et `--` pour SwiftPM sont aussi disponibles.
+
+## Tester le parcours Codex sans compte
+
+```sh
+scripts/local-codex.sh
+scripts/local-codex.sh --size 1200x780
+```
+
+Ce test facultatif reste séparé de `feedback.sh`. Prévois macOS avec `sandbox-exec`, un binaire natif `codex` dans le `PATH` et Node.js avec zstd installé hors de `/Users`. Le pilote a été testé avec Codex 0.172.0 et Node.js 26.6.0.
+
+Le pilote utilise les vues SwiftUI, le vrai moteur `dw` et le binaire Codex dans une bibliothèque et un dossier personnel temporaires. Un serveur HTTP sur `127.0.0.1` fournit le catalogue et trois réponses déterministes. Un second port local doit être inaccessible avant le démarrage de Codex. La configuration Codex par défaut pointe vers un chemin que le serveur refuse. Seul le profil choisi dans l’app peut réussir.
+
+Le parcours teste le profil, le modèle, les réponses cliquables, l’ajout de Codex dans le script, la sélection du projet, les écarts de permissions et la reprise après rechargement de la bibliothèque. Il contrôle que la reprise ne demande aucune nouvelle génération. Les feuilles et le sélecteur sont montés dans la fenêtre de test transparente. Les réponses et les comptes de jetons sont fictifs. L’essai ne mesure ni la qualité d’un modèle distant ni la validité d’un compte.
+
+La commande affiche le dossier sous `.build/visual/` contenant les captures, le script généré, les étapes dans `app.json` et le relevé des requêtes dans `proof.json`.

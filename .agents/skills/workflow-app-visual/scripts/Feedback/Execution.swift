@@ -6,7 +6,7 @@ import SwiftUI
 
 // Keep modal content in the transparent test window so no native sheet appears on the user's desktop.
 @MainActor
-private struct ExecutionSurface: View {
+struct ExecutionSurface: View {
     let studio: Studio
 
     var body: some View {
