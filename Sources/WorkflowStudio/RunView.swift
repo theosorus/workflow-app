@@ -227,13 +227,19 @@ struct RunView: View {
         }
         if run.status != "running" {
             HStack {
-                if run.harness == .fake, (studio.selectedFile?.launch?.harness ?? .fake) == .fake, !studio.running {
+                if run.status == "completed", run.harness == .fake, (studio.selectedFile?.launch?.harness ?? .fake) == .fake, !studio.running {
                     Button(action: studio.showWorkflowSettings) { Label("Choisir un modèle", systemImage: "cpu") }
                         .buttonStyle(StudioButton()).feedbackTarget("run.choose-model")
                 }
                 if run.status == "failed" || run.status == "partial" {
-                    Button { studio.showTab(.code) } label: { Label("Voir le script", systemImage: "chevron.left.forwardslash.chevron.right") }
-                        .buttonStyle(StudioButton()).feedbackTarget("run.script")
+                    Button {
+                        if let line = studio.runErrorLine { studio.revealAgentSource(line: line) }
+                        else { studio.showTab(.code) }
+                    } label: {
+                        Label(studio.runErrorLine.map { "Corriger à la ligne \($0)" } ?? "Voir le script",
+                              systemImage: "chevron.left.forwardslash.chevron.right")
+                    }
+                    .buttonStyle(StudioButton(prominent: studio.runErrorLine != nil)).feedbackTarget("run.script")
                 }
                 if run.id != nil {
                     Button { studio.loadHistory(focusing: run.id) } label: { Label("Voir dans l’historique", systemImage: "clock") }

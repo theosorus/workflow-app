@@ -5,7 +5,7 @@ import SwiftUI
 #endif
 
 @MainActor
-private extension FeedbackHost {
+extension FeedbackHost {
     var codeEditor: NSTextView? {
         func find(_ view: NSView) -> NSTextView? {
             if let editor = view as? NSTextView, !editor.isFieldEditor,

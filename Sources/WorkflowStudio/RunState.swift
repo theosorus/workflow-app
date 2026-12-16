@@ -60,6 +60,7 @@ struct LiveRun {
     var output = 0
     var result: String?
     var error: String?
+    var errorLine: Int?
     var diagnostics = ""
     var warnings: [String] = []
     var logs: [String] = []
@@ -100,7 +101,10 @@ struct LiveRun {
                 output = usage.output
                 finalUsage = true
             }
-            if let description = event.error?.description { error = description }
+            if let failure = event.error {
+                error = failure.description
+                errorLine = failure.issues?.compactMap(\.line).first { $0 > 0 }
+            }
             if event.type == "run.result" {
                 status = event.status ?? "failed"
                 result = event.result?.formatted

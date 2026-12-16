@@ -97,6 +97,14 @@ final class Studio {
     var liveRun: LiveRun?
     var liveRunPath: String?
     var visibleRun: LiveRun? { liveRunPath == selectedFile?.path ? liveRun : nil }
+    private var liveRunSource: String?
+
+    /// The location describes the exact bytes submitted, never a subsequent edit.
+    var runErrorLine: Int? {
+        guard let run = visibleRun, run.status == "failed", let line = run.errorLine,
+              let liveRunSource, fileIssue == nil, agentDrafts.isEmpty, source.utf8.elementsEqual(liveRunSource.utf8) else { return nil }
+        return line
+    }
     var liveAgentID: String? {
         didSet { if liveAgentID != oldValue { readLiveResultsIfNeeded() } }
     }
@@ -756,6 +764,7 @@ final class Studio {
         liveResultsError = nil
         runJob = job
         liveRunPath = file.path
+        liveRunSource = source
         liveRun = LiveRun(workflow: graph?.meta.name ?? file.title, harness: options.harness, budget: Int(options.budget))
         liveAgentID = nil
         stopping = false

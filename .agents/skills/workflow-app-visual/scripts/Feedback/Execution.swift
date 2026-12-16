@@ -316,6 +316,29 @@ func verifyLiveWorkflow(runtime: RuntimeSettings, storage: URL, output: URL,
                 try await wait("le détail de l’agent") { studio.liveAgentID == agent.id }
                 return "L’agent terminé est accessible."
             }
+            try await trace.record("corriger", expecting: "Le bilan permet de corriger la ligne précise dans le bon fichier", host: host) {
+                try await host.click("run.summary")
+                try await host.click("run.script")
+                let offset = (source as NSString).range(of: "if (!args").location
+                try await wait("le curseur de correction") {
+                    guard let editor = host.codeEditor else { return false }
+                    return host.window.firstResponder === editor && editor.selectedRange().location == offset &&
+                        studio.runErrorLine == 4 && host.isEnabled("script.error")
+                }
+                return "La ligne 4 du script est sélectionnée et le message reste visible."
+            }
+            try await trace.record("modifier", expecting: "Un correctif efface le repère périmé sans effacer le bilan", host: host) {
+                guard let editor = host.codeEditor else { throw StudioError("Éditeur absent.") }
+                editor.insertText("// ", replacementRange: editor.selectedRange())
+                editor.breakUndoCoalescing()
+                try await wait("la validation de la correction") {
+                    studio.dirty && !studio.analyzing && studio.runErrorLine == nil && !host.isEnabled("script.error")
+                }
+                guard studio.visibleRun?.status == "failed", studio.graph != nil, studio.save() else {
+                    throw StudioError("Le bilan précédent ou le nouveau script est introuvable.")
+                }
+                return "Le bilan précédent reste consultable et l’erreur ne marque plus le script corrigé."
+            }
         } else {
             try await trace.record("ouvrir-activite", expecting: "Cliquer sur un agent pendant une exécution ouvre son détail", host: host) {
                 try await wait("les premiers appels") { studio.running && studio.visibleRun?.agents.isEmpty == false }

@@ -132,8 +132,10 @@ struct WorkspaceView: View {
 
     private var code: some View {
         let documentID = studio.documentID
+        let line = studio.graphErrorLine ?? studio.runErrorLine
+        let failure = studio.graphError ?? (studio.runErrorLine != nil ? studio.visibleRun?.error : nil)
         return VStack(spacing: 0) {
-            if let error = studio.graphError {
+            if let error = failure {
                 HStack(spacing: 9) {
                     Image(systemName: "exclamationmark.triangle").accessibilityLabel("Erreur du script")
                     ViewThatFits(in: .horizontal) {
@@ -145,7 +147,7 @@ struct WorkspaceView: View {
                     .font(.system(size: 12, design: .monospaced))
                     .textSelection(.enabled)
                     Spacer(minLength: 0)
-                    if let line = studio.graphErrorLine {
+                    if let line {
                         Button("Ligne \(line)") { studio.revealAgentSource(line: line) }
                             .buttonStyle(StudioButton())
                             .feedbackTarget("script.error")
@@ -155,7 +157,7 @@ struct WorkspaceView: View {
                 .padding(.horizontal, 12).padding(.vertical, 8).background(Palette.amber.opacity(0.08))
             }
             JavaScriptEditor(text: Binding(get: { studio.source }, set: studio.edit), line: studio.editorLine,
-                             navigation: studio.editorNavigation, errorLine: studio.graphErrorLine,
+                             navigation: studio.editorNavigation, errorLine: line,
                              session: scriptSession, documentID: documentID,
                              graph: currentGraph, revealNode: { id in
                                  studio.revealNode(id)
