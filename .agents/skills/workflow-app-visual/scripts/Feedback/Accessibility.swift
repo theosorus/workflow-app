@@ -113,12 +113,37 @@ func verifyAccessibility(runtime: RuntimeSettings, storage: URL, output: URL, si
             guard !studio.dirty, before == input.string else { throw StudioError("Une tabulation a changé la consigne.") }
             return "Consigne intacte et aucun brouillon."
         }
-        try await trace.record("02b-recherche-js", expecting: "⌘F reste dans l’éditeur des options JavaScript", host: host) {
-            try await host.click("agent.section.javascript")
-            try await wait("les options JavaScript") { host.textArea("agent.raw") != nil }
-            guard let code = host.textArea("agent.raw"), host.window.makeFirstResponder(code) else {
-                throw StudioError("L’éditeur JavaScript est inaccessible.")
+        let details = "agent.section.details", access = "agent.section.access"
+        try await trace.record("02a-onglets", expecting: "Tab, → puis Entrée ouvrent les accès sans éditer le nom", host: host) {
+            try await host.click("agent.rename")
+            try await wait("le nom à modifier") { (host.window.firstResponder as? NSTextView)?.isFieldEditor == true }
+            // macOS keyboard navigation can include the pencil button before the inspector sections.
+            for _ in 0..<4 {
+                try host.window.key(48, "\t")
+                try await Task.sleep(for: .milliseconds(50))
+                if host.focused(details) { break }
             }
+            guard host.focused(details) else { throw StudioError("Tab ignore les onglets de l’inspecteur.") }
+            try host.window.key(124, "\u{f703}")
+            try await wait("le focus sur Accès") { host.focused(access) && host.element(details)?.isAccessibilitySelected?() == true }
+            try host.window.key(36, "\r")
+            try await wait("les accès") { host.element(access)?.isAccessibilitySelected?() == true }
+            guard !studio.dirty else { throw StudioError("Le nom de l’agent a changé.") }
+            return "Le contour indique le focus et le soulignement indique la section ouverte."
+        }
+        try await trace.record("02b-recherche-js", expecting: "Espace rouvre Agent et ⌘F reste dans l’éditeur JavaScript", host: host) {
+            try host.window.key(123, "\u{f702}")
+            try await wait("le focus sur Agent") { host.focused(details) }
+            try host.window.key(49, " ")
+            try await wait("le retour à la consigne") { host.isEnabled("agent.prompt") }
+            try host.window.key(123, "\u{f702}")
+            try await wait("le focus sur JavaScript") { host.focused("agent.section.javascript") }
+            try host.window.key(36, "\r")
+            try await wait("les options JavaScript") { host.textArea("agent.raw") != nil }
+            guard let code = host.textArea("agent.raw"), !studio.dirty else {
+                throw StudioError("Le script a changé ou l’éditeur est inaccessible.")
+            }
+            try await wait("le focus de l’éditeur JavaScript") { host.window.firstResponder === code }
             try host.window.key(3, "f", modifiers: .command)
             try await wait("la barre de recherche du code") {
                 code.enclosingScrollView?.isFindBarVisible == true && !host.isEnabled("graph.index.query")

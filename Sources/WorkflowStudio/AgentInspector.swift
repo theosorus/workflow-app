@@ -23,6 +23,7 @@ struct AgentInspector: View {
     @State private var expandedPrompt = false
     @State private var showPromptCode = false
     @FocusState private var editingPrompt: Bool
+    @FocusState private var focusedTab: Page?
 
     init(studio: Studio, node: GraphNode) {
         self.studio = studio
@@ -140,16 +141,18 @@ struct AgentInspector: View {
     }
 
     private func tabs(_ choices: [Page]) -> some View {
-        HStack(spacing: 3) {
+        let available = choices.filter { draft.rawOptions == nil || ($0 != .access && $0 != .options) }
+        let selected: Page = page == .schema ? .options : page
+        return HStack(spacing: 3) {
             ForEach(choices, id: \.self) { item in
-                let blocked = draft.rawOptions != nil && (item == .access || item == .options)
-                let active = page == item || (item == .options && page == .schema)
-                Button { page = item } label: {
+                let blocked = !available.contains(item)
+                StudioKeyButton { page = item } label: {
                     Text(item == .javascript && choices.count == 2 ? "JavaScript" : item.title)
                         .font(.system(size: 12, weight: .semibold)).lineLimit(1)
                         .frame(maxWidth: .infinity).frame(height: 28)
                 }
-                .studioTab(selected: active)
+                .studioTab(selected: item == selected)
+                .focused($focusedTab, equals: item)
                 .accessibilityLabel(item == .javascript ? "Options JavaScript" : item.title)
                 .help(blocked ? "Applique ou annule les options JavaScript pour retrouver les champs." :
                       item == .javascript ? "Modifier les options JavaScript" : item.title)
@@ -158,8 +161,16 @@ struct AgentInspector: View {
             }
         }
         .padding(3)
+        .onKeyPress(keys: [.leftArrow, .rightArrow]) { event in
+            guard event.modifiers.isDisjoint(with: [.command, .control, .option, .shift]),
+                  let focusedTab, let position = available.firstIndex(of: focusedTab) else { return .ignored }
+            let next = position + (event.key == .rightArrow ? 1 : -1)
+            self.focusedTab = available[(next + available.count) % available.count]
+            return .handled
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Réglages de l’agent")
+        .accessibilityHint("Flèches pour parcourir les onglets, Entrée pour ouvrir.")
         .background(Palette.background, in: RoundedRectangle(cornerRadius: 10))
         .padding(.horizontal, 12)
     }
