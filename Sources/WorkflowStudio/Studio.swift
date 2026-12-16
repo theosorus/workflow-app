@@ -50,6 +50,11 @@ final class Studio {
     private(set) var agentDrafts: [String: AgentDraft] = [:]
     var source = ""
     private var savedData = Data()
+    private let fileObserver = ScriptFileObserver()
+    private(set) var fileIssue: ScriptFileIssue?
+    private(set) var documentRevision = 0
+    var documentID: String? { selectedFile.map { "\($0.id)#\(documentRevision)" } }
+    var canLaunch: Bool { selectedFile != nil && graph != nil && !analyzing && !running && fileIssue == nil }
     var graph: WorkflowGraph?
     var graphError: String?
     var graphErrorLine: Int?
@@ -183,6 +188,7 @@ final class Studio {
 
     func select(_ file: WorkflowFile) {
         if selectedFile?.id == file.id {
+            refreshDocument()
             area = .workflow
             return
         }
@@ -195,8 +201,10 @@ final class Studio {
         let selected = selectedFile?.id == file.id
         if selected && !allowSwitch() { return }
         library.files.removeAll { $0.id == file.id }
-        if selected {
+        if library.selected == file.id {
             analysisTask?.cancel()
+            fileObserver.stop()
+            fileIssue = nil
             library.selected = nil
             agentDrafts.removeAll()
             savedData = Data()
@@ -209,7 +217,9 @@ final class Studio {
             analyzing = false
             nodeID = nil
             let previousArea = area
-            if let replacement = library.files.first { open(replacement) }
+            if let replacement = library.files.first(where: { FileManager.default.isReadableFile(atPath: $0.path) }) {
+                open(replacement)
+            }
             if previousArea != .workflow { area = previousArea }
             if selectedFile == nil && area == .workflow { showLibrary() }
         }
@@ -218,12 +228,14 @@ final class Studio {
 
     private func open(_ file: WorkflowFile) {
         do {
-            let data = try Data(contentsOf: file.url)
-            guard let text = String(data: data, encoding: .utf8) else { throw StudioError("Le fichier doit être encodé en UTF-8.") }
+            let document = try ScriptFile(at: file.url)
             library.selected = file.id
+            documentRevision += 1
             agentDrafts.removeAll()
-            savedData = data
-            source = text
+            savedData = document.data
+            source = document.text
+            fileIssue = nil
+            observe(file)
             graph = nil
             nodeID = nil
             graphError = nil
@@ -235,7 +247,74 @@ final class Studio {
             area = .workflow
             persist()
             analyze(immediate: true)
+        } catch let issue as ScriptFileIssue {
+            notice = issue.message(for: file)
         } catch { notice = error.localizedDescription }
+    }
+
+    private func observe(_ file: WorkflowFile) {
+        fileObserver.watch(file.url) { [weak self] in
+            guard let self, selectedFile?.id == file.id else { return }
+            refreshDocument()
+        }
+    }
+
+    func refreshDocument() {
+        guard let file = selectedFile else { return }
+        do {
+            let disk = try ScriptFile(at: file.url)
+            fileIssue = disk.data == savedData ? nil : .modified
+        } catch let issue as ScriptFileIssue {
+            fileIssue = issue
+        } catch {
+            fileIssue = .unreadable
+        }
+        if fileIssue != nil { pendingLaunch = nil }
+    }
+
+    func reloadDocument(discardingChanges: Bool = false) {
+        guard let file = selectedFile, !dirty || discardingChanges else { return }
+        let previousTab = tab
+        open(file)
+        tab = previousTab
+    }
+
+    @discardableResult
+    func saveCopy() -> Bool {
+        guard let file = selectedFile else { return false }
+        let panel = NSSavePanel()
+        panel.title = "Enregistrer le script dans un nouveau fichier"
+        panel.allowedContentTypes = [.javaScript]
+        panel.nameFieldStringValue = file.url.deletingPathExtension().lastPathComponent + "-copie.js"
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
+        return saveCopy(to: url)
+    }
+
+    @discardableResult
+    func saveCopy(to url: URL) -> Bool {
+        guard selectedFile != nil, applyAgentDrafts() else { return false }
+        do {
+            try Data(source.utf8).write(to: url, options: .withoutOverwriting)
+            remember(url)
+            return selectedFile?.path == url.standardizedFileURL.resolvingSymlinksInPath().path
+        } catch {
+            notice = "Impossible de créer « \(url.lastPathComponent) ». Choisis un nouveau nom dans un dossier accessible."
+            return false
+        }
+    }
+
+    func restoreDocument() {
+        guard fileIssue == .missing, let file = selectedFile, applyAgentDrafts() else { return }
+        do {
+            let data = Data(source.utf8)
+            try data.write(to: file.url, options: .withoutOverwriting)
+            savedData = data
+            fileIssue = nil
+            observe(file)
+        } catch {
+            refreshDocument()
+            notice = "Le script n’a pas pu être restauré. Enregistre une copie dans un dossier accessible."
+        }
     }
 
     func openScript() {
@@ -436,7 +515,8 @@ final class Studio {
     private func prepareLaunch(resuming run: HistoryRun?) {
         guard !running, !runSetup, let file = selectedFile else { return }
         pendingLaunch = nil
-        guard graphError == nil else {
+        refreshDocument()
+        guard graphError == nil, fileIssue == nil else {
             area = .workflow
             tab = .graph
             return
@@ -472,15 +552,18 @@ final class Studio {
     }
 
     func allowSwitch() -> Bool {
-        guard dirty else { return true }
+        guard selectedFile != nil else { return true }
+        refreshDocument()
+        guard dirty || fileIssue == .missing else { return true }
+        let saveElsewhere = fileIssue != nil
         let alert = NSAlert()
-        alert.messageText = "Enregistrer les modifications du script ?"
+        alert.messageText = saveElsewhere ? "Conserver une copie du script en mémoire ?" : "Enregistrer les modifications du script ?"
         alert.informativeText = selectedFile?.url.lastPathComponent ?? ""
-        alert.addButton(withTitle: "Enregistrer")
-        alert.addButton(withTitle: "Ignorer")
+        alert.addButton(withTitle: saveElsewhere ? "Enregistrer une copie…" : "Enregistrer")
+        alert.addButton(withTitle: "Fermer sans enregistrer")
         alert.addButton(withTitle: "Annuler")
         switch alert.runModal() {
-        case .alertFirstButtonReturn: return save()
+        case .alertFirstButtonReturn: return saveElsewhere ? saveCopy() : save()
         case .alertSecondButtonReturn: return true
         default: return false
         }
@@ -489,6 +572,11 @@ final class Studio {
     @discardableResult
     func save() -> Bool {
         guard let file = selectedFile else { return false }
+        refreshDocument()
+        guard fileIssue == nil else {
+            area = .workflow
+            return false
+        }
         guard dirty else { return true }
         guard applyAgentDrafts() else { return false }
         do {
@@ -508,9 +596,8 @@ final class Studio {
     }
 
     private func verifyDisk(_ file: WorkflowFile) throws {
-        if try Data(contentsOf: file.url) != savedData {
-            throw StudioError("Le fichier a été modifié dans une autre application. Rouvre-le pour charger sa version actuelle.")
-        }
+        refreshDocument()
+        if let issue = fileIssue { throw StudioError(issue.message(for: file)) }
     }
 
     func edit(_ source: String) {
@@ -584,7 +671,7 @@ final class Studio {
                 }
                 revision += 1
                 analyzing = false
-                if let request = pendingLaunch, request.path == file.path {
+                if let request = pendingLaunch, request.path == file.path, fileIssue == nil {
                     pendingLaunch = nil
                     resumeRun = request.resume
                     runSetup = true
@@ -641,6 +728,7 @@ final class Studio {
 
     func launch(_ configuration: LaunchOptions, acknowledgeUnconfirmed: Bool = false, simulateOnly: Bool = false) throws {
         guard !running, let file = selectedFile else { return }
+        try verifyDisk(file)
         guard graph != nil, !analyzing, agentDrafts.isEmpty else { throw StudioError("Applique les modifications et attends la validation du script avant le lancement.") }
         let savedOptions = configuration.migrated(using: profiles)
         var options = savedOptions

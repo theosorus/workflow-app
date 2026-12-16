@@ -500,7 +500,12 @@ struct LaunchSheet: View {
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 9) {
-            if let issue {
+            if let fileIssue = studio.fileIssue, !configureOnly {
+                Label(fileIssue.message(for: file), systemImage: "exclamationmark.triangle")
+                    .font(.system(size: 12)).foregroundStyle(Palette.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .feedbackTarget("workflow.setup.disk-issue")
+            } else if let issue {
                 problem(issue)
             } else if let failure {
                 Label(failure, systemImage: "exclamationmark.circle")
@@ -533,6 +538,7 @@ struct LaunchSheet: View {
                 if !configureOnly, resume == nil, !simulated {
                     Button("Simuler") { submit(simulateOnly: true) }
                         .buttonStyle(StudioButton())
+                        .disabled(studio.fileIssue != nil)
                         .feedbackTarget("workflow.setup.simulate")
                         .help("Tester une fois sans appel à un fournisseur et conserver le modèle par défaut")
                 }
@@ -546,7 +552,7 @@ struct LaunchSheet: View {
                 // Return in a search field or the JSON editor must never start a paid run.
                 .keyboardShortcut(.return, modifiers: .command)
                 .feedbackTarget("workflow.setup.submit")
-                .disabled(resume?.status == "unconfirmed" && !acknowledge)
+                .disabled((resume?.status == "unconfirmed" && !acknowledge) || (!configureOnly && studio.fileIssue != nil))
             }
         }
         .padding(.horizontal, 18).padding(.vertical, 13)

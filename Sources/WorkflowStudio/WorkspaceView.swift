@@ -7,6 +7,9 @@ struct WorkspaceView: View {
         VStack(spacing: 0) {
             toolbar
             Divider().overlay(Palette.line)
+            if let issue = studio.fileIssue {
+                DocumentIssueView(studio: studio, issue: issue)
+            }
             switch studio.tab {
             case .graph: graph
             case .code: code

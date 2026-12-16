@@ -25,6 +25,9 @@ struct StudioView: View {
         .background(Palette.background)
         .tint(Palette.accent)
         .preferredColorScheme(.dark)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            studio.refreshDocument()
+        }
         .onChange(of: studio.area == .workflow ? studio.library.selected : nil) {
             revealSelectedFile()
         }
@@ -109,7 +112,7 @@ struct StudioView: View {
                 }
                 title
                 Spacer(minLength: 4)
-                if studio.area == .workflow, studio.dirty {
+                if studio.area == .workflow, studio.dirty, studio.fileIssue == nil {
                     Button { studio.save() } label: {
                         Label("Enregistrer", systemImage: "square.and.arrow.down")
                     }
@@ -208,7 +211,7 @@ struct StudioView: View {
                     }
                     .buttonStyle(StudioButton(prominent: true))
                     .feedbackTarget("workflow.launch")
-                    .disabled(studio.graph == nil || studio.analyzing)
+                    .disabled(!studio.canLaunch)
                     .help(harness == .fake ? "Préparer une simulation sans fournisseur  ⌘R" : "Préparer l’exécution avec \(harness.title)  ⌘R")
                 }
             }

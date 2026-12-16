@@ -461,6 +461,9 @@ struct Feedback {
             if enabled("navigation") {
                 runs.append(await verifyNavigation(runtime: fixture, storage: work, output: output, size: size))
             }
+            if enabled("documents") {
+                runs.append(await verifyDocuments(runtime: runtime, storage: work, output: output, size: size))
+            }
             if enabled("builder") {
                 let scenario = IterationScenario(runtime: runtime, storage: work, output: output, size: size)
                 runs.append(await scenario.run())

@@ -21,7 +21,9 @@ struct WorkflowStudioApp: App {
                 Button("Ouvrir un script…") { studio.openScript() }.keyboardShortcut("o")
                 Button("Ouvrir le Builder") { studio.showBuilder() }.keyboardShortcut("b", modifiers: [.command, .shift])
                 Divider()
-                Button("Enregistrer") { studio.save() }.keyboardShortcut("s").disabled(!studio.dirty)
+                Button("Enregistrer") { studio.save() }.keyboardShortcut("s").disabled(!studio.dirty || studio.fileIssue != nil)
+                Button("Enregistrer une copie…") { studio.saveCopy() }.keyboardShortcut("s", modifiers: [.command, .shift])
+                    .disabled(studio.area != .workflow || studio.selectedFile == nil)
             }
             CommandGroup(replacing: .appSettings) {
                 Button("Connexions…") { studio.showConnections() }.keyboardShortcut(",")
@@ -39,7 +41,7 @@ struct WorkflowStudioApp: App {
                     Button("Modifier avec le Builder") { studio.showBuilder(usingCurrentScript: true) }
                         .disabled(studio.builder.busy)
                     Button("Préparer le lancement…") { studio.prepareLaunch() }
-                        .keyboardShortcut("r").disabled(studio.running || studio.graph == nil || studio.analyzing)
+                        .keyboardShortcut("r").disabled(!studio.canLaunch)
                 }
                 .disabled(studio.area != .workflow)
                 if studio.running {
