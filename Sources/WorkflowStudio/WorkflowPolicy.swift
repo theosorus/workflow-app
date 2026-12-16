@@ -1,5 +1,15 @@
 import Foundation
 
+struct LaunchIssue: LocalizedError {
+    enum Field: Equatable {
+        case directory, args, budget, concurrency, timeoutMs, models(Harness), connection(Harness), script
+    }
+
+    let field: Field
+    let message: String
+    var errorDescription: String? { message }
+}
+
 struct WorkflowHarness: Codable, Equatable {
     var providerID: UUID?
     var models: [String] = []
@@ -112,30 +122,96 @@ struct LaunchOptions: Codable, Equatable {
         return migrated
     }
 
+    private var limits: [(LaunchIssue.Field, String, String, String)] {
+        [
+            (.budget, "--budget", budget, "Le budget doit être un nombre entier de jetons supérieur à zéro."),
+            (.concurrency, "--concurrency", concurrency, "Le nombre d’agents simultanés doit être un entier supérieur à zéro."),
+            (.timeoutMs, "--timeout-ms", timeoutMs, "Le délai doit être compris entre 1 et 2 147 483 647 millisecondes.")
+        ]
+    }
+
+    var workingDirectory: String { NSString(string: directory).expandingTildeInPath }
+
+    /// Foundation accepts a comma before a closing bracket, unlike dw's JSON.parse.
+    private var hasTrailingComma: Bool {
+        var quoted = false, escaped = false, comma = false
+        for char in args.unicodeScalars {
+            if quoted {
+                if escaped { escaped = false }
+                else if char == "\\" { escaped = true }
+                else if char == "\"" { quoted = false }
+            } else if !char.properties.isWhitespace {
+                if comma && (char == "]" || char == "}") { return true }
+                quoted = char == "\""
+                comma = char == ","
+            }
+        }
+        return false
+    }
+
+    private var inputIssue: LaunchIssue? {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: workingDirectory, isDirectory: &isDirectory), isDirectory.boolValue else {
+            return LaunchIssue(field: .directory, message: "Choisis un dossier de travail existant.")
+        }
+        guard (try? JSONSerialization.jsonObject(with: Data(args.utf8), options: .fragmentsAllowed)) != nil,
+              !hasTrailingComma else {
+            return LaunchIssue(field: .args, message: "Les arguments doivent être du JSON valide. Utilise {} si tu n’as rien à transmettre.")
+        }
+        for (field, _, value, message) in limits where !value.trimmed.isEmpty {
+            let max = field == .timeoutMs ? 2_147_483_647 : 9_007_199_254_740_991
+            guard let number = Int(value.trimmed), (1...max).contains(number) else {
+                return LaunchIssue(field: field, message: message)
+            }
+        }
+        return nil
+    }
+
+    func validationIssue(profiles: HarnessProfiles, simulateOnly: Bool = false) -> LaunchIssue? {
+        if let issue = inputIssue { return issue }
+        guard harness != .fake, !simulateOnly else { return nil }
+        for executor in orderedHarnesses {
+            guard let rule = activeRules[executor], rule.effectiveModel != nil else {
+                return LaunchIssue(field: .models(executor), message: "Choisis au moins un modèle pour \(executor.title).")
+            }
+            if let id = rule.providerID, !profiles[executor].providers.contains(where: { $0.id == id }) {
+                return LaunchIssue(field: .connection(executor), message: "La connexion de \(executor.title) a été retirée. Choisis-en une autre.")
+            }
+        }
+        return nil
+    }
+
+    /// The static graph also contains conditional paths. A warning can guide
+    /// the user, but only the runtime knows which agents will actually run.
+    func routingWarning(in graph: WorkflowGraph?) -> LaunchIssue? {
+        guard harness != .fake, let graph else { return nil }
+        for node in graph.flattened {
+            guard let agent = node.agent else { continue }
+            let executor = agent.executor.flatMap(Harness.init(rawValue:)) ?? harness
+            guard let rule = activeRules[executor] else {
+                return LaunchIssue(field: .models(executor), message: "« \(node.title) » demande \(executor.title), désactivé pour ce workflow.")
+            }
+            if let model = agent.model, !rule.models.contains(model) {
+                return LaunchIssue(field: .models(executor), message: "« \(node.title) » demande \(model), hors des modèles autorisés de \(executor.title).")
+            }
+        }
+        return nil
+    }
+
     func command(for file: URL, journal: URL, resume: String? = nil, simulate: Bool? = nil,
                  acknowledgeUnconfirmed: Bool = false) throws -> [String] {
-        guard (try? JSONSerialization.jsonObject(with: Data(args.utf8), options: .fragmentsAllowed)) != nil else {
-            throw StudioError("Les arguments doivent être du JSON valide.")
-        }
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: directory, isDirectory: &isDirectory), isDirectory.boolValue else {
-            throw StudioError("Choisis un dossier de travail existant.")
-        }
+        if let inputIssue { throw inputIssue }
         if harness != .fake && activeRules[harness] == nil {
             throw StudioError("Sélectionne un harnais par défaut dans les réglages du workflow.")
         }
-        var arguments = (resume.map { ["resume", $0] } ?? ["run"]) + [file.path, "--cwd", directory, "--args=\(args)",
+        var arguments = (resume.map { ["resume", $0] } ?? ["run"]) + [file.path, "--cwd", workingDirectory, "--args=\(args)",
                          "--journal-dir", journal.path, "--format", "ndjson", "--fail-on-agent-error"]
         for harness in orderedHarnesses { arguments += ["--executor", harness.rawValue] }
         if simulate ?? (harness == .fake && resume == nil) { arguments.append("--simulate") }
         arguments += try WorkflowHarness.authorization(activeRules)
         if resume != nil && acknowledgeUnconfirmed { arguments.append("--acknowledge-unconfirmed") }
-        for (flag, value, message) in [
-            ("--budget", budget, "Le budget doit être un entier positif."),
-            ("--concurrency", concurrency, "Le nombre d’agents simultanés doit être un entier positif."),
-            ("--timeout-ms", timeoutMs, "La durée maximale doit être un entier positif en millisecondes.")
-        ] where !value.isEmpty {
-            guard let number = Int(value), number > 0, number <= 9_007_199_254_740_991 else { throw StudioError(message) }
+        for (_, flag, value, _) in limits where !value.trimmed.isEmpty {
+            guard let number = Int(value.trimmed) else { continue }
             arguments += [flag, String(number)]
         }
         return arguments

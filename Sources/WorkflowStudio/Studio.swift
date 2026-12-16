@@ -539,6 +539,7 @@ final class Studio {
 
     func rememberLaunch(_ options: LaunchOptions) throws {
         guard let file = selectedFile else { return }
+        if let issue = options.validationIssue(profiles: profiles, simulateOnly: true) { throw issue }
         storeLaunch(options.migrated(using: profiles), for: file)
     }
 
@@ -565,6 +566,7 @@ final class Studio {
         let savedOptions = configuration.migrated(using: profiles)
         var options = savedOptions
         if simulateOnly && resumeRun == nil { options.harness = .fake }
+        if let issue = options.validationIssue(profiles: profiles) { throw issue }
         if let resumeRun, let recorded = library.previousRuns?[resumeRun.id],
            (recorded.options.harness == .fake) != (options.harness == .fake) {
             throw StudioError("La reprise utilise le mode d’origine. Lance un nouveau run pour changer de mode.")

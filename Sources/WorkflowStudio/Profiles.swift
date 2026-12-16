@@ -385,6 +385,6 @@ private enum ProfileKeychain {
     }
 }
 
-private extension String {
+extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
 }

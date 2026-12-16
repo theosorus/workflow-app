@@ -8,6 +8,7 @@ struct Smoke {
             let runtime = URL(fileURLWithPath: CommandLine.arguments[1])
             try await checkStreaming()
             try checkUTF16()
+            try checkLaunchValidation()
             try await checkWorkflow(runtime)
             print("Flux NDJSON, connexions, catalogue, politiques par workflow, inspecteur, builder, simulation et reprise vérifiés.")
         } catch {
@@ -45,6 +46,41 @@ struct Smoke {
     private static func checkUTF16() throws {
         let span = SourceSpan(start: 9, end: 12, text: "é", insert: nil)
         try check(span.contents(in: "🌿 agent(\"é\")") == "\"é\"", "La plage JavaScript UTF-16 est incorrecte.")
+    }
+
+    private static func checkLaunchValidation() throws {
+        let root = FileManager.default.temporaryDirectory
+        let profiles = HarnessProfiles()
+        let cases: [(WritableKeyPath<LaunchOptions, String>, String, LaunchIssue.Field)] = [
+            (\.directory, root.appendingPathComponent(UUID().uuidString).path, .directory),
+            (\.args, "{", .args), (\.args, #"{"nom":"un",}"#, .args), (\.args, "[1, \n ]", .args),
+            (\.budget, "1.5", .budget), (\.concurrency, "0", .concurrency), (\.timeoutMs, "2147483648", .timeoutMs)
+        ]
+        for (key, text, field) in cases {
+            var options = LaunchOptions(directory: root.path)
+            options[keyPath: key] = text
+            try check(options.validationIssue(profiles: profiles, simulateOnly: true)?.field == field,
+                      "L’enregistrement n’a pas repéré un champ incorrect.")
+            do {
+                _ = try options.command(for: root, journal: root)
+                throw StudioError("Le lancement a accepté un champ incorrect.")
+            } catch let issue as LaunchIssue {
+                try check(issue.field == field, "Le lancement signale le mauvais champ.")
+            }
+        }
+        var options = LaunchOptions(directory: "~")
+        options.args = #"{"fragment":"\"fin,]","braces":",}","items":[1,2]}"#
+        options.concurrency = " 4 "
+        options.timeoutMs = "2147483647"
+        let command = try options.command(for: root, journal: root)
+        try check(command.contains("--args=\(options.args)") && command.contains(FileManager.default.homeDirectoryForCurrentUser.path)
+                  && command.contains("4"), "Les arguments valides ou le dossier personnel ont changé.")
+        options.harness = .codex
+        try check(options.validationIssue(profiles: profiles)?.field == .models(.codex), "Le modèle est absent.")
+        options.rules[.codex] = WorkflowHarness(providerID: UUID(), models: ["example"])
+        try check(options.validationIssue(profiles: profiles)?.field == .connection(.codex)
+                  && options.validationIssue(profiles: profiles, simulateOnly: true) == nil,
+                  "Une connexion absente doit bloquer uniquement le lancement réel.")
     }
 
     private static func checkWorkflow(_ cli: URL) async throws {
