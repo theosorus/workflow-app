@@ -147,9 +147,8 @@ struct AgentInspector: View {
                         .font(.system(size: 12, weight: .semibold)).lineLimit(1)
                         .frame(maxWidth: .infinity).frame(height: 28)
                 }
-                .buttonStyle(StudioPlainButton(selected: active))
+                .studioTab(selected: active)
                 .accessibilityLabel(item == .javascript ? "Options JavaScript" : item.title)
-                .accessibilityAddTraits(active ? .isSelected : [])
                 .help(blocked ? "Applique ou annule les options JavaScript pour retrouver les champs." :
                       item == .javascript ? "Modifier les options JavaScript" : item.title)
                 .feedbackTarget("agent.section.\(item.rawValue)")
@@ -157,6 +156,8 @@ struct AgentInspector: View {
             }
         }
         .padding(3)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Réglages de l’agent")
         .background(Palette.background, in: RoundedRectangle(cornerRadius: 10))
         .padding(.horizontal, 12)
     }
@@ -201,7 +202,7 @@ struct AgentInspector: View {
                 .font(.system(size: 11, weight: .medium))
             }
             HStack(spacing: 7) {
-                Button { studio.revealAgentSource(line: node.line) } label: {
+                StudioKeyButton { studio.revealAgentSource(line: node.line) } label: {
                     Label("Voir la ligne", systemImage: "chevron.left.forwardslash.chevron.right")
                 }
                 .buttonStyle(StudioButton())
@@ -310,7 +311,7 @@ struct AgentInspector: View {
                     .padding(7).frame(height: height)
                     .background(Palette.background, in: RoundedRectangle(cornerRadius: 8))
                     .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(editingPrompt ? Palette.accent : Palette.line).allowsHitTesting(false) }
-                    .accessibilityLabel("Consigne de l’agent")
+                    .studioProseField("Consigne de l’agent")
                     .feedbackTarget("agent.prompt")
             } else {
                 PromptPreview(agent: form.parameters.agent, source: studio.source, showCode: $showPromptCode)

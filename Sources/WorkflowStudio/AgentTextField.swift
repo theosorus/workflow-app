@@ -19,7 +19,9 @@ struct AgentTextField: NSViewRepresentable {
         input.font = field == .label ? .systemFont(ofSize: 14, weight: .semibold) : .monospacedSystemFont(ofSize: 12, weight: .regular)
         input.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         input.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        input.setAccessibilityLabel(field == .label ? "Nom de l’agent" : field.title)
+        let label = field == .label ? "Nom de l’agent" : field.title
+        input.setAccessibilityLabel(label)
+        input.cell?.setAccessibilityLabel(label)
         return input
     }
 

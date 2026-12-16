@@ -402,7 +402,7 @@ struct BuilderView: View {
                     .font(.system(size: welcome ? 15 : 13))
                     .scrollContentBackground(.hidden)
                     .focused($composing)
-                    .accessibilityLabel("Message au Builder")
+                    .studioProseField("Message au Builder")
                     .feedbackTarget("builder.input")
                     .id(builder.selectedID)
                 if builder.input.isEmpty {
@@ -462,7 +462,7 @@ struct BuilderView: View {
 
     private var modelButton: some View {
         let choice = builder.modelChoice
-        return Button { chooseModel = true } label: {
+        return StudioKeyButton { chooseModel = true } label: {
             HStack(spacing: 6) {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 6) {
