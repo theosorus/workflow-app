@@ -6,7 +6,7 @@ struct StudioError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-struct RuntimeSettings: Codable, Equatable {
+struct RuntimeSettings: Codable, Hashable {
     var cli = ""
     var node = ""
 }
@@ -31,20 +31,21 @@ struct RuntimeClient {
             let url = URL(fileURLWithPath: NSString(string: explicit).expandingTildeInPath)
             self.location = FileManager.default.isReadableFile(atPath: url.path) ? url : nil
         } else {
-            self.location = Self.find("dw", path: environment["PATH"]) ?? roots.lazy
+            self.location = roots.lazy
                 .flatMap { root in sequence(first: root.standardizedFileURL, next: Self.parent).prefix(8) }
                 .map { $0.appendingPathComponent("workflow-runtime/dist/cli.js") }
                 .first { FileManager.default.isReadableFile(atPath: $0.path) }
+                ?? Self.find("dw", path: environment["PATH"])
         }
     }
 
-    func start(_ arguments: [String]) throws -> RuntimeJob {
+    func start(_ arguments: [String], environment overrides: [String: String] = [:]) throws -> RuntimeJob {
         guard let location else {
             throw StudioError("Indique le chemin de dw ou de dist/cli.js dans les réglages du runtime.")
         }
 
         let process = Process()
-        process.environment = environment
+        process.environment = environment.merging(overrides) { _, override in override }
         process.standardInput = FileHandle.nullDevice
         if location.pathExtension == "js" || location.pathExtension == "mjs" || !settings.node.isEmpty {
             let node = settings.node.isEmpty
@@ -62,8 +63,8 @@ struct RuntimeClient {
         return try RuntimeJob(process: process)
     }
 
-    func json<T: Decodable>(_ type: T.Type, _ arguments: [String]) async throws -> T {
-        let job = try start(arguments + ["--format", "json"])
+    func json<T: Decodable>(_ type: T.Type, _ arguments: [String], environment: [String: String] = [:]) async throws -> T {
+        let job = try start(arguments + ["--format", "json"], environment: environment)
         return try await withTaskCancellationHandler {
             var output = Data()
             var diagnostics = ""
@@ -104,6 +105,24 @@ struct RuntimeClient {
         let parent = url.deletingLastPathComponent()
         return parent.path == url.path ? nil : parent
     }
+
+    func graph(of source: String, filename: String = "workflow.js") async throws -> WorkflowGraph {
+        try await withTemporaryFile(filename, contents: Data(source.utf8)) { path in
+            let graph = try await json(WorkflowGraph.self, ["graph", path.path])
+            guard graph.version == 1 else { throw StudioError("Cette version du graphe demande une mise à jour de l’application.") }
+            return graph
+        }
+    }
+}
+
+func withTemporaryFile<T>(_ name: String, contents: Data, use: (URL) async throws -> T) async throws -> T {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                            attributes: [.posixPermissions: 0o700])
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = directory.appendingPathComponent(name)
+    try contents.write(to: file)
+    return try await use(file)
 }
 
 final class RuntimeJob: @unchecked Sendable {
@@ -124,17 +143,21 @@ final class RuntimeJob: @unchecked Sendable {
         process.standardError = errors
         let (records, continuation) = AsyncStream<Record>.makeStream()
         self.records = records
+        let drains = DispatchGroup()
+        drains.enter()
+        process.terminationHandler = { _ in drains.leave() }
 
         do {
             try process.run()
         } catch {
+            process.terminationHandler = nil
+            drains.leave()
             continuation.finish()
             throw StudioError("Impossible de lancer dw. \(error.localizedDescription)")
         }
         try? output.fileHandleForWriting.close()
         try? errors.fileHandleForWriting.close()
 
-        let drains = DispatchGroup()
         DispatchQueue.global(qos: .userInitiated).async(group: drains) {
             var buffer = Data()
             Self.drain(output.fileHandleForReading) { bytes in
@@ -158,7 +181,6 @@ final class RuntimeJob: @unchecked Sendable {
             if !message.isEmpty { continuation.yield(.diagnostics(message)) }
         }
         drains.notify(queue: .global(qos: .utility)) {
-            process.waitUntilExit()
             continuation.yield(.exit(process.terminationStatus))
             continuation.finish()
         }

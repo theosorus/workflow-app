@@ -99,6 +99,13 @@ struct AgentSource: Decodable {
     let executor: String?
     let prompt: SourceSpan?
     let options: SourceSpan?
+    let objects: [String: AgentObjectSource]?
+}
+
+struct AgentObjectSource: Decodable {
+    let fields: [String: SourceSpan]
+    let appendAt: Int
+    let hasFields: Bool
 }
 
 struct SourceSpan: Decodable {
@@ -106,6 +113,7 @@ struct SourceSpan: Decodable {
     let end: Int
     let text: String?
     let insert: Bool?
+    var list: [String]? = nil
 
     func range(in source: String) -> NSRange? {
         guard start >= 0, end >= start, end <= source.utf16.count else { return nil }
@@ -121,6 +129,7 @@ struct SourceSpan: Decodable {
 struct WorkflowFile: Codable, Identifiable {
     let path: String
     var title: String
+    var launch: LaunchOptions? = nil
 
     var id: String { path }
     var url: URL { URL(fileURLWithPath: path) }
@@ -136,6 +145,7 @@ struct AgentCall: Decodable {
     let slot: String
     let label: String
     let executor: String
+    let requestedExecutor: String?
     let model: String?
     let phase: String?
 }
@@ -161,6 +171,7 @@ struct RunEvent: Decodable {
 
     let version: Int
     let type: String
+    let simulated: Bool?
     let runId: String?
     let call: AgentCall?
     let usage: RunUsage?
@@ -187,6 +198,7 @@ struct HistoryRun: Decodable, Identifiable {
     let runId: String
     let workflow: String?
     let status: String
+    let simulated: Bool?
     let updatedAt: Double
     let error: String?
 
@@ -223,57 +235,5 @@ enum Harness: String, CaseIterable, Identifiable, Codable {
         case .codex: "Codex"
         case .opencode: "OpenCode"
         }
-    }
-}
-
-struct LaunchOptions {
-    struct ModelPolicy: Encodable {
-        let enabled = true
-        let models: [String]
-        let defaultModel: String
-
-    }
-
-    var harness: Harness = .fake
-    var additionalHarnesses: Set<Harness> = []
-    var models: [Harness: String] = [:]
-    var args = "{}"
-    var budget = ""
-    var concurrency = ""
-    var directory: String
-
-    func command(for file: URL, journal: URL) throws -> [String] {
-        let data = Data(args.utf8)
-        guard (try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)) != nil else {
-            throw StudioError("Les arguments doivent être du JSON valide.")
-        }
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: directory, isDirectory: &isDirectory), isDirectory.boolValue else {
-            throw StudioError("Choisis un dossier de travail existant.")
-        }
-        let harnesses = [harness] + Harness.allCases.filter { $0 != harness && additionalHarnesses.contains($0) && $0 != .fake && harness != .fake }
-        var arguments = ["run", file.path, "--cwd", directory, "--args=\(args)", "--journal-dir", journal.path,
-                         "--format", "ndjson", "--fail-on-agent-error"]
-        for harness in harnesses { arguments += ["--executor", harness.rawValue] }
-        if harness != .fake {
-            var policies: [String: ModelPolicy] = [:]
-            for harness in harnesses {
-                let allowed = (models[harness] ?? "").split(separator: ",")
-                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-                guard let defaultModel = allowed.first else {
-                    throw StudioError("Indique au moins un modèle autorisé pour \(harness.title).")
-                }
-                policies[harness.rawValue] = ModelPolicy(models: allowed, defaultModel: defaultModel)
-            }
-            let data = try JSONEncoder().encode(["executors": policies])
-            arguments += ["--permissions", String(decoding: data, as: UTF8.self)]
-        }
-        for (flag, value) in [("--budget", budget), ("--concurrency", concurrency)] where !value.isEmpty {
-            guard let number = Int(value), number > 0, number <= 9_007_199_254_740_991 else {
-                throw StudioError(flag == "--budget" ? "Le budget doit être un entier positif." : "Le nombre d’agents simultanés doit être un entier positif.")
-            }
-            arguments += [flag, String(number)]
-        }
-        return arguments
     }
 }

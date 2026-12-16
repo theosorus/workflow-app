@@ -40,6 +40,9 @@ extension GraphNode {
 }
 
 private struct GraphLayout {
+    private static let rowGap: CGFloat = 17
+    private static let groupGap: CGFloat = 16
+
     struct Card: Identifiable {
         let node: GraphNode
         var frame: CGRect
@@ -70,8 +73,8 @@ private struct GraphLayout {
         for (index, block) in blocks.enumerated() {
             if index > 0 {
                 let center = layout.size.width / 2
-                layout.line(center, layout.size.height, center, layout.size.height + 22)
-                layout.size.height += 22
+                layout.line(center, layout.size.height, center, layout.size.height + rowGap)
+                layout.size.height += rowGap
             }
             layout.place(block, x: (layout.size.width - block.size.width) / 2, y: layout.size.height)
             layout.size.height += block.size.height
@@ -86,15 +89,26 @@ private struct GraphLayout {
         } else {
             children = sequence(node.children)
         }
-        let width: CGFloat = node.kind == .agent ? 212 : (node.line == 0 ? 116 : 172)
-        let height: CGFloat = node.kind == .agent ? 54 : (node.detail == nil ? 32 : 44)
+        let width: CGFloat
+        let height: CGFloat
+        switch node.kind {
+        case .agent:
+            width = 210
+            height = 58
+        case .lane:
+            width = 144
+            height = 28
+        default:
+            width = node.line == 0 ? 110 : 166
+            height = node.detail == nil ? 30 : 44
+        }
         let loopRoom: CGFloat = node.kind == .loop && children.size.height > 0 ? 56 : 0
         var layout = GraphLayout()
         layout.size = CGSize(width: max(width, children.size.width) + loopRoom, height: height)
         let center = layout.size.width / 2
         layout.cards.append(Card(node: node, frame: CGRect(x: center - width / 2, y: 0, width: width, height: height)))
         if children.size.height > 0 {
-            let top = height + 22
+            let top = height + groupGap
             layout.line(center, height, center, top)
             layout.place(children, x: center - children.size.width / 2, y: top)
             layout.size.height = top + children.size.height
@@ -114,9 +128,9 @@ private struct GraphLayout {
     private static func columns(_ blocks: [GraphLayout]) -> GraphLayout {
         var layout = GraphLayout()
         guard let tallest = blocks.map(\.size.height).max() else { return layout }
-        let gap: CGFloat = 24
-        let top: CGFloat = 18
-        let bottom = top + tallest + 18
+        let gap: CGFloat = 20
+        let top: CGFloat = 14
+        let bottom = top + tallest + 14
         let width = blocks.reduce(CGFloat.zero) { $0 + $1.size.width } + (CGFloat(blocks.count) - 1) * gap
         layout.size = CGSize(width: width, height: bottom + 8)
         layout.line(width / 2, 0, width / 2, 6)
@@ -148,55 +162,81 @@ private struct GraphLayout {
 struct WorkflowCanvas: View {
     let graph: WorkflowGraph
     @Binding var selection: String?
-    @State private var zoom: CGFloat = 0.92
+    @State private var manualZoom: CGFloat?
+
+    private let contentPadding: CGFloat = 12
+    private let minimumZoom: CGFloat = 0.45
+    private let maximumZoom: CGFloat = 1.50
 
     var body: some View {
         let layout = GraphLayout(nodes: graph.nodes)
         GeometryReader { viewport in
-            ScrollView([.horizontal, .vertical]) {
-                ZStack(alignment: .top) {
+            let fit = (viewport.size.width - 2 * contentPadding) / layout.size.width
+            let zoom = manualZoom ?? min(1, max(minimumZoom, fit))
+            VStack(spacing: 0) {
+                ScrollView([.horizontal, .vertical]) {
                     diagram(layout)
                         .scaleEffect(zoom, anchor: .top)
                         .frame(width: layout.size.width * zoom, height: layout.size.height * zoom, alignment: .top)
-                        .padding(.top, 34)
+                        .padding(.horizontal, contentPadding)
+                        .padding(.vertical, 20)
+                        .frame(minWidth: viewport.size.width, alignment: .top)
                 }
-                .frame(width: max(viewport.size.width, layout.size.width * zoom + 56),
-                       height: max(viewport.size.height, layout.size.height * zoom + 72))
+                .defaultScrollAnchor(UnitPoint(x: 0.5, y: 0))
+                .background { grid }
+                Divider().overlay(Palette.line)
+                zoomToolbar(zoom)
             }
-            .defaultScrollAnchor(UnitPoint(x: 0.5, y: 0))
-        }
-        .background {
-            Canvas { context, size in
-                var dots = Path()
-                for x in stride(from: CGFloat(10), to: size.width, by: 19) {
-                    for y in stride(from: CGFloat(10), to: size.height, by: 19) {
-                        dots.addEllipse(in: CGRect(x: x, y: y, width: 1.5, height: 1.5))
-                    }
-                }
-                context.fill(dots, with: .color(Palette.line.opacity(0.69)))
-            }
-            .accessibilityHidden(true)
         }
         .background(Palette.background)
-        .overlay(alignment: .bottomTrailing) {
-            HStack(spacing: 12) {
-                Button { zoom = max(0.5, zoom - 0.1) } label: { Image(systemName: "minus") }
-                    .accessibilityLabel("Réduire le graphe")
-                Button { zoom = 0.92 } label: {
-                    Text("\(Int((zoom * 100).rounded())) %").monospacedDigit().frame(width: 46)
+    }
+
+    private var grid: some View {
+        Canvas { context, size in
+            var dots = Path()
+            for x in stride(from: CGFloat(10), to: size.width, by: 19) {
+                for y in stride(from: CGFloat(10), to: size.height, by: 19) {
+                    dots.addEllipse(in: CGRect(x: x, y: y, width: 1.5, height: 1.5))
                 }
-                .accessibilityLabel("Réinitialiser le zoom")
-                Button { zoom = min(1.5, zoom + 0.1) } label: { Image(systemName: "plus") }
-                    .accessibilityLabel("Agrandir le graphe")
             }
-            .buttonStyle(.plain)
-            .font(.system(size: 12, weight: .medium))
-            .padding(.horizontal, 12)
-            .frame(height: 34)
-            .background(Palette.panel, in: RoundedRectangle(cornerRadius: 8))
-            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line) }
-            .padding(15)
+            context.fill(dots, with: .color(Palette.line.opacity(0.69)))
         }
+        .accessibilityHidden(true)
+    }
+
+    private func zoomToolbar(_ zoom: CGFloat) -> some View {
+        HStack(spacing: 10) {
+            Spacer(minLength: 0)
+            Button { manualZoom = nil } label: {
+                Label("Adapter", systemImage: "arrow.left.and.right")
+                    .foregroundStyle(manualZoom == nil ? Palette.mint : Palette.muted)
+            }
+            .help("Adapter le graphe à la largeur du panneau")
+            .accessibilityLabel("Adapter le graphe à la largeur")
+            Divider().overlay(Palette.line).frame(height: 14)
+            HStack(spacing: 8) {
+                Button { manualZoom = max(minimumZoom, zoom - 0.1) } label: {
+                    Image(systemName: "minus").frame(width: 20, height: 24).contentShape(Rectangle())
+                }
+                    .accessibilityLabel("Réduire le graphe")
+                    .disabled(zoom <= minimumZoom)
+                Text("\(Int((zoom * 100).rounded())) %")
+                    .monospacedDigit().foregroundStyle(Palette.muted).frame(minWidth: 45)
+                    .accessibilityLabel("Zoom \(Int((zoom * 100).rounded())) pour cent")
+                Button { manualZoom = min(maximumZoom, zoom + 0.1) } label: {
+                    Image(systemName: "plus").frame(width: 20, height: 24).contentShape(Rectangle())
+                }
+                    .accessibilityLabel("Agrandir le graphe")
+                    .disabled(zoom >= maximumZoom)
+            }
+            .padding(.horizontal, 12)
+            .background(Palette.card, in: RoundedRectangle(cornerRadius: 6))
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 34)
+        .background(Palette.panel)
+        .buttonStyle(.plain)
+        .font(.system(size: 11, weight: .medium))
     }
 
     private func diagram(_ layout: GraphLayout) -> some View {
@@ -219,6 +259,8 @@ struct WorkflowCanvas: View {
                     if node.line > 0 {
                         Button { selection = node.id } label: { cardContent(node) }
                             .buttonStyle(.plain)
+                            .help("\(node.title) · ligne \(node.line)")
+                            .accessibilityAddTraits(selection == node.id ? .isSelected : [])
                     } else {
                         cardContent(node)
                     }
@@ -233,6 +275,8 @@ struct WorkflowCanvas: View {
     private func cardContent(_ node: GraphNode) -> some View {
         let selected = node.id == selection
         let isAgent = node.kind == .agent
+        let harness = node.agent?.executor.map { Harness(rawValue: $0)?.title ?? $0 }
+        let agentDetails = [harness, node.agent?.model].compactMap { $0 }
         return HStack(spacing: isAgent ? 10 : 7) {
             Image(systemName: node.id == "entry" ? "arrow.down.to.line" : node.id == "exit" ? "checkmark.circle" : node.icon)
                 .font(.system(size: isAgent ? 14 : 11, weight: .semibold))
@@ -241,9 +285,9 @@ struct WorkflowCanvas: View {
                 .background(isAgent ? node.tint.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 7))
             VStack(alignment: .leading, spacing: 3) {
                 Text(node.title).font(.system(size: isAgent ? 13 : 12, weight: .semibold))
-                    .lineLimit(1)
-                if isAgent {
-                    Text(node.agent?.model ?? node.agent?.executor ?? "Agent")
+                    .lineLimit(isAgent ? 2 : 1)
+                if !agentDetails.isEmpty {
+                    Text(agentDetails.joined(separator: " · "))
                         .font(.system(size: 10)).foregroundStyle(Palette.muted).lineLimit(1)
                 } else if let detail = node.detail {
                     Text(detail).font(.system(size: 9)).foregroundStyle(Palette.muted).lineLimit(1)

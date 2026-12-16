@@ -9,7 +9,7 @@ struct Smoke {
             try await checkStreaming()
             try checkUTF16()
             try await checkWorkflow(runtime)
-            print("Flux NDJSON, édition du script, simulation et historique vérifiés.")
+            print("Flux NDJSON, connexions, catalogue, politiques par workflow, inspecteur, builder, simulation et reprise vérifiés.")
         } catch {
             FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
             exit(1)
@@ -52,6 +52,7 @@ struct Smoke {
         defer { try? FileManager.default.removeItem(at: storage) }
         let studio = Studio(storage: storage)
         studio.configure(RuntimeSettings(cli: cli.path, node: ""))
+        try await checkProfiles(storage)
 
         try await wait("analyse du script") { !studio.analyzing }
         guard let graph = studio.graph else { throw StudioError(studio.graphError ?? "Graphe absent.") }
@@ -60,7 +61,13 @@ struct Smoke {
               let span = agent.agent?.options else { throw StudioError("Options de l’agent absentes.") }
 
         let edited = "Révise le README avec attention 🌿."
-        studio.applyAgentEdits(node: agent, prompt: edited, options: span.contents(in: studio.source))
+        guard let source = agent.agent else { throw StudioError("Source de l’agent absente.") }
+        let parameters = AgentParameters(source: studio.source, agent: source)
+        let optionsText = try parameters.options(changes: [.label: "Relire 🌿", .deny: "write, bash", .skillNames: "[]",
+                                                          .executor: "claude-code", .model: "haiku-fixture"])
+        try check(optionsText != span.contents(in: studio.source), "L’inspecteur n’a pas modifié les options.")
+        try check(optionsText.contains("allow: [\"read\", \"glob\", \"grep\"]"), "La liste d’outils existante a été perdue.")
+        studio.applyAgentEdits(node: agent, prompt: edited, options: optionsText)
         try await wait("analyse après modification") { !studio.analyzing }
         try check(studio.dirty, "L’édition de l’agent n’a pas changé le script.")
         try check(studio.graph?.flattened.first { $0.id == agent.id }?.agent?.prompt?.text == edited,
@@ -74,8 +81,12 @@ struct Smoke {
         try check(!studio.dirty, "Le script est resté modifié après le lancement.")
         try check(studio.liveRun?.status == "completed", studio.liveRun?.error ?? "La simulation a échoué.")
         try check(studio.liveRun?.agents.count == 5, "Le nombre d’agents exécutés est incorrect.")
+        let simulatedCall = studio.liveRun?.agents.first { $0.call.label == "Relire 🌿" }?.call
+        try check(simulatedCall?.executor == "fake" && simulatedCall?.requestedExecutor == "claude-code"
+                  && simulatedCall?.model == "haiku-fixture", "La simulation a perdu le harnais ou le modèle demandé.")
         try check(studio.liveRun?.budget == 50, "Le budget configuré est absent.")
         try check(studio.liveRun?.result?.contains("Onboarding") == true, "Les arguments ne sont pas arrivés au script.")
+        try check(studio.selectedFile?.launch?.budget == "50", "Le budget du workflow n’a pas été mémorisé.")
         guard let file = studio.selectedFile else { throw StudioError("Script absent de la bibliothèque.") }
         let saved = try String(contentsOf: file.url, encoding: .utf8)
         try check(saved.contains(edited), "Le script enregistré est incorrect.")
@@ -87,6 +98,189 @@ struct Smoke {
         studio.inspect(entry)
         try await wait("lecture du journal") { studio.inspection != nil || studio.historyError != nil }
         try check(studio.inspection?.replayEntries.count == 5, studio.historyError ?? "Le journal est incomplet.")
+        studio.showResume(entry)
+        try studio.launch(options)
+        try await wait("reprise de la simulation") { !studio.running }
+        try check(studio.liveRun?.id == entry.id, "La reprise a démarré un nouveau run.")
+        try check(studio.liveRun?.agents.allSatisfy { $0.status == "cached" } == true, "La reprise n’a pas réutilisé ses appels.")
+        try await checkBuilder(studio)
+        try await checkCreation(runtime: cli, directory: storage.appendingPathComponent("creation", isDirectory: true))
+        try await checkCodexCreation(runtime: cli, directory: storage.appendingPathComponent("codex", isDirectory: true))
+    }
+
+    private static func checkProfiles(_ storage: URL) async throws {
+        var profiles = HarnessProfiles()
+        profiles[.opencode].enabled = true
+        profiles[.opencode].modelNames = "local/test, local/autre"
+        profiles[.opencode].defaultModel = "local/autre"
+        var provider = HarnessProvider()
+        provider.identifier = "local"
+        provider.baseURL = "http://127.0.0.1:1234/v1"
+        profiles[.opencode].providers = [provider]
+        profiles[.opencode].activeProviderID = provider.id
+        try profiles.save(to: storage)
+        let loaded = try HarnessProfiles.load(from: storage)
+        let legacy = Data("""
+        {"harness":"opencode","additionalHarnesses":[],"models":[],"args":"{}","budget":"","concurrency":"","timeoutMs":"","directory":\(JSONValue.literal(storage.path))}
+        """.utf8)
+        let former = try JSONDecoder().decode(LaunchOptions.self, from: legacy).migrated(using: loaded)
+        try check(former.rules[.opencode]?.effectiveModel == "local/autre" && former.rules[.opencode]?.providerID == provider.id,
+                  "La migration a perdu le modèle ou la connexion historiquement choisis.")
+        var first = LaunchOptions(directory: storage.path)
+        first.setEnabled(true, for: .opencode)
+        try check(first.harness == .fake, "Autoriser un harnais a déclenché le mode réel sans choisir le harnais de lancement.")
+        first.harness = .opencode
+        first.rules[.opencode] = WorkflowHarness(providerID: provider.id, models: ["local/test"])
+        var second = LaunchOptions(directory: storage.path)
+        second.setEnabled(true, for: .codex)
+        second.harness = .codex
+        second.rules[.codex] = WorkflowHarness(models: ["test-codex"])
+        let file = storage.appendingPathComponent("workflow.js")
+        let firstCommand = try first.command(for: file, journal: storage)
+        let secondCommand = try second.command(for: file, journal: storage)
+        try check(firstCommand.contains("opencode") && !firstCommand.contains("codex"), "Les harnais du premier workflow ont changé.")
+        try check(secondCommand.contains("codex") && !secondCommand.contains("opencode"), "Les harnais ont débordé d’un workflow à l’autre.")
+        let permissionJSON = firstCommand.drop { $0 != "--permissions" }.dropFirst().first ?? "{}"
+        let authorization = try JSONDecoder().decode([String: [String: TestPolicy]].self, from: Data(permissionJSON.utf8))
+        try check(authorization["executors"]?["opencode"]?.models == ["local/test"],
+                  "La politique de lancement a repris le catalogue global de la version précédente.")
+        let environment = try loaded.runtimeEnvironment(for: first.activeRules)
+        try check(environment["DW_HARNESS_CONFIG"]?.contains(provider.baseURL) == true, "La connexion du workflow est absente.")
+        try check(environment["DW_HARNESS_CONFIG"]?.contains("autre") == false, "Le runtime a reçu un modèle non autorisé.")
+        first.harness = .fake
+        let noEnvironment = try loaded.runtimeEnvironment(for: first.activeRules)
+        try check(noEnvironment.isEmpty, "Un profil réel a été transmis en simulation.")
+
+        let fixture = storage.appendingPathComponent("catalog.fixture.js")
+        try Data("""
+        const profile = JSON.parse(process.env.DW_HARNESS_CONFIG).executors.opencode;
+        if (process.argv[2] !== 'models' || profile.provider.baseURL !== 'http://127.0.0.1:1234/v1' || profile.provider.models) process.exit(1);
+        console.log(JSON.stringify({version:1,executor:'opencode',models:[{id:'local/test',name:'Test local'},{id:'local/autre'}]}));
+        """.utf8).write(to: fixture)
+        let catalog = ModelCatalog()
+        let settings = RuntimeSettings(cli: fixture.path)
+        let key = ModelCatalog.Key(harness: .opencode, providerID: provider.id, revision: loaded.revision, runtime: settings)
+        catalog.load(key, runtime: RuntimeClient(settings: settings), profiles: loaded)
+        try await wait("catalogue du fournisseur") { catalog.state(for: key) != .loading }
+        try check(catalog.model("local/test", for: key)?.title == "Test local", "L’app n’a pas lu les modèles découverts.")
+    }
+
+    private struct TestPolicy: Decodable {
+        let models: [String]
+    }
+
+    private static func checkBuilder(_ studio: Studio) async throws {
+        studio.showBuilder(usingCurrentScript: true)
+        let builder = studio.builder
+        try await wait("aperçu du script existant") { !builder.analyzing }
+        let original = studio.source
+        builder.input = "Ajoute une étape de relecture."
+        studio.sendToBuilder()
+        try await wait("question du builder") { !builder.busy }
+        try check(builder.conversation.messages.count == 2, builder.error ?? "L’agent n’a pas répondu.")
+        try check(builder.conversation.draft == original, "Une question a écrasé le script courant.")
+        builder.input = "Relis seulement la checklist finale."
+        studio.sendToBuilder()
+        try await wait("proposition du builder") { !builder.busy && !builder.analyzing }
+        try check(builder.graph != nil && builder.conversation.draft?.contains("Relis seulement") == true,
+                  builder.error ?? builder.graphError ?? "La proposition du builder est absente.")
+        try check(studio.source == original, "Le builder a appliqué la proposition sans action de l’utilisateur.")
+        studio.applyBuilderDraft(createNew: false)
+        try await wait("application de la proposition") { !studio.analyzing }
+        try check(studio.source != original && studio.graph != nil, "La proposition n’a pas été appliquée au script.")
+        let restored = WorkflowBuilder(storage: studio.storage)
+        try check(restored.conversation.messages.count == 4, "La conversation n’a pas été conservée.")
+        try check(restored.conversation.messages.last?.author?.harness == .fake, "La provenance de la proposition est absente.")
+        let conversation = builder.selectedID
+        builder.chooseModel(BuilderModel(harness: .codex, model: "catalogued-test"))
+        builder.create(runtime: studio.runtime)
+        try check(builder.modelChoice.harness == .fake, "La nouvelle conversation a hérité d’un modèle payant.")
+        builder.select(conversation, runtime: studio.runtime)
+        try check(builder.modelChoice.model == "catalogued-test", "La conversation a perdu son modèle.")
+    }
+
+    private static func checkCreation(runtime cli: URL, directory: URL) async throws {
+        let studio = Studio(storage: directory)
+        studio.configure(RuntimeSettings(cli: cli.path))
+        studio.newBuilder()
+        studio.builder.updateBrief(clarify: false)
+        studio.builder.input = "Transforme des notes en une checklist."
+        studio.sendToBuilder()
+        try await wait("première proposition dans une conversation vide") { !studio.builder.busy && !studio.builder.analyzing }
+        guard let draft = studio.builder.conversation.draft, studio.builder.graph != nil else {
+            throw StudioError(studio.builder.error ?? "Le Builder n’a pas créé de premier script valide.")
+        }
+        let path = directory.appendingPathComponent("nouveau-workflow.js")
+        try studio.saveBuilderProposal(to: path)
+        try await wait("graphe du workflow créé") { !studio.analyzing }
+        try check(studio.selectedFile?.url == path, "Le workflow créé n’a pas été ouvert dans la bibliothèque.")
+        try check(studio.source == draft && studio.graph != nil && !studio.dirty, "Le script créé diffère de la proposition.")
+        guard let created = studio.selectedFile else { throw StudioError("Workflow créé absent.") }
+        studio.removeFromLibrary(created)
+        try check(FileManager.default.fileExists(atPath: path.path), "Retirer de la bibliothèque a supprimé le script.")
+    }
+
+    private static func checkCodexCreation(runtime cli: URL, directory: URL) async throws {
+        let draft = """
+        export const meta = { name: "Avec Codex", description: "Workflow de test" };
+        await agent("Premier");
+        await agent("Deuxième", { dw: { permissions: { mode: "read-only" } } });
+        return await agent("Choix explicite", { dw: { executor: "opencode" } });
+        """
+        let fixture = """
+        const { spawnSync } = require('node:child_process');
+        const { readFileSync } = require('node:fs');
+        const args = process.argv.slice(2);
+        if (args[0] === 'builder') {
+          const request = JSON.parse(readFileSync(args[args.indexOf('--request') + 1].slice(1), 'utf8'));
+          if (request.messages.length === 1) {
+            console.log(JSON.stringify({version: 1, message: 'Deux choix', questions: [
+              {prompt: 'Quel périmètre ?', choices: ['Tout le projet', 'Un écran']},
+              {prompt: 'Quel livrable ?', choices: ['Une checklist', 'Une synthèse']},
+            ]}));
+          } else {
+            const answer = request.messages.at(-1).content;
+            if (!['Tout le projet', 'Une synthèse', 'Avec des exemples.'].every(choice => answer.includes(choice))) {
+              throw new Error('Les deux choix et le complément libre doivent arriver ensemble.');
+            }
+            console.log(JSON.stringify({version: 1, message: 'Proposition', script: \(JSONValue.literal(draft))}));
+          }
+        } else {
+          const result = spawnSync(process.execPath, [\(JSONValue.literal(cli.path)), ...args], {stdio: 'inherit'});
+          process.exitCode = result.status ?? 1;
+        }
+        """
+        try await withTemporaryFile("builder-fixture.js", contents: Data(fixture.utf8)) { url in
+            let studio = Studio(storage: directory)
+            studio.configure(RuntimeSettings(cli: url.path))
+            studio.newBuilder()
+            studio.builder.chooseModel(BuilderModel(harness: .codex, model: "modele-codex"))
+            studio.builder.input = "Crée le workflow."
+            studio.sendToBuilder()
+            try await wait("clarification du Builder") { !studio.builder.busy }
+            try check(studio.builder.questions.count == 2 && !studio.builder.canSend, "La clarification n’attend pas les choix.")
+            studio.builder.chooseAnswer("Tout le projet", to: 0)
+            try check(!studio.builder.canSend, "Un seul choix déclenche l’envoi avant la deuxième réponse.")
+            studio.builder.chooseAnswer("Une synthèse", to: 1)
+            try check(studio.builder.canSend, "Les choix ne peuvent pas être envoyés sans texte.")
+            studio.builder.input = "Avec des exemples."
+            studio.sendToBuilder()
+            try await wait("affectation des agents depuis le Builder") { !studio.builder.busy && !studio.builder.analyzing }
+            let routes = studio.builder.graph?.flattened.compactMap { $0.agent?.executor }
+            try check(routes == ["codex", "codex", "opencode"], studio.builder.error ?? "Codex n’a pas été affecté aux agents.")
+            let path = directory.appendingPathComponent("codex-workflow.js")
+            try studio.saveBuilderProposal(to: path)
+            guard let options = studio.selectedFile?.launch else { throw StudioError("Réglages du lancement absents.") }
+            try check(options.harness == .codex && options.rules[.codex]?.effectiveModel == "modele-codex",
+                      "Le lancement n’a pas repris le harnais et le modèle du Builder.")
+            try await wait("validation du workflow Codex") { !studio.analyzing }
+            try studio.launch(options, simulateOnly: true)
+            try await wait("simulation du workflow Codex") { !studio.running }
+            let simulatedAgents = studio.liveRun?.agents.map(\.call.executor)
+            try check(studio.liveRun?.status == "completed" && simulatedAgents == ["fake", "fake", "fake"]
+                      && studio.selectedFile?.launch?.harness == .codex,
+                      "La simulation a changé le harnais du workflow ou n’a pas abouti.")
+        }
     }
 
     private static func check(_ value: Bool, _ message: String) throws {

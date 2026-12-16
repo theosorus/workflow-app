@@ -1,0 +1,390 @@
+import Foundation
+import Security
+
+struct HarnessProfiles: Codable, Equatable {
+    static let supported: [Harness] = [.claude, .codex, .opencode]
+
+    private var version = 1
+    private(set) var revision = UUID().uuidString
+    private var entries: [String: HarnessProfile] = [:]
+    private var secretEdits: [UUID: SecretEdit] = [:]
+
+    private enum CodingKeys: String, CodingKey { case version, revision, entries }
+    private enum SecretEdit: Equatable { case replace(Data), remove }
+
+    subscript(_ harness: Harness) -> HarnessProfile {
+        get { entries[harness.rawValue] ?? HarnessProfile() }
+        set { entries[harness.rawValue] = newValue }
+    }
+
+    static func load(from directory: URL) throws -> HarnessProfiles {
+        let path = directory.appendingPathComponent("Profiles.json")
+        guard FileManager.default.fileExists(atPath: path.path) else { return HarnessProfiles() }
+        let profiles = try JSONDecoder().decode(HarnessProfiles.self, from: Data(contentsOf: path))
+        guard profiles.version == 1 else { throw StudioError("Ce fichier de profils demande une version plus récente de l’app.") }
+        return profiles
+    }
+
+    mutating func save(to directory: URL) throws {
+        let old = try Self.load(from: directory)
+        guard entries != old.entries || !secretEdits.isEmpty else {
+            self = old
+            return
+        }
+        for harness in Self.supported { try self[harness].validateEdits(from: old[harness], for: harness) }
+        var prepared = self
+        prepared.revision = UUID().uuidString
+        var created = [UUID]()
+        do {
+            for harness in Self.supported {
+                guard var profile = prepared.entries[harness.rawValue] else { continue }
+                for index in profile.providers.indices {
+                    let provider = profile.providers[index]
+                    profile.providers[index].secret = try materializeSecret(for: provider.id, existing: provider.secret, created: &created)
+                }
+                for index in profile.mcpServers.indices {
+                    let server = profile.mcpServers[index]
+                    profile.mcpServers[index].secret = try materializeSecret(for: server.id, existing: server.secret, created: &created)
+                }
+                prepared[harness] = profile
+            }
+            prepared.secretEdits.removeAll()
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            try encoder.encode(prepared).write(to: directory.appendingPathComponent("Profiles.json"), options: .atomic)
+        } catch {
+            for account in created { ProfileKeychain.discard(account) }
+            throw error
+        }
+        self = prepared
+        for account in old.secretReferences.subtracting(prepared.secretReferences) { ProfileKeychain.discard(account) }
+    }
+
+    func runtimeEnvironment(for rules: [Harness: WorkflowHarness], connectionsOnly: Bool = false) throws -> [String: String] {
+        guard !rules.isEmpty else { return [:] }
+        var executors: [String: [String: Any]] = [:]
+        var credentialRevisions: [String] = []
+        for (harness, rule) in rules {
+            let profile = self[harness]
+            var config: [String: Any] = [:]
+            if let providerID = rule.providerID {
+                guard let provider = profile.providers.first(where: { $0.id == providerID }) else {
+                    throw StudioError("Le fournisseur de \(harness.title) a été retiré. Choisis une connexion disponible.")
+                }
+                try provider.validate(for: harness)
+                config["provider"] = try providerPayload(provider, models: rule.models, harness: harness)
+                if let secret = provider.secret { credentialRevisions.append(secret.uuidString) }
+            }
+            if !connectionsOnly {
+                var permissions: [String: Any] = [:]
+                if rule.permissions == .readOnly { permissions["mode"] = rule.permissions.rawValue }
+                var tools: [String: [String]] = [:]
+                if let allowed = rule.allowedTools { tools["allow"] = Self.parseNames(allowed) }
+                let denied = Self.parseNames(rule.deniedTools)
+                if !denied.isEmpty { tools["deny"] = denied }
+                if !tools.isEmpty { permissions["tools"] = tools }
+                if !permissions.isEmpty { config["permissions"] = permissions }
+
+                let skills = profile.skills.filter { rule.skills.contains($0.id) }
+                guard skills.count == rule.skills.count else {
+                    throw StudioError("Un skill de \(harness.title) a été retiré. Vérifie les ressources du workflow.")
+                }
+                if !skills.isEmpty { config["skills"] = skills.map { ["name": $0.name.trimmed, "path": $0.path] } }
+
+                if let selectedServers = rule.mcpServers {
+                    let selected = profile.mcpServers.filter { selectedServers.contains($0.id) }
+                    guard selected.count == selectedServers.count else {
+                        throw StudioError("Un serveur MCP de \(harness.title) a été retiré. Vérifie les ressources du workflow.")
+                    }
+                    var servers: [String: [String: Any]] = [:]
+                    for server in selected {
+                        var definition: [String: Any]
+                        switch server.transport {
+                        case .stdio:
+                            definition = ["command": server.command.trimmed, "args": try server.arguments()]
+                        case .http:
+                            definition = ["url": server.url.trimmed]
+                        }
+                        let credentials = try mcpValues(for: server)
+                        if !credentials.isEmpty { definition[server.transport == .stdio ? "env" : "headers"] = credentials }
+                        if let secret = server.secret { credentialRevisions.append(secret.uuidString) }
+                        servers[server.name.trimmed] = definition
+                    }
+                    config["mcpServers"] = servers
+                }
+            }
+            executors[harness.rawValue] = config
+        }
+        var payload: [String: Any] = ["version": version, "executors": executors]
+        if !credentialRevisions.isEmpty { payload["revision"] = credentialRevisions.sorted().joined(separator: ",") }
+        let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .withoutEscapingSlashes])
+        return ["DW_HARNESS_CONFIG": String(decoding: data, as: UTF8.self)]
+    }
+
+    func keyConfigured(for provider: HarnessProvider) -> Bool { hasSecret(provider.id, reference: provider.secret) }
+    func mcpValuesConfigured(for server: HarnessMCPServer) -> Bool { hasSecret(server.id, reference: server.secret) }
+
+    mutating func setKey(_ key: String?, for provider: HarnessProvider) {
+        let key = key?.trimmed ?? ""
+        secretEdits[provider.id] = key.isEmpty ? .remove : .replace(Data(key.utf8))
+    }
+
+    func mcpValues(for server: HarnessMCPServer) throws -> [String: String] {
+        guard let data = try secret(for: server.id, reference: server.secret) else { return [:] }
+        return try JSONDecoder().decode([String: String].self, from: data)
+    }
+
+    mutating func setMCPValues(_ values: [String: String], for server: HarnessMCPServer) throws {
+        guard values.allSatisfy({ !$0.key.isEmpty && !$0.key.contains("\0") && !$0.value.contains("\0") }) else {
+            throw StudioError("Les valeurs MCP doivent être des textes avec des noms non vides.")
+        }
+        secretEdits[server.id] = values.isEmpty ? .remove : .replace(try JSONEncoder().encode(values))
+    }
+
+    mutating func clearMCPValues(for server: HarnessMCPServer) { secretEdits[server.id] = .remove }
+
+    mutating func forgetDraftSecret(for id: UUID) { secretEdits.removeValue(forKey: id) }
+
+    static func parseNames(_ text: String) -> [String] {
+        var seen = Set<String>()
+        return text.split(whereSeparator: { $0 == "," || $0.isNewline })
+            .map { String($0).trimmed }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    private func providerPayload(_ provider: HarnessProvider, models: [String], harness: Harness) throws -> [String: Any] {
+        var payload: [String: Any] = [:]
+        if !provider.name.trimmed.isEmpty { payload["name"] = provider.name.trimmed }
+        if !provider.identifier.trimmed.isEmpty { payload["id"] = provider.identifier.trimmed }
+        if !provider.baseURL.trimmed.isEmpty { payload["baseURL"] = provider.baseURL.trimmed }
+        if let data = try secret(for: provider.id, reference: provider.secret) {
+            payload["apiKey"] = String(decoding: data, as: UTF8.self)
+        }
+        if harness == .claude { payload["apiKeyMode"] = provider.apiKeyMode.rawValue }
+        if harness == .opencode, !provider.baseURL.trimmed.isEmpty {
+            payload["adapter"] = provider.adapter.rawValue
+            let prefix = provider.identifier.trimmed + "/"
+            let providerModels = models.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
+            if !providerModels.isEmpty { payload["models"] = providerModels }
+        }
+        return payload
+    }
+
+    private var secretReferences: Set<UUID> {
+        Set(entries.values.flatMap { profile in
+            profile.providers.compactMap(\.secret) + profile.mcpServers.compactMap(\.secret)
+        })
+    }
+
+    private func hasSecret(_ id: UUID, reference: UUID?) -> Bool {
+        switch secretEdits[id] {
+        case .replace: true
+        case .remove: false
+        case nil: reference != nil
+        }
+    }
+
+    private func secret(for id: UUID, reference: UUID?) throws -> Data? {
+        switch secretEdits[id] {
+        case let .replace(data): return data
+        case .remove: return nil
+        case nil: return try reference.map(ProfileKeychain.load)
+        }
+    }
+
+    private func materializeSecret(for id: UUID, existing: UUID?, created: inout [UUID]) throws -> UUID? {
+        switch secretEdits[id] {
+        case let .replace(data):
+            let reference = UUID()
+            try ProfileKeychain.store(data, account: reference)
+            created.append(reference)
+            return reference
+        case .remove:
+            return nil
+        case nil:
+            return existing
+        }
+    }
+}
+
+struct HarnessProfile: Codable, Equatable {
+    var enabled = false
+    var modelNames = ""
+    var defaultModel = ""
+    var providers: [HarnessProvider] = []
+    var activeProviderID: UUID?
+    var permissionMode: ProfilePermissionMode = .inherit
+    var restrictTools = false
+    var allowedToolNames = ""
+    var deniedToolNames = ""
+    var skills: [HarnessSkill] = []
+    var managesMCP: Bool? = nil
+    var mcpServers: [HarnessMCPServer] = []
+
+    var models: [String] { HarnessProfiles.parseNames(modelNames) }
+    var effectiveModel: String? { models.contains(defaultModel) ? defaultModel : models.first }
+    var activeProvider: HarnessProvider? { providers.first { $0.id == activeProviderID } }
+    var manageMCP: Bool { managesMCP ?? !mcpServers.isEmpty }
+
+    func validateEdits(from previous: Self, for harness: Harness) throws {
+        for provider in providers where !previous.providers.contains(provider) { try provider.validate(for: harness) }
+        if skills != previous.skills { try Self.checkNames(skills.map(\.name), type: "skills", harness: harness) }
+        if mcpServers != previous.mcpServers { try Self.checkNames(mcpServers.map(\.name), type: "serveurs MCP", harness: harness) }
+        for server in mcpServers where !previous.mcpServers.contains(server) {
+            guard server.name.trimmed.range(of: #"\A[A-Za-z0-9_-]+\z"#, options: .regularExpression) != nil else {
+                throw StudioError("Le nom d’un serveur MCP doit utiliser des lettres, des chiffres, des traits d’union ou des soulignements.")
+            }
+            switch server.transport {
+            case .http:
+                try Self.checkHTTPURL(server.url, context: "serveur \(server.name)")
+            case .stdio:
+                guard !server.command.trimmed.isEmpty else {
+                    throw StudioError("Renseigne la commande du serveur \(server.name).")
+                }
+                _ = try server.arguments()
+            }
+        }
+    }
+
+    private static func checkNames(_ names: [String], type: String, harness: Harness) throws {
+        let names = names.map(\.trimmed)
+        guard names.allSatisfy({ !$0.isEmpty }), Set(names).count == names.count else {
+            throw StudioError("Les \(type) de \(harness.title) doivent avoir des noms distincts et non vides.")
+        }
+    }
+
+    fileprivate static func checkHTTPURL(_ text: String, context: String) throws {
+        guard let url = URLComponents(string: text.trimmed),
+              let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = url.host, !host.isEmpty,
+              url.user == nil, url.password == nil, url.fragment == nil else {
+            throw StudioError("Indique une URL HTTP ou HTTPS valide pour \(context).")
+        }
+    }
+}
+
+enum ProfilePermissionMode: String, Codable, CaseIterable, Identifiable {
+    case inherit
+    case readOnly = "read-only"
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .inherit: "Selon le script"
+        case .readOnly: "Lecture seule"
+        }
+    }
+}
+
+struct HarnessProvider: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var name = "Nouveau fournisseur"
+    var identifier = ""
+    var baseURL = ""
+    var adapter: ProviderAdapter = .openAICompatible
+    var apiKeyMode: ProviderAPIKeyMode = .apiKey
+    fileprivate var secret: UUID?
+
+    fileprivate func validate(for harness: Harness) throws {
+        let id = identifier.trimmed
+        if harness == .opencode && id.isEmpty {
+            throw StudioError("Renseigne l’identifiant du fournisseur OpenCode « \(name) ».")
+        }
+        if !id.isEmpty && id.range(of: #"\A[A-Za-z0-9_.-]+\z"#, options: .regularExpression) == nil {
+            throw StudioError("L’identifiant du fournisseur doit utiliser des lettres, des chiffres, des points, des traits d’union ou des soulignements.")
+        }
+        if !baseURL.trimmed.isEmpty {
+            try HarnessProfile.checkHTTPURL(baseURL, context: "fournisseur de \(harness.title)")
+        }
+    }
+}
+
+enum ProviderAdapter: String, Codable, CaseIterable, Identifiable {
+    case openAICompatible = "openai-compatible"
+    case openAI = "openai"
+    case anthropic
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .openAICompatible: "Compatible OpenAI"
+        case .openAI: "OpenAI"
+        case .anthropic: "Anthropic"
+        }
+    }
+}
+
+enum ProviderAPIKeyMode: String, Codable, CaseIterable, Identifiable {
+    case apiKey = "api-key"
+    case bearer
+    var id: String { rawValue }
+    var title: String { self == .apiKey ? "Clé API" : "Jeton Bearer" }
+}
+
+struct HarnessSkill: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var name: String
+    var path: String
+}
+
+struct HarnessMCPServer: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var enabled = true
+    var name = ""
+    var transport: MCPTransport = .stdio
+    var command = ""
+    var argumentsJSON = "[]"
+    var url = ""
+    fileprivate var secret: UUID?
+
+    func arguments() throws -> [String] {
+        guard let result = try? JSONDecoder().decode([String].self, from: Data(argumentsJSON.utf8)) else {
+            throw StudioError("Les arguments du serveur \(name) doivent être un tableau JSON de chaînes.")
+        }
+        return result
+    }
+}
+
+enum MCPTransport: String, Codable, CaseIterable, Identifiable {
+    case stdio
+    case http
+    var id: String { rawValue }
+    var title: String { self == .stdio ? "Commande locale" : "HTTP distant" }
+}
+
+private enum ProfileKeychain {
+    private static let service = "local.dynamic-workflow.studio.harness-settings"
+
+    static func load(_ account: UUID) throws -> Data {
+        var query = attributes(account)
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        query[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess, let data = result as? Data else {
+            let message = status == errSecItemNotFound
+                ? "Le secret référencé n’est plus dans le Trousseau. Remplace-le dans les réglages."
+                : "Impossible de lire un secret dans le Trousseau (\(status))."
+            throw StudioError(message)
+        }
+        return data
+    }
+
+    static func store(_ data: Data, account: UUID) throws {
+        var query = attributes(account)
+        query[kSecValueData as String] = data
+        let status = SecItemAdd(query as CFDictionary, nil)
+        guard status == errSecSuccess else { throw StudioError("Impossible d’enregistrer un secret dans le Trousseau (\(status)).") }
+    }
+
+    static func discard(_ account: UUID) { SecItemDelete(attributes(account) as CFDictionary) }
+
+    private static func attributes(_ account: UUID) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service,
+         kSecAttrAccount as String: account.uuidString]
+    }
+}
+
+private extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+}

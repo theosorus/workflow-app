@@ -104,9 +104,19 @@ final class Studio {
         var files: [WorkflowFile]
         var selected: String?
         var settings: RuntimeSettings
+        var previousRuns: [String: RunSetup]? = nil
+    }
+
+    struct RunSetup: Codable {
+        let path: String
+        let options: LaunchOptions
+        var simulated: Bool? = nil
     }
 
     let storage: URL
+    let builder: WorkflowBuilder
+    let modelCatalog = ModelCatalog()
+    var profiles = HarnessProfiles()
     var journal: URL { storage.appendingPathComponent("Runs", isDirectory: true) }
     var library = Library(files: [], selected: nil, settings: RuntimeSettings())
     var runtime: RuntimeClient { RuntimeClient(settings: library.settings) }
@@ -121,8 +131,11 @@ final class Studio {
     var nodeID: String?
     var tab: Tab = .graph
     var inHistory = false
+    var inBuilder = false
     var notice: String?
     var runSetup = false
+    var workflowSettingsOpen = false
+    var resumeRun: HistoryRun?
     var settingsOpen = false
     var history: [HistoryRun] = []
     var historySelection: HistoryRun?
@@ -130,7 +143,11 @@ final class Studio {
     var historyError: String?
     var loadingHistory = false
     var liveRun: LiveRun?
+    var liveRunPath: String?
+    var visibleRun: LiveRun? { liveRunPath == selectedFile?.path ? liveRun : nil }
     var liveAgentID: String?
+    var editorLine: Int?
+    var editorNavigation = 0
     var stopping = false
     var running: Bool { runJob != nil }
 
@@ -142,8 +159,12 @@ final class Studio {
         let custom = ProcessInfo.processInfo.environment["WORKFLOW_STUDIO_HOME"].map { URL(fileURLWithPath: $0) }
         self.storage = storage ?? custom ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Dynamic Workflow", isDirectory: true)
+        builder = WorkflowBuilder(storage: self.storage)
+        do { profiles = try HarnessProfiles.load(from: self.storage) }
+        catch { notice = error.localizedDescription }
         do {
-            try FileManager.default.createDirectory(at: self.storage, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: self.storage, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
             if FileManager.default.fileExists(atPath: libraryURL.path) {
                 library = try JSONDecoder().decode(Library.self, from: Data(contentsOf: libraryURL))
             } else {
@@ -159,6 +180,7 @@ final class Studio {
                     persist()
                 }
             }
+            migrateLaunchSettings()
             if let selectedFile { open(selectedFile) }
         } catch {
             notice = error.localizedDescription
@@ -168,15 +190,39 @@ final class Studio {
     private var libraryURL: URL { storage.appendingPathComponent("Library.json") }
 
     private func persist() {
-        do { try JSONEncoder().encode(library).write(to: libraryURL, options: .atomic) }
-        catch { notice = error.localizedDescription }
+        do {
+            try JSONEncoder().encode(library).write(to: libraryURL, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: libraryURL.path)
+        } catch { notice = error.localizedDescription }
     }
 
     func select(_ file: WorkflowFile) {
-        inHistory = false
-        guard selectedFile?.id != file.id else { return }
+        if selectedFile?.id == file.id {
+            inHistory = false
+            inBuilder = false
+            return
+        }
         guard allowSwitch() else { return }
         open(file)
+    }
+
+    func removeFromLibrary(_ file: WorkflowFile) {
+        guard !running || liveRunPath != file.path else { return }
+        let selected = selectedFile?.id == file.id
+        if selected && !allowSwitch() { return }
+        library.files.removeAll { $0.id == file.id }
+        if selected {
+            analysisTask?.cancel()
+            library.selected = nil
+            savedData = Data()
+            source = ""
+            graph = nil
+            graphError = nil
+            analyzing = false
+            nodeID = nil
+            if let replacement = library.files.first { open(replacement) }
+        }
+        persist()
     }
 
     private func open(_ file: WorkflowFile) {
@@ -190,28 +236,28 @@ final class Studio {
             nodeID = nil
             graphError = nil
             tab = .graph
+            editorLine = nil
             inHistory = false
+            inBuilder = false
             persist()
             analyze(immediate: true)
         } catch { notice = error.localizedDescription }
     }
 
     func openScript() {
-        guard allowSwitch() else { return }
         let panel = NSOpenPanel()
         panel.title = "Ouvrir un workflow"
         panel.allowedContentTypes = ["js", "mjs", "cjs"].compactMap { UTType(filenameExtension: $0) }
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard panel.runModal() == .OK, let url = panel.url, allowSwitch() else { return }
         remember(url)
     }
 
     func createScript() {
-        guard allowSwitch() else { return }
         let panel = NSSavePanel()
         panel.title = "Créer un workflow"
         panel.allowedContentTypes = [.javaScript]
         panel.nameFieldStringValue = "workflow.js"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard panel.runModal() == .OK, let url = panel.url, allowSwitch() else { return }
         let name = JSONValue.literal(url.deletingPathExtension().lastPathComponent)
         let source = """
         export const meta = {
@@ -228,6 +274,116 @@ final class Studio {
         } catch { notice = error.localizedDescription }
     }
 
+    func showBuilder(usingCurrentScript: Bool = false) {
+        if usingCurrentScript, let file = selectedFile {
+            let digest = BuilderConversation.digest(source)
+            if let existing = builder.conversations.first(where: { $0.origin == file.path && $0.originDigest == digest }) {
+                if existing.id != builder.selectedID { builder.select(existing.id, runtime: runtime) }
+            } else {
+                builder.create(runtime: runtime, origin: file.path, source: source)
+            }
+        } else if builder.graph == nil && !builder.analyzing { builder.analyze(runtime: runtime) }
+        inHistory = false
+        inBuilder = true
+    }
+
+    func newBuilder() {
+        builder.create(runtime: runtime)
+        showBuilder()
+    }
+
+    func sendToBuilder(retry: Bool = false) {
+        do {
+            let choice = builder.modelChoice
+            var author: [Harness: WorkflowHarness] = [:]
+            if choice.harness != .fake {
+                guard let model = choice.model, !model.isEmpty else { throw StudioError("Choisis le modèle du builder.") }
+                author[choice.harness] = WorkflowHarness(providerID: choice.providerID, models: [model], defaultModel: model)
+            }
+            let authorization = try WorkflowHarness.authorization(author)
+            let environment = try profiles.runtimeEnvironment(for: author, connectionsOnly: true)
+            let sourceWorkflow = library.files.first { $0.path == builder.conversation.origin }
+            let policy = sourceWorkflow?.launch?.rules ?? [:]
+            let context = HarnessProfiles.supported.compactMap { harness -> String? in
+                guard let rule = policy[harness] else { return nil }
+                let profile = profiles[harness]
+                let names = profile.skills.filter { rule.skills.contains($0.id) }.map(\.name).joined(separator: ", ")
+                let servers = profile.mcpServers.filter { rule.mcpServers?.contains($0.id) == true }.map(\.name).joined(separator: ", ")
+                return "Harnais autorisé pour l’exécution de ce workflow \(harness.rawValue). Modèles autorisés \(rule.models.joined(separator: ", ")). Skills sélectionnables \(names). Serveurs MCP sélectionnables \(servers)."
+            }
+            builder.send(runtime: runtime, environment: environment, authorization: authorization, context: context, retry: retry)
+        } catch { builder.error = error.localizedDescription }
+    }
+
+    func applyBuilderDraft(createNew: Bool) {
+        let conversation = builder.conversation
+        guard conversation.hasProposal, let source = conversation.draft,
+              builder.graph != nil, !builder.analyzing, !builder.busy else { return }
+        if createNew {
+            let panel = NSSavePanel()
+            panel.title = "Enregistrer la proposition du builder"
+            panel.allowedContentTypes = [.javaScript]
+            panel.nameFieldStringValue = "workflow.js"
+            guard panel.runModal() == .OK, let url = panel.url, allowSwitch() else { return }
+            do {
+                try saveBuilderProposal(to: url)
+            } catch { notice = error.localizedDescription }
+        } else {
+            guard let file = library.files.first(where: { $0.path == conversation.origin }) else {
+                notice = "Rouvre le script d’origine ou enregistre la proposition comme nouveau workflow."
+                return
+            }
+            if selectedFile?.path != file.path {
+                guard allowSwitch() else { return }
+                open(file)
+            }
+            guard selectedFile?.path == file.path, conversation.originDigest == BuilderConversation.digest(self.source) else {
+                notice = "Le script d’origine a changé. Enregistre la proposition comme nouveau workflow."
+                return
+            }
+            inBuilder = false
+            tab = .graph
+            edit(source)
+            rememberBuilderLaunch(conversation.proposalAuthor, graph: builder.graph, for: file)
+            builder.link(to: file.path, source: source)
+        }
+    }
+
+    func saveBuilderProposal(to url: URL) throws {
+        let conversation = builder.conversation
+        guard conversation.hasProposal, let source = conversation.draft,
+              builder.graph != nil, !builder.analyzing, !builder.busy else {
+            throw StudioError("Attends une proposition de script valide avant de l’enregistrer.")
+        }
+        try Data(source.utf8).write(to: url, options: .withoutOverwriting)
+        remember(url)
+        if let file = selectedFile, file.url.resolvingSymlinksInPath() == url.resolvingSymlinksInPath() {
+            rememberBuilderLaunch(conversation.proposalAuthor, graph: builder.graph, for: file)
+            builder.link(to: file.path, source: source)
+        }
+    }
+
+    private func rememberBuilderLaunch(_ author: BuilderModel?, graph: WorkflowGraph?, for file: WorkflowFile) {
+        guard let author, author.harness != .fake, let model = author.model, !model.isEmpty else { return }
+        let agents = graph?.flattened.compactMap(\.agent) ?? []
+        let routedToAuthor: (AgentSource) -> Bool = { $0.executor == nil || $0.executor == author.harness.rawValue }
+        guard agents.contains(where: routedToAuthor) else { return }
+        var options = (file.launch ?? LaunchOptions(directory: file.url.deletingLastPathComponent().path))
+            .migrated(using: profiles)
+        if var rule = options.rules[author.harness] {
+            if rule.models.isEmpty {
+                rule.selectProvider(author.providerID)
+                rule.selectModel(model, selected: true)
+                options.rules[author.harness] = rule
+            }
+        } else {
+            options.rules[author.harness] = .fromProfile(profiles[author.harness], providerID: author.providerID,
+                                                         models: [model], defaultModel: model)
+        }
+        if options.harness == .fake || agents.allSatisfy(routedToAuthor) { options.harness = author.harness }
+        storeLaunch(options, for: file)
+    }
+
     private func remember(_ url: URL) {
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path
         let file = library.files.first { $0.id == path }
@@ -237,8 +393,36 @@ final class Studio {
         persist()
     }
 
-    func revealScript() {
-        if let file = selectedFile { NSWorkspace.shared.activateFileViewerSelecting([file.url]) }
+    func revealScript(_ file: WorkflowFile? = nil) {
+        if let file = file ?? selectedFile { NSWorkspace.shared.activateFileViewerSelecting([file.url]) }
+    }
+
+    func revealAgentSource(line: Int) {
+        editorLine = line
+        editorNavigation += 1
+        tab = .code
+    }
+
+    func availableModels(for harness: Harness?) -> [String] {
+        guard let launch = selectedFile?.launch else { return [] }
+        return launch.rules[harness ?? launch.harness]?.models ?? []
+    }
+
+    func showWorkflowSettings() {
+        guard selectedFile != nil else { return }
+        workflowSettingsOpen = true
+    }
+
+    func showActiveRun() {
+        guard let liveRunPath, let file = library.files.first(where: { $0.path == liveRunPath }) else { return }
+        if selectedFile?.path != file.path {
+            guard allowSwitch() else { return }
+            open(file)
+        }
+        guard selectedFile?.path == file.path else { return }
+        inHistory = false
+        inBuilder = false
+        tab = .run
     }
 
     func allowSwitch() -> Bool {
@@ -312,9 +496,11 @@ final class Studio {
     }
 
     func configure(_ settings: RuntimeSettings) {
+        if library.settings != settings { modelCatalog.clear() }
         library.settings = settings
         persist()
         if selectedFile != nil { analyze(immediate: true) }
+        if inBuilder { builder.analyze(runtime: runtime) }
         if inHistory { loadHistory() }
     }
 
@@ -328,15 +514,8 @@ final class Studio {
         analysisTask = Task {
             do {
                 if !immediate { try await Task.sleep(for: .milliseconds(380)) }
-                let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-                try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false,
-                                                        attributes: [.posixPermissions: 0o700])
-                defer { try? FileManager.default.removeItem(at: temporary) }
-                let snapshot = temporary.appendingPathComponent(file.url.lastPathComponent)
-                try Data(source.utf8).write(to: snapshot)
-                let latest = try await runtime.json(WorkflowGraph.self, ["graph", snapshot.path])
+                let latest = try await runtime.graph(of: source, filename: file.url.lastPathComponent)
                 try Task.checkCancellation()
-                guard latest.version == 1 else { throw StudioError("Cette version du graphe demande une mise à jour de l’application.") }
                 graph = latest
                 if let index = library.files.firstIndex(where: { $0.id == file.id }),
                    latest.meta.name != library.files[index].title, !dirty {
@@ -358,26 +537,68 @@ final class Studio {
         }
     }
 
-    func launch(_ options: LaunchOptions) throws {
+    func rememberLaunch(_ options: LaunchOptions) throws {
+        guard let file = selectedFile else { return }
+        storeLaunch(options.migrated(using: profiles), for: file)
+    }
+
+    func showResume(_ run: HistoryRun) {
+        guard !running, let setup = library.previousRuns?[run.id],
+              let file = library.files.first(where: { $0.path == setup.path }) else { return }
+        if selectedFile?.path != file.path {
+            guard allowSwitch() else { return }
+            open(file)
+        }
+        guard selectedFile?.path == setup.path else { return }
+        resumeRun = run
+        runSetup = true
+    }
+
+    func canResume(_ run: HistoryRun) -> Bool {
+        guard let path = library.previousRuns?[run.id]?.path else { return false }
+        return library.files.contains { $0.path == path }
+    }
+
+    func launch(_ configuration: LaunchOptions, acknowledgeUnconfirmed: Bool = false, simulateOnly: Bool = false) throws {
         guard !running, let file = selectedFile else { return }
         guard graph != nil, !analyzing else { throw StudioError("Attends la validation du script avant le lancement.") }
-        let arguments = try options.command(for: file.url, journal: journal)
+        let savedOptions = configuration.migrated(using: profiles)
+        var options = savedOptions
+        if simulateOnly && resumeRun == nil { options.harness = .fake }
+        if let resumeRun, let recorded = library.previousRuns?[resumeRun.id],
+           (recorded.options.harness == .fake) != (options.harness == .fake) {
+            throw StudioError("La reprise utilise le mode d’origine. Lance un nouveau run pour changer de mode.")
+        }
+        let simulate = resumeRun.map { $0.simulated == true || library.previousRuns?[$0.id]?.simulated == true }
+        let arguments = try options.command(for: file.url, journal: journal,
+                                            resume: resumeRun?.id, simulate: simulate,
+                                            acknowledgeUnconfirmed: acknowledgeUnconfirmed)
+        let environment = try profiles.runtimeEnvironment(for: options.activeRules)
         guard save() else { throw StudioError(notice ?? "Le script n’a pas été enregistré.") }
         try verifyDisk(file)
-        let job = try runtime.start(arguments)
+        let job = try runtime.start(arguments, environment: environment)
+        if resumeRun == nil { storeLaunch(savedOptions, for: file) }
         runJob = job
+        liveRunPath = file.path
         liveRun = LiveRun(workflow: graph?.meta.name ?? file.title, harness: options.harness, budget: Int(options.budget))
         liveAgentID = nil
         stopping = false
         inHistory = false
+        inBuilder = false
         tab = .run
         runSetup = false
+        resumeRun = nil
         Task {
             for await record in job.records {
                 switch record {
                 case let .line(line):
                     if let event = try? JSONDecoder().decode(RunEvent.self, from: line), event.version == 1 {
                         liveRun?.consume(event)
+                        if event.type == "run.start", let id = event.runId {
+                            if library.previousRuns == nil { library.previousRuns = [:] }
+                            library.previousRuns?[id] = RunSetup(path: file.path, options: options, simulated: event.simulated)
+                            persist()
+                        }
                     }
                 case let .diagnostics(message): liveRun?.diagnostics = message
                 case let .exit(status):
@@ -393,6 +614,26 @@ final class Studio {
         }
     }
 
+    private func storeLaunch(_ options: LaunchOptions, for file: WorkflowFile) {
+        guard let index = library.files.firstIndex(where: { $0.id == file.id }) else { return }
+        library.files[index].launch = options
+        persist()
+    }
+
+    private func migrateLaunchSettings() {
+        let files = library.files
+        let runs = library.previousRuns
+        for index in library.files.indices {
+            library.files[index].launch = files[index].launch?.migrated(using: profiles)
+        }
+        library.previousRuns = runs?.mapValues {
+            RunSetup(path: $0.path, options: $0.options.migrated(using: profiles), simulated: $0.simulated)
+        }
+        let filesChanged = zip(files, library.files).contains { $0.0.launch != $0.1.launch }
+        let runsChanged = runs?.contains { library.previousRuns?[$0.key]?.options != $0.value.options } ?? false
+        if filesChanged || runsChanged { persist() }
+    }
+
     func stop() {
         guard let runJob, !stopping else { return }
         stopping = true
@@ -401,6 +642,7 @@ final class Studio {
 
     func loadHistory() {
         inHistory = true
+        inBuilder = false
         loadingHistory = true
         historyError = nil
         Task {

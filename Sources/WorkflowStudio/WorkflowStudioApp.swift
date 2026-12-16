@@ -16,13 +16,15 @@ struct WorkflowStudioApp: App {
         .defaultSize(width: 1200, height: 770)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("Nouveau workflow…") { studio.createScript() }.keyboardShortcut("n")
+                Button("Nouveau workflow avec le Builder") { studio.newBuilder() }.keyboardShortcut("n")
+                Button("Nouveau script vide…") { studio.createScript() }.keyboardShortcut("n", modifiers: [.command, .shift])
                 Button("Ouvrir un script…") { studio.openScript() }.keyboardShortcut("o")
+                Button("Ouvrir le builder") { studio.showBuilder() }.keyboardShortcut("b", modifiers: [.command, .shift])
                 Divider()
                 Button("Enregistrer") { studio.save() }.keyboardShortcut("s").disabled(!studio.dirty)
             }
             CommandGroup(replacing: .appSettings) {
-                Button("Réglages du runtime…") { studio.settingsOpen = true }.keyboardShortcut(",")
+                Button("Connexions…") { studio.settingsOpen = true }.keyboardShortcut(",")
             }
         }
     }
@@ -35,10 +37,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let studio else { return .terminateNow }
         guard studio.allowSwitch() else { return .terminateCancel }
-        guard studio.running else { return .terminateNow }
+        guard studio.running || studio.builder.busy else { return .terminateNow }
         studio.stop()
+        studio.builder.stop()
         Task {
-            while studio.running { try? await Task.sleep(for: .milliseconds(100)) }
+            while studio.running || studio.builder.busy { try? await Task.sleep(for: .milliseconds(100)) }
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

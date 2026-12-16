@@ -2,26 +2,36 @@ import SwiftUI
 
 struct StudioView: View {
     @Bindable var studio: Studio
+    @State private var inspectorOpen = true
+    @State private var libraryQuery = ""
 
     var body: some View {
         VStack(spacing: 0) {
             toolbar
             Divider().overlay(Palette.line)
             HStack(spacing: 0) {
-                sidebar.frame(width: 222)
+                sidebar.frame(width: 208)
                 Divider().overlay(Palette.line)
-                if studio.inHistory {
+                if studio.inBuilder {
+                    BuilderView(studio: studio)
+                } else if studio.inHistory {
                     historyView
                 } else if studio.selectedFile != nil {
                     workspace
-                    if studio.tab == .graph {
+                    if studio.tab == .graph && inspectorOpen {
                         Divider().overlay(Palette.line)
                         inspector.frame(width: 290)
                     }
                 } else {
-                    EmptyPanel(icon: "point.3.connected.trianglepath.dotted", title: "Ouvre un workflow",
-                               message: "Crée un script ou ajoute un fichier JavaScript à ta bibliothèque.")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    VStack(spacing: 4) {
+                        EmptyPanel(icon: "point.3.connected.trianglepath.dotted", title: "Ouvre un workflow",
+                                   message: "Crée un workflow avec le Builder ou ouvre un script JavaScript.")
+                        HStack(spacing: 8) {
+                            Button("Créer avec le Builder", action: studio.newBuilder).buttonStyle(StudioButton(prominent: true))
+                            Button("Ouvrir un script…", action: studio.openScript).buttonStyle(StudioButton())
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
@@ -29,9 +39,14 @@ struct StudioView: View {
         .background(Palette.background)
         .preferredColorScheme(.dark)
         .sheet(isPresented: $studio.settingsOpen) { RuntimeSheet(studio: studio) }
-        .sheet(isPresented: $studio.runSetup) {
+        .sheet(isPresented: $studio.runSetup, onDismiss: { studio.resumeRun = nil }) {
             if let file = studio.selectedFile {
-                LaunchSheet(studio: studio, directory: file.url.deletingLastPathComponent().path)
+                LaunchSheet(studio: studio, file: file, resume: studio.resumeRun)
+            }
+        }
+        .sheet(isPresented: $studio.workflowSettingsOpen) {
+            if let file = studio.selectedFile {
+                LaunchSheet(studio: studio, file: file, configureOnly: true)
             }
         }
         .alert("Dynamic Workflow", isPresented: Binding(
@@ -56,20 +71,21 @@ struct StudioView: View {
             if studio.dirty {
                 Button { studio.save() } label: { Label("Enregistrer", systemImage: "square.and.arrow.down") }
                     .buttonStyle(StudioButton())
+                    .feedbackTarget("workflow.save")
             }
             if studio.running {
                 Button {
-                    studio.inHistory = false
-                    studio.tab = .run
+                    studio.showActiveRun()
                 } label: { Label("Run en cours", systemImage: "waveform") }
                     .buttonStyle(StudioButton())
                 Button { studio.stop() } label: { Label(studio.stopping ? "Arrêt…" : "Arrêter", systemImage: "stop.fill") }
                     .buttonStyle(StudioButton(prominent: true))
                     .disabled(studio.stopping)
-            } else {
-                Button { studio.runSetup = true } label: { Label("Lancer", systemImage: "play.fill") }
+            } else if studio.selectedFile != nil && !studio.inBuilder && !studio.inHistory {
+                let simulation = (studio.selectedFile?.launch?.harness ?? .fake) == .fake
+                Button { studio.runSetup = true } label: { Label(simulation ? "Simuler" : "Lancer", systemImage: "play.fill") }
                     .buttonStyle(StudioButton(prominent: true))
-                    .disabled(studio.graph == nil || studio.analyzing || studio.inHistory)
+                    .disabled(studio.graph == nil || studio.analyzing)
             }
         }
         .padding(.leading, 88)
@@ -82,8 +98,12 @@ struct StudioView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(spacing: 4) {
-                SidebarButton(title: "Bibliothèque", icon: "square.stack", selected: !studio.inHistory) {
+                SidebarButton(title: "Bibliothèque", icon: "square.stack", selected: !studio.inHistory && !studio.inBuilder) {
                     studio.inHistory = false
+                    studio.inBuilder = false
+                }
+                SidebarButton(title: "Builder", icon: "text.bubble", selected: studio.inBuilder) {
+                    studio.showBuilder()
                 }
                 SidebarButton(title: "Historique", icon: "clock.arrow.circlepath", selected: studio.inHistory) {
                     studio.loadHistory()
@@ -98,22 +118,41 @@ struct StudioView: View {
                 Spacer()
                 Button(action: studio.openScript) { Image(systemName: "folder") }.help("Ouvrir un script")
                     .accessibilityLabel("Ouvrir un script")
-                Button(action: studio.createScript) { Image(systemName: "plus") }.help("Créer un workflow")
-                    .accessibilityLabel("Créer un workflow")
+                Menu {
+                    Button("Créer avec le Builder", action: studio.newBuilder)
+                    Button("Créer un script vide…", action: studio.createScript)
+                } label: { Image(systemName: "plus") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .help("Nouveau workflow")
+                    .accessibilityLabel("Nouveau workflow")
             }
             .buttonStyle(.plain)
             .foregroundStyle(Palette.muted)
             .padding(.horizontal, 16)
             .padding(.top, 17)
             .padding(.bottom, 9)
+            if studio.library.files.count > 5 || !libraryQuery.isEmpty {
+                TextField("Rechercher un workflow", text: $libraryQuery)
+                    .font(.system(size: 11))
+                    .padding(.horizontal, 12).padding(.bottom, 8)
+            }
             ScrollView {
                 VStack(spacing: 4) {
-                    ForEach(studio.library.files) { file in
+                    ForEach(filteredFiles) { file in
                         SidebarButton(title: file.title, icon: "doc.text",
-                                      selected: studio.selectedFile?.id == file.id && !studio.inHistory) {
+                                      selected: studio.selectedFile?.id == file.id && !studio.inHistory && !studio.inBuilder) {
                             studio.select(file)
                         }
-                        .help(file.path)
+                        .help("\(file.title)\n\(file.path)")
+                        .contextMenu {
+                            Button("Afficher dans le Finder") { studio.revealScript(file) }
+                            Button("Retirer de la bibliothèque") { studio.removeFromLibrary(file) }
+                                .disabled(studio.running && studio.liveRunPath == file.path)
+                        }
+                    }
+                    if filteredFiles.isEmpty && !libraryQuery.isEmpty {
+                        Text("Aucun workflow trouvé")
+                            .font(.system(size: 11)).foregroundStyle(Palette.muted).padding(8)
                     }
                 }
                 .padding(.horizontal, 11)
@@ -123,7 +162,7 @@ struct StudioView: View {
             } label: {
                 HStack(spacing: 9) {
                     Image(systemName: "gearshape")
-                    Text("Réglages du runtime")
+                    Text("Connexions")
                     Spacer(minLength: 4)
                     Circle().fill(studio.runtime.location == nil ? Palette.amber : Palette.mint).frame(width: 6, height: 6)
                 }
@@ -139,6 +178,13 @@ struct StudioView: View {
         .background(Palette.sidebar)
     }
 
+    private var filteredFiles: [WorkflowFile] {
+        let text = libraryQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return studio.library.files.filter {
+            text.isEmpty || $0.title.localizedCaseInsensitiveContains(text) || $0.url.lastPathComponent.localizedCaseInsensitiveContains(text)
+        }
+    }
+
     private var workspace: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 7) {
@@ -150,7 +196,14 @@ struct StudioView: View {
                             .accessibilityLabel("Modifications non enregistrées")
                     }
                     Spacer(minLength: 0)
-                    Button(action: studio.revealScript) { Image(systemName: "arrow.up.right.square") }
+                    Button(action: studio.showWorkflowSettings) {
+                        Label("Exécution", systemImage: "slider.horizontal.3")
+                    }
+                    .buttonStyle(StudioButton())
+                    .feedbackTarget("workflow.settings")
+                    .help("Configurer les modèles et les limites de ce workflow")
+                    .accessibilityLabel("Réglages du workflow")
+                    Button { studio.revealScript() } label: { Image(systemName: "arrow.up.right.square") }
                         .buttonStyle(.plain).help("Afficher dans le Finder")
                         .accessibilityLabel("Afficher dans le Finder")
                 }
@@ -174,6 +227,19 @@ struct StudioView: View {
                         .accessibilityAddTraits(studio.tab == tab ? .isSelected : [])
                     }
                     Spacer(minLength: 0)
+                    Button {
+                        studio.showBuilder(usingCurrentScript: true)
+                    } label: { Label("Itérer", systemImage: "text.bubble") }
+                        .buttonStyle(StudioButton())
+                        .feedbackTarget("workflow.iterate")
+                        .help("Discuter du script avec le builder")
+                        .disabled(studio.builder.busy)
+                    if studio.tab == .graph, !inspectorOpen {
+                        Button { inspectorOpen = true } label: { Image(systemName: "sidebar.right") }
+                            .buttonStyle(StudioButton())
+                            .help("Afficher l’inspecteur")
+                            .accessibilityLabel("Afficher l’inspecteur")
+                    }
                     if studio.analyzing {
                         ProgressView().controlSize(.small).accessibilityLabel("Analyse du script")
                     }
@@ -204,13 +270,12 @@ struct StudioView: View {
                             .padding(12).background(Palette.amber.opacity(0.08))
                             .textSelection(.enabled)
                     }
-                    TextEditor(text: Binding(get: { studio.source }, set: { studio.edit($0) }))
-                        .font(.system(size: 13, design: .monospaced))
-                        .scrollContentBackground(.hidden).padding(10)
+                    JavaScriptEditor(text: Binding(get: { studio.source }, set: { studio.edit($0) }), line: studio.editorLine)
+                        .id("\(studio.selectedFile?.id ?? "")/\(studio.editorNavigation)")
                         .accessibilityLabel("Script JavaScript")
                 }
             case .run:
-                RunView(run: studio.liveRun, selection: $studio.liveAgentID)
+                RunView(run: studio.visibleRun, selection: $studio.liveAgentID)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -222,6 +287,10 @@ struct StudioView: View {
                 Image(systemName: "slider.horizontal.3").foregroundStyle(Palette.mint)
                 Text("Inspecteur").fontWeight(.semibold)
                 Spacer(minLength: 0)
+                Button { inspectorOpen = false } label: { Image(systemName: "sidebar.right") }
+                    .buttonStyle(.plain)
+                    .help("Masquer l’inspecteur")
+                    .accessibilityLabel("Masquer l’inspecteur")
             }
             .font(.system(size: 13))
             .padding(.horizontal, 16).frame(height: 45)
@@ -266,6 +335,9 @@ struct StudioView: View {
                                         Text(run.workflow ?? run.runId).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                                         HStack {
                                             StatusMark(status: run.status)
+                                            if run.simulated == true {
+                                                Text("Simulation").foregroundStyle(Palette.muted)
+                                            }
                                             Spacer()
                                             Text(run.date, style: .relative).lineLimit(1)
                                         }
@@ -286,6 +358,13 @@ struct StudioView: View {
                             VStack(alignment: .leading, spacing: 12) {
                                 Text(inspection.runId).font(.system(size: 11, design: .monospaced))
                                     .foregroundStyle(Palette.muted).textSelection(.enabled)
+                                if let run = studio.historySelection, studio.canResume(run) {
+                                    Button { studio.showResume(run) } label: {
+                                        Label("Reprendre le run", systemImage: "arrow.clockwise")
+                                    }
+                                    .buttonStyle(StudioButton())
+                                    .disabled(studio.running)
+                                }
                                 if inspection.incompleteTail { Text("Les dernières lignes du journal sont incomplètes.").foregroundStyle(Palette.amber) }
                                 if inspection.replayEntries.isEmpty { Text("Aucun appel agent dans ce journal.").foregroundStyle(Palette.muted) }
                                 ForEach(inspection.replayEntries) { entry in
@@ -331,9 +410,9 @@ struct StudioButton: ButtonStyle {
         configuration.label
             .font(.system(size: 12, weight: .semibold))
             .padding(.horizontal, 12).frame(height: 31)
-            .foregroundStyle(prominent ? Palette.background : Palette.ink)
-            .background(prominent ? Palette.mint : Palette.card, in: RoundedRectangle(cornerRadius: 7))
-            .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.42)
+            .foregroundStyle(enabled ? (prominent ? Palette.background : Palette.ink) : Palette.muted.opacity(0.8))
+            .background(enabled && prominent ? Palette.mint : Palette.card, in: RoundedRectangle(cornerRadius: 7))
+            .opacity(configuration.isPressed && enabled ? 0.75 : 1)
     }
 }
 
