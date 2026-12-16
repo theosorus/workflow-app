@@ -472,6 +472,9 @@ struct Feedback {
                 runs.append(await resumeComposer(runtime: runtime, storage: work, output: output, size: size))
                 runs.append(await recover(runtime: runtime, storage: work, output: output, size: size))
             }
+            if enabled("script") {
+                runs.append(await verifyScript(runtime: runtime, storage: work, output: output, size: size))
+            }
             if enabled("graph") {
                 runs.append(await verifyGraph(runtime: runtime, storage: work, output: output, size: size))
             }
@@ -487,6 +490,9 @@ struct Feedback {
                     runs.append(await verifyLiveWorkflow(runtime: runtime, storage: work, output: output, size: size, action: action))
                 }
             }
+        }
+        if enabled("script") {
+            runs.append(await verifyScriptPreview(output: output))
         }
         if enabled("graph") {
             runs.append(await verifyGraphNavigation(runtime: runtime, storage: work, output: output))

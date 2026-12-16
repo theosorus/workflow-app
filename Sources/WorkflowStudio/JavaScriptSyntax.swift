@@ -15,6 +15,19 @@ enum JavaScriptSyntax {
         return scanner.scan()
     }
 
+    /// Tokens are non-overlapping and sorted by UTF-16 offset.
+    static func tokens(_ tokens: [Token], intersecting range: NSRange) -> ArraySlice<Token> {
+        guard range.length > 0 else { return [] }
+        var lower = 0
+        var upper = tokens.count
+        while lower < upper {
+            let mid = lower + (upper - lower) / 2
+            if NSMaxRange(tokens[mid].range) <= range.location { lower = mid + 1 }
+            else { upper = mid }
+        }
+        return tokens[lower...].prefix { $0.range.location < NSMaxRange(range) }
+    }
+
     // The editor only tokenizes for display. Runtime validation stays with dw.
     private struct Scanner {
         private static let keywords: Set<String> = [
@@ -67,7 +80,10 @@ enum JavaScriptSyntax {
         private var next: UInt16? { unit(at: index + 1) }
 
         private func unit(at position: Int) -> UInt16? {
-            position < units.count ? units[position] : nil
+            guard position < units.count else { return nil }
+            // Long strings and comments can otherwise outlive several edits.
+            if position & 4095 == 0 && Task.isCancelled { return nil }
+            return units[position]
         }
 
         private mutating func codeToken() {

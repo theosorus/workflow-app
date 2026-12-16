@@ -2,6 +2,7 @@ import SwiftUI
 
 struct WorkspaceView: View {
     let studio: Studio
+    @State private var scriptSession = ScriptEditorSession()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -17,6 +18,14 @@ struct WorkspaceView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // A previous graph can still be present during the debounced CLI analysis.
+    // Never offer its line numbers against a newer document.
+    private var currentGraph: WorkflowGraph? {
+        guard let graph = studio.graph else { return nil }
+        if studio.analyzing, graph.source?.utf8.elementsEqual(studio.source.utf8) != true { return nil }
+        return graph
     }
 
     private var toolbar: some View {
@@ -55,7 +64,7 @@ struct WorkspaceView: View {
             .feedbackTarget("workflow.iterate")
             .help("Ouvrir une conversation sur ce script")
             .disabled(studio.builder.busy || (studio.analyzing && !studio.agentDrafts.isEmpty))
-            if studio.tab == .graph && studio.nodeID != nil && studio.graph != nil {
+            if studio.tab == .graph && studio.nodeID != nil && currentGraph != nil {
                 StudioIconButton(icon: "sidebar.right", label: studio.inspectorOpen ? "Masquer l’inspecteur" : "Afficher l’inspecteur",
                                  selected: studio.inspectorOpen) {
                     studio.inspectorOpen.toggle()
@@ -70,7 +79,7 @@ struct WorkspaceView: View {
 
     @ViewBuilder
     private var graph: some View {
-        if let graph = studio.graph {
+        if let graph = currentGraph {
             GeometryReader { viewport in
                 HStack(spacing: 0) {
                     WorkflowCanvas(graph: graph, selection: Binding(get: { studio.nodeID }, set: studio.selectNode),
@@ -122,28 +131,37 @@ struct WorkspaceView: View {
     }
 
     private var code: some View {
-        VStack(spacing: 0) {
+        let documentID = studio.documentID
+        return VStack(spacing: 0) {
             if let error = studio.graphError {
                 HStack(spacing: 9) {
-                    Image(systemName: "exclamationmark.triangle")
-                    ScrollView {
-                        Text(error)
-                            .font(.system(size: 12, design: .monospaced))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .textSelection(.enabled)
+                    Image(systemName: "exclamationmark.triangle").accessibilityLabel("Erreur du script")
+                    ViewThatFits(in: .horizontal) {
+                        if !error.contains("\n") { Text(error).fixedSize() }
+                        ScrollView {
+                            Text(error).frame(maxWidth: .infinity, alignment: .leading)
+                        }.frame(height: 44)
                     }
-                    .frame(maxHeight: 52)
+                    .font(.system(size: 12, design: .monospaced))
+                    .textSelection(.enabled)
+                    Spacer(minLength: 0)
                     if let line = studio.graphErrorLine {
                         Button("Ligne \(line)") { studio.revealAgentSource(line: line) }
                             .buttonStyle(StudioButton())
+                            .feedbackTarget("script.error")
                     }
                 }
                 .foregroundStyle(Palette.amber)
-                .padding(11).background(Palette.amber.opacity(0.08))
+                .padding(.horizontal, 12).padding(.vertical, 8).background(Palette.amber.opacity(0.08))
             }
-            JavaScriptEditor(text: Binding(get: { studio.source }, set: studio.edit), line: studio.editorLine)
-                .id("\(studio.selectedFile?.id ?? "")/\(studio.editorNavigation)")
-                .accessibilityLabel("Script JavaScript")
+            JavaScriptEditor(text: Binding(get: { studio.source }, set: studio.edit), line: studio.editorLine,
+                             navigation: studio.editorNavigation, errorLine: studio.graphErrorLine,
+                             session: scriptSession, documentID: documentID,
+                             graph: currentGraph, revealNode: { id in
+                                 studio.revealNode(id)
+                                 studio.showTab(.graph)
+                             })
+                .id(documentID)
         }
     }
 
