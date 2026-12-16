@@ -2,21 +2,57 @@ import SwiftUI
 
 struct LibraryView: View {
     let studio: Studio
-    @State private var query = ""
+    @Binding var query: String
+    @State private var showExamples = false
 
     var body: some View {
         GeometryReader { viewport in
-            let compact = viewport.size.height < 620 || studio.library.files.count > 3
+            let compact = viewport.size.height < 620
+            let extensive = studio.library.files.count > 1
             ScrollView {
-                VStack(alignment: .leading, spacing: compact ? 22 : 30) {
-                    welcome(compact: compact)
-                    files
+                VStack(alignment: .leading, spacing: compact ? 17 : 28) {
+                    if extensive {
+                        HStack(spacing: 9) {
+                            actions
+                            Spacer()
+                            Button { showExamples.toggle() } label: {
+                                Label(showExamples ? "Masquer les exemples" : "Partir d’un exemple",
+                                      systemImage: showExamples ? "chevron.up" : "square.on.square")
+                            }
+                            .buttonStyle(StudioButton())
+                            .feedbackTarget("library.examples")
+                        }
+                        if showExamples { examples(compact: compact) }
+                    } else {
+                        welcome(compact: compact)
+                    }
+                    if !studio.library.files.isEmpty { files }
+                    if !extensive && query.trimmed.isEmpty { examples(compact: compact) }
+                    if studio.library.files.isEmpty {
+                        Label("Tes créations et les scripts ouverts sur ce Mac apparaîtront ici.", systemImage: "square.grid.2x2")
+                            .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                    }
                 }
                 .frame(maxWidth: 1_080)
-                .padding(compact ? 22 : 32)
+                .padding(compact ? 18 : 32)
                 .frame(maxWidth: .infinity)
             }
         }
+        .onChange(of: studio.library.files.isEmpty) { if studio.library.files.isEmpty { query = "" } }
+    }
+
+    @ViewBuilder private var actions: some View {
+        Button(action: studio.newBuilder) {
+            Label("Créer avec le Builder", systemImage: "sparkles")
+        }
+        .buttonStyle(StudioButton(prominent: true))
+        .feedbackTarget("library.create")
+        .disabled(studio.builder.busy)
+        Button(action: studio.createScript) {
+            Label("Écrire un script…", systemImage: "chevron.left.forwardslash.chevron.right")
+        }
+        .buttonStyle(StudioButton())
+        .feedbackTarget("library.script")
     }
 
     private func welcome(compact: Bool) -> some View {
@@ -26,35 +62,23 @@ struct LibraryView: View {
                     .font(.system(size: compact ? 24 : 30, weight: .semibold))
                     .tracking(-0.6)
                     .accessibilityAddTraits(.isHeader)
-                Text("Décris ton objectif au Builder, ajuste les agents dans le graphe et simule le résultat avant de lancer.")
+                Text("Décris ton objectif au Builder, ajuste les agents dans le graphe et teste le résultat en simulation.")
                     .font(.system(size: 13)).lineSpacing(3)
                     .foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 378, alignment: .leading)
-                HStack(spacing: 8) {
-                    Button(action: studio.newBuilder) {
-                        Label("Créer avec le Builder", systemImage: "sparkles")
-                    }
-                    .buttonStyle(StudioButton(prominent: true))
-                    .feedbackTarget("library.create")
-                    .disabled(studio.builder.busy)
-                    Button(action: studio.createScript) {
-                        Label("Écrire un script…", systemImage: "chevron.left.forwardslash.chevron.right")
-                    }
-                    .buttonStyle(StudioButton())
-                    .feedbackTarget("library.script")
-                }
+                HStack(spacing: 8) { actions }
                 .padding(.top, 5)
             }
             .layoutPriority(1)
             Spacer(minLength: 8)
             BranchIllustration()
                 .aspectRatio(1.95, contentMode: .fit)
-                .frame(maxWidth: compact ? 288 : 355)
+                .frame(maxWidth: compact ? 248 : 355)
                 .accessibilityHidden(true)
         }
-        .padding(compact ? 24 : 32)
-        .frame(maxWidth: .infinity, minHeight: compact ? 176 : 224)
+        .padding(.horizontal, compact ? 22 : 32).padding(.vertical, compact ? 14 : 26)
+        .frame(maxWidth: .infinity, minHeight: compact ? 154 : 224)
         .background {
             let tile = RoundedRectangle(cornerRadius: 18, style: .continuous)
             tile.fill(.linearGradient(colors: [Palette.panel, Palette.card, Palette.accent.opacity(0.16)],
@@ -63,44 +87,56 @@ struct LibraryView: View {
         }
     }
 
-    private var files: some View {
-        let matches = studio.library.files.filter { $0.matches(query) }
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 9) {
-                Text("Mes workflows").font(.system(size: 18, weight: .semibold))
+    private func examples(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: compact ? 10 : 14) {
+            HStack(spacing: 10) {
+                Text("Exemples prêts à essayer").font(.system(size: 17, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
-                Text(studio.library.files.count.formatted()).font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Palette.muted).monospacedDigit()
-                    .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Palette.card, in: Capsule())
-                Spacer(minLength: 3)
-                if !studio.library.files.isEmpty {
-                    SearchField(text: $query, placeholder: "Rechercher un workflow")
-                        .frame(maxWidth: 235)
-                        .feedbackTarget("library.search")
-                }
+                Spacer()
+                Text("Un clic crée une copie en simulation.").font(.system(size: 12)).foregroundStyle(Palette.muted)
             }
-            if matches.isEmpty {
-                let empty = studio.library.files.isEmpty
-                VStack(spacing: 3) {
-                    EmptyPanel(icon: empty ? "square.stack.3d.up" : "magnifyingglass",
-                               title: empty ? "Ta bibliothèque est vide" : "Aucun résultat",
-                               message: empty ? "Tes créations et les scripts que tu ouvres sur ce Mac apparaîtront ici."
-                                              : "Essaie un autre titre ou un nom de fichier.")
-                    if !empty {
-                        Button("Effacer la recherche") { query = "" }.buttonStyle(StudioButton())
-                    }
-                }
-                .frame(maxWidth: .infinity)
-            } else {
-                LazyVStack(spacing: 8) {
-                    ForEach(matches) { file in fileRow(file) }
+            HStack(spacing: compact ? 10 : 14) {
+                ForEach(WorkflowTemplate.allCases) { template in
+                    TemplateCard(template: template, compact: compact) { studio.createWorkflow(from: template) }
                 }
             }
         }
     }
 
-    private func fileRow(_ file: WorkflowFile) -> some View {
+    private var files: some View {
+        let names = WorkflowFile.qualifiers(in: studio.library.files)
+        let matches = studio.library.files.filter { $0.matches(query, qualifier: names[$0.id]) }
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 9) {
+                Text("Mes workflows").font(.system(size: 18, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Text(matches.count.formatted()).font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Palette.muted).monospacedDigit()
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(Palette.card, in: Capsule())
+                Spacer(minLength: 3)
+                SearchField(text: $query, placeholder: "Rechercher un workflow", findShortcut: true)
+                    .frame(maxWidth: 245)
+                    .onSubmit { if let match = matches.first { studio.select(match) } }
+                    .feedbackTarget("library.search")
+            }
+            if matches.isEmpty {
+                VStack(spacing: 3) {
+                    EmptyPanel(icon: "magnifyingglass", title: "Aucun résultat",
+                               message: "Essaie un autre titre, un nom de fichier ou un dossier.")
+                    Button("Effacer la recherche") { query = "" }.buttonStyle(StudioButton())
+                        .feedbackTarget("library.clear")
+                }
+                .frame(maxWidth: .infinity)
+            } else {
+                LazyVStack(spacing: 8) {
+                    ForEach(matches) { file in fileRow(file, qualifier: names[file.id]) }
+                }
+            }
+        }
+    }
+
+    private func fileRow(_ file: WorkflowFile, qualifier: String?) -> some View {
         let harness = file.launch?.harness ?? .fake
         let missing = !FileManager.default.isReadableFile(atPath: file.path)
         let example = file.path == studio.storage.appendingPathComponent("prise-en-main.js").path
@@ -127,7 +163,7 @@ struct LibraryView: View {
                         }
                         .lineLimit(1)
                         Text(missing ? "Fichier introuvable · \(file.displayPath)" :
-                             example ? "Découvre les branches et la boucle de relecture." : file.displayPath)
+                             example ? "Découvre les branches et la boucle de relecture." : qualifier ?? file.displayPath)
                             .font(.system(size: 12))
                             .foregroundStyle(missing ? Palette.amber : Palette.muted)
                             .lineLimit(1).truncationMode(.middle)
@@ -144,6 +180,7 @@ struct LibraryView: View {
             .buttonStyle(StudioPlainButton())
             .feedbackTarget("library.file.\(file.id)")
             .help("Ouvrir \(file.path)")
+            .accessibilityHint("Ouvrir dans le studio")
             Menu { FileActions(studio: studio, file: file) } label: {
                 Image(systemName: "ellipsis.circle").font(.system(size: 15))
                     .frame(width: 30, height: 32)

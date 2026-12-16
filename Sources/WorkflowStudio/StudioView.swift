@@ -79,7 +79,7 @@ struct StudioView: View {
         case .builder: BuilderView(studio: studio)
         case .history: HistoryView(studio: studio)
         case .workflow where studio.selectedFile != nil: WorkspaceView(studio: studio, scriptSession: scriptSession)
-        default: LibraryView(studio: studio)
+        default: LibraryView(studio: studio, query: $libraryQuery)
         }
     }
 

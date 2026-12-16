@@ -95,6 +95,13 @@ final class FeedbackHost {
         guard bounds.insetBy(dx: -1, dy: -1).contains(frame), !frame.isEmpty else {
             throw StudioError("Le contrôle \(identifier) sort de la fenêtre. Cadre \(frame).")
         }
+        // A native NSSwitch tracks mouse-up synchronously. Use its AppKit
+        // action without posting synthetic events on the user's event queue.
+        if let toggle = view.hitTest(point) as? NSSwitch {
+            guard toggle.isEnabled else { throw StudioError("L’interrupteur \(identifier) est désactivé.") }
+            toggle.performClick(nil)
+            return
+        }
         eventNumber += 1
         for kind: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
             guard let event = NSEvent.mouseEvent(
@@ -463,6 +470,9 @@ struct Feedback {
         var runs: [FeedbackRun] = []
         let fixture = RuntimeSettings(cli: arguments[5])
         for size in sizes {
+            if enabled("library") {
+                runs.append(await verifyLibrary(runtime: runtime, storage: work, output: output, size: size))
+            }
             if enabled("navigation") {
                 runs.append(await verifyNavigation(runtime: fixture, storage: work, output: output, size: size))
             }

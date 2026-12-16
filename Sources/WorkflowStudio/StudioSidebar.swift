@@ -152,7 +152,7 @@ struct StudioSidebar: View {
                     .disabled(studio.builder.busy)
             }
             .padding(.top, 9)
-            if files.count > 6 || !query.isEmpty {
+            if studio.area != .library && (files.count > 6 || !query.isEmpty) {
                 SearchField(text: $query, placeholder: "Filtrer les workflows")
                     .feedbackTarget("sidebar.search")
             }
@@ -278,14 +278,29 @@ extension WorkflowFile {
 struct SearchField: View {
     @Binding var text: String
     var placeholder: String
+    var findShortcut = false
+    @FocusState private var searching: Bool
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").accessibilityHidden(true)
+            if findShortcut {
+                Button { searching = true } label: {
+                    Image(systemName: "magnifyingglass").frame(width: 18, height: 26)
+                }
+                .buttonStyle(.plain).keyboardShortcut("f", modifiers: .command)
+                .accessibilityLabel(placeholder).help(placeholder + "  ⌘F")
+            } else {
+                Image(systemName: "magnifyingglass").accessibilityHidden(true)
+            }
             TextField(placeholder, text: $text)
                 .textFieldStyle(.plain)
+                .focused($searching)
                 .foregroundStyle(Palette.ink)
                 .accessibilityLabel(placeholder)
+                .onKeyPress(.escape) {
+                    if !text.isEmpty { text = "" } else { searching = false }
+                    return .handled
+                }
             if !text.isEmpty {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).accessibilityLabel("Effacer la recherche")

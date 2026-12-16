@@ -18,7 +18,7 @@ bin="$(swift build --package-path "$project" --scratch-path "$scratch" -c releas
 
 mkdir -p "$output/Contents/MacOS" "$output/Contents/Resources"
 cp "$bin/WorkflowStudio" "$output/Contents/MacOS/"
-cp "$project/Sources/WorkflowStudio/Resources/prise-en-main.js" "$output/Contents/Resources/"
+cp "$project/Sources/WorkflowStudio/Resources/"*.js "$output/Contents/Resources/"
 swift "$project/scripts/AppIcon.swift" "$output/Contents/Resources/AppIcon.icns"
 
 cat > "$output/Contents/Info.plist" <<'PLIST'

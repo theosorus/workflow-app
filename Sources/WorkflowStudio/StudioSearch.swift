@@ -54,6 +54,10 @@ struct StudioSearch: View {
             actions.append(Result(id: "options", title: "Réglages du workflow", details: studio.selectedFile?.title ?? "",
                                   icon: "slider.horizontal.3", perform: studio.showWorkflowSettings))
         }
+        actions += WorkflowTemplate.allCases.map { template in
+            Result(id: "template." + template.id, title: "Créer depuis l’exemple « \(template.title) »",
+                   details: "Nouvelle copie · Simulation", icon: template.icon) { studio.createWorkflow(from: template) }
+        }
         entries += actions.filter { query.trimmed.isEmpty || $0.title.localizedStandardContains(query.trimmed) }
         return entries
     }

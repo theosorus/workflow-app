@@ -143,8 +143,7 @@ final class Studio {
             } else {
                 let path = self.storage.appendingPathComponent("prise-en-main.js")
                 if !FileManager.default.fileExists(atPath: path.path),
-                   let sample = Bundle.main.url(forResource: "prise-en-main", withExtension: "js")
-                       ?? Bundle.module.url(forResource: "prise-en-main", withExtension: "js", subdirectory: "Resources") {
+                   let sample = WorkflowTemplate.resource("prise-en-main") {
                     try FileManager.default.copyItem(at: sample, to: path)
                 }
                 if FileManager.default.isReadableFile(atPath: path.path) {
@@ -471,20 +470,25 @@ final class Studio {
     func createBuilderWorkflow() {
         guard let graph = builder.graph, builder.conversation.hasProposal, !builder.busy, !builder.analyzing,
               allowSwitch() else { return }
-        let directory = storage.appendingPathComponent("Workflows", isDirectory: true)
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
-            let words = graph.meta.name.lowercased().split { !$0.isLetter && !$0.isNumber }
-            let stem = String(words.joined(separator: "-").prefix(48))
-            let name = stem.isEmpty || stem.utf8.count > 200 ? "workflow" : stem
-            var url = directory.appendingPathComponent(name + ".workflow.js")
-            var suffix = 2
-            while FileManager.default.fileExists(atPath: url.path) {
-                url = directory.appendingPathComponent("\(name)-\(suffix).workflow.js")
-                suffix += 1
-            }
-            try saveBuilderProposal(to: url)
+            try saveBuilderProposal(to: WorkflowTemplate.destination(in: storage, named: graph.meta.name))
+        } catch { notice = error.localizedDescription }
+    }
+
+    func createWorkflow(from template: WorkflowTemplate) {
+        guard let resource = template.resource else {
+            notice = "L’exemple « \(template.title) » manque dans l’application. Relance la compilation du studio."
+            return
+        }
+        guard allowSwitch() else { return }
+        do {
+            let url = try WorkflowTemplate.destination(in: storage, named: template.rawValue)
+            try Data(contentsOf: resource).write(to: url, options: .withoutOverwriting)
+            remember(url)
+            guard let file = selectedFile, file.url.resolvingSymlinksInPath() == url.resolvingSymlinksInPath() else { return }
+            var options = LaunchOptions(directory: file.url.deletingLastPathComponent().path)
+            options.requestReadOnly()
+            storeLaunch(options, for: file)
         } catch { notice = error.localizedDescription }
     }
 
