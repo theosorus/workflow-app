@@ -483,6 +483,9 @@ struct Feedback {
             if enabled("graph") {
                 runs.append(await verifyGraph(runtime: runtime, storage: work, output: output, size: size))
             }
+            if suite == "history-volume" {
+                runs.append(await verifyHistoryVolume(runtime: runtime, storage: work, output: output, size: size))
+            }
             if enabled("history") {
                 runs.append(await verifyHistory(runtime: runtime, storage: work, output: output, size: size))
             }

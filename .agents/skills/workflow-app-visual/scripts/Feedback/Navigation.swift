@@ -14,7 +14,7 @@ final class FeedbackWindow: NSWindow {
 }
 
 @MainActor
-private extension NSWindow {
+extension NSWindow {
     func key(_ code: UInt16, _ text: String, modifiers: NSEvent.ModifierFlags = []) throws {
         for kind: NSEvent.EventType in [.keyDown, .keyUp] {
             guard let event = NSEvent.keyEvent(
@@ -28,7 +28,7 @@ private extension NSWindow {
         }
     }
 
-    func replaceQuery(_ query: String) throws {
+    fileprivate func replaceQuery(_ query: String) throws {
         guard let editor = firstResponder as? NSTextView, editor.isFieldEditor else {
             throw StudioError("Le champ de recherche n’a pas le focus.")
         }
