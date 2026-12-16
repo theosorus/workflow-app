@@ -25,14 +25,18 @@ struct JavaScriptEditor: View {
     var documentID: String?
     var graph: WorkflowGraph?
     var revealNode: ((String) -> Void)?
+    var compact = false
+    var editorLabel: String?
 
     @State private var position = ScriptPosition()
 
     var body: some View {
         VStack(spacing: 0) {
             NativeEditor(editor: self, position: position)
-            Divider().overlay(Palette.line)
-            EditorToolbar(position: position, readOnly: readOnly, graph: graph, revealNode: revealNode)
+            if !compact {
+                Divider().overlay(Palette.line)
+                EditorToolbar(position: position, readOnly: readOnly, graph: graph, revealNode: revealNode)
+            }
         }
     }
 }
@@ -195,7 +199,7 @@ private struct NativeEditor: NSViewRepresentable {
             if view.isEditable == editor.readOnly || mounting {
                 view.isEditable = !editor.readOnly
                 view.allowsUndo = !editor.readOnly
-                view.setAccessibilityLabel(editor.readOnly ? "Aperçu du script JavaScript" : "Script JavaScript")
+                view.setAccessibilityLabel(editor.editorLabel ?? (editor.readOnly ? "Aperçu du script JavaScript" : "Script JavaScript"))
             }
             let changed = !view.string.utf8.elementsEqual(editor.text.utf8)
             if changed {
@@ -220,7 +224,7 @@ private struct NativeEditor: NSViewRepresentable {
             if mounting || jump {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.document.view.delegate === self else { return }
-                    if !self.editor.readOnly { self.document.focus() }
+                    if !self.editor.readOnly && (!self.editor.compact || jump) { self.document.focus() }
                     if jump, let line = self.editor.line { self.document.reveal(line) }
                     self.updatePosition()
                 }
