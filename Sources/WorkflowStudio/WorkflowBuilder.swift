@@ -100,6 +100,9 @@ struct BuilderConversation: Codable, Identifiable {
     var outputTokens = 0
     var modelChoice: BuilderModel? = nil
     var draftAuthor: BuilderModel? = nil
+    // Optional so conversations from earlier versions can still be opened.
+    var unsentText: String?
+    var unsentAnswers: [Int: String]?
 
     var hasProposal: Bool {
         draft.map { Self.digest($0) != originDigest } ?? false
@@ -114,7 +117,13 @@ struct BuilderConversation: Codable, Identifiable {
             return String(message.content.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(58))
         }
         if let origin { return URL(fileURLWithPath: origin).lastPathComponent }
+        if let text = unsentText?.trimmed, !text.isEmpty { return String(text.prefix(58)) }
         return "Nouvelle conversation"
+    }
+
+    var isBlank: Bool {
+        messages.isEmpty && draft == nil && origin == nil && unsentText?.isEmpty != false
+            && modelChoice == nil && constraints.isEmpty && clarify && size == .unrestricted
     }
 
     static func digest(_ source: String) -> String {
@@ -132,8 +141,14 @@ final class WorkflowBuilder {
 
     private let archiveURL: URL
     private var archive: Archive
-    var input = ""
-    private(set) var selectedAnswers: [Int: String] = [:]
+    var input: String {
+        get { conversation.unsentText ?? "" }
+        set {
+            guard newValue != input else { return }
+            update(deferred: true) { $0.unsentText = newValue.isEmpty ? nil : newValue }
+        }
+    }
+    var selectedAnswers: [Int: String] { conversation.unsentAnswers ?? [:] }
     var error: String?
     var graphError: String?
     var graph: WorkflowGraph?
@@ -142,6 +157,7 @@ final class WorkflowBuilder {
 
     private var requestTask: Task<Void, Never>?
     @ObservationIgnored private var analysisTask: Task<Void, Never>?
+    @ObservationIgnored private var persistTask: Task<Void, Never>?
 
     init(storage: URL) {
         archiveURL = storage.appendingPathComponent("Builder.json")
@@ -172,7 +188,9 @@ final class WorkflowBuilder {
 
     func chooseAnswer(_ value: String, to index: Int) {
         guard !busy, questions.indices.contains(index), questions[index].choices.contains(value) else { return }
-        selectedAnswers[index] = value
+        var answers = selectedAnswers
+        answers[index] = answers[index] == value && questions.count > 1 ? nil : value
+        update { $0.unsentAnswers = answers.isEmpty ? nil : answers }
     }
 
     func chooseModel(_ model: BuilderModel) {
@@ -183,19 +201,14 @@ final class WorkflowBuilder {
     func create(runtime: RuntimeClient, origin: String? = nil, source: String? = nil) {
         guard !busy else { return }
         let conversation = BuilderConversation(draft: source, origin: origin, originDigest: source.map(BuilderConversation.digest))
-        if archive.conversations.count == 1, self.conversation.messages.isEmpty, self.conversation.draft == nil {
-            archive.conversations = [conversation]
-        } else {
-            archive.conversations.insert(conversation, at: 0)
-        }
+        archive.conversations.removeAll(where: \.isBlank)
+        archive.conversations.insert(conversation, at: 0)
         select(conversation.id, runtime: runtime)
     }
 
     func select(_ id: UUID, runtime: RuntimeClient) {
         guard !busy, archive.conversations.contains(where: { $0.id == id }) else { return }
         archive.selected = id
-        input = ""
-        selectedAnswers = [:]
         error = nil
         graph = nil
         persist()
@@ -230,9 +243,11 @@ final class WorkflowBuilder {
             }
             let text = (answers + [input.trimmingCharacters(in: .whitespacesAndNewlines)])
                 .filter { !$0.isEmpty }.joined(separator: "\n\n")
-            input = ""
-            selectedAnswers = [:]
-            update { $0.messages.append(BuilderMessage(role: .user, content: text)) }
+            update {
+                $0.unsentText = nil
+                $0.unsentAnswers = nil
+                $0.messages.append(BuilderMessage(role: .user, content: text))
+            }
         } else if !canRetry { return }
 
         error = nil
@@ -313,13 +328,25 @@ final class WorkflowBuilder {
         }
     }
 
-    private func update(_ change: (inout BuilderConversation) -> Void) {
+    private func update(deferred: Bool = false, _ change: (inout BuilderConversation) -> Void) {
         guard let index = archive.conversations.firstIndex(where: { $0.id == archive.selected }) else { return }
         change(&archive.conversations[index])
-        persist()
+        if deferred {
+            persistTask?.cancel()
+            persistTask = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+                self?.persist()
+            }
+        } else { persist() }
+    }
+
+    func flushInput() {
+        if persistTask != nil { persist() }
     }
 
     private func persist() {
+        persistTask?.cancel()
+        persistTask = nil
         do {
             try JSONEncoder().encode(archive).write(to: archiveURL, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archiveURL.path)

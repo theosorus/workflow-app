@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let studio else { return .terminateNow }
+        studio.builder.flushInput()
         guard studio.allowSwitch() else { return .terminateCancel }
         guard studio.running || studio.builder.busy else { return .terminateNow }
         studio.stop()

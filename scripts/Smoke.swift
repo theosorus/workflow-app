@@ -223,6 +223,8 @@ struct Smoke {
         try await wait("proposition du builder") { !builder.busy && !builder.analyzing }
         try check(builder.graph != nil && builder.conversation.draft?.contains("Relis seulement") == true,
                   builder.error ?? builder.graphError ?? "La proposition du builder est absente.")
+        try check(builder.conversation.draft?.contains("Ajoute une étape de relecture.") == true,
+                  "La clarification a perdu la demande initiale.")
         try check(studio.source == original, "Le builder a appliqué la proposition sans action de l’utilisateur.")
         studio.applyBuilderDraft(createNew: false)
         try await wait("application de la proposition") { !studio.analyzing }
@@ -242,6 +244,14 @@ struct Smoke {
         let studio = Studio(storage: directory)
         studio.configure(RuntimeSettings(cli: cli.path))
         studio.newBuilder()
+        let firstID = studio.builder.selectedID
+        studio.builder.input = "Une idée à conserver 🌿"
+        studio.newBuilder()
+        try check(studio.builder.input.isEmpty && studio.builder.selectedID != firstID, "Le nouveau message n’est pas isolé.")
+        studio.builder.select(firstID, runtime: studio.runtime)
+        try check(studio.builder.input == "Une idée à conserver 🌿", "Le brouillon a été perdu au changement de conversation.")
+        let restoredInput = WorkflowBuilder(storage: directory)
+        try check(restoredInput.input == studio.builder.input, "La saisie n’a pas été retrouvée à la réouverture.")
         studio.builder.updateBrief(clarify: false)
         studio.builder.input = "Transforme des notes en une checklist."
         studio.sendToBuilder()
@@ -254,9 +264,32 @@ struct Smoke {
         try await wait("graphe du workflow créé") { !studio.analyzing }
         try check(studio.selectedFile?.url == path, "Le workflow créé n’a pas été ouvert dans la bibliothèque.")
         try check(studio.source == draft && studio.graph != nil && !studio.dirty, "Le script créé diffère de la proposition.")
+        let reopened = Studio(storage: directory)
+        reopened.showBuilder(usingCurrentScript: true)
+        try await wait("réouverture d’une proposition enregistrée") { !reopened.builder.analyzing && !reopened.analyzing }
+        try check(reopened.builder.graph != nil && reopened.builder.input.isEmpty,
+                  "L’aperçu du Builder n’est pas restauré ou l’ancien message a été renvoyé.")
         guard let created = studio.selectedFile else { throw StudioError("Workflow créé absent.") }
         studio.removeFromLibrary(created)
         try check(FileManager.default.fileExists(atPath: path.path), "Retirer de la bibliothèque a supprimé le script.")
+        var previous: URL?
+        for index in 1...2 {
+            studio.newBuilder()
+            studio.builder.updateBrief(clarify: false)
+            studio.builder.input = "Fichier \(index)"
+            studio.sendToBuilder()
+            try await wait("création directe \(index)") { !studio.builder.busy && !studio.builder.analyzing }
+            studio.createBuilderWorkflow()
+            try await wait("enregistrement en bibliothèque \(index)") { !studio.analyzing }
+            guard let saved = studio.selectedFile?.url else { throw StudioError("Le Builder n’a pas créé de fichier local.") }
+            try check(saved != previous && saved.deletingLastPathComponent().lastPathComponent == "Workflows"
+                      && studio.source.contains("Fichier \(index)"), "La création directe a réutilisé un nom de fichier existant.")
+            if let previous {
+                let original = try String(contentsOf: previous, encoding: .utf8)
+                try check(original.contains("Fichier 1"), "L’ancien script du même nom a été écrasé.")
+            }
+            previous = saved
+        }
     }
 
     private static func checkCodexCreation(runtime cli: URL, directory: URL) async throws {
@@ -300,6 +333,10 @@ struct Smoke {
             try check(studio.builder.questions.count == 2 && !studio.builder.canSend, "La clarification n’attend pas les choix.")
             studio.builder.chooseAnswer("Tout le projet", to: 0)
             try check(!studio.builder.canSend, "Un seul choix déclenche l’envoi avant la deuxième réponse.")
+            let pending = studio.builder.selectedID
+            studio.newBuilder()
+            studio.builder.select(pending, runtime: studio.runtime)
+            try check(studio.builder.selectedAnswers[0] == "Tout le projet", "La sélection a été perdue avant l’envoi.")
             studio.builder.chooseAnswer("Une synthèse", to: 1)
             try check(studio.builder.canSend, "Les choix ne peuvent pas être envoyés sans texte.")
             studio.builder.input = "Avec des exemples."

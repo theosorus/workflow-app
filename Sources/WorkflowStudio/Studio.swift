@@ -282,12 +282,14 @@ final class Studio {
             } else {
                 builder.create(runtime: runtime, origin: file.path, source: source)
             }
-        } else if builder.graph == nil && !builder.analyzing { builder.analyze(runtime: runtime) }
+        }
+        if builder.graph == nil && !builder.analyzing { builder.analyze(runtime: runtime) }
         inHistory = false
         inBuilder = true
     }
 
     func newBuilder() {
+        guard !builder.busy else { showBuilder(); return }
         builder.create(runtime: runtime)
         showBuilder()
     }
@@ -361,6 +363,26 @@ final class Studio {
             rememberBuilderLaunch(conversation.proposalAuthor, graph: builder.graph, for: file)
             builder.link(to: file.path, source: source)
         }
+    }
+
+    func createBuilderWorkflow() {
+        guard let graph = builder.graph, builder.conversation.hasProposal, !builder.busy, !builder.analyzing,
+              allowSwitch() else { return }
+        let directory = storage.appendingPathComponent("Workflows", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            let words = graph.meta.name.lowercased().split { !$0.isLetter && !$0.isNumber }
+            let stem = String(words.joined(separator: "-").prefix(48))
+            let name = stem.isEmpty || stem.utf8.count > 200 ? "workflow" : stem
+            var url = directory.appendingPathComponent(name + ".workflow.js")
+            var suffix = 2
+            while FileManager.default.fileExists(atPath: url.path) {
+                url = directory.appendingPathComponent("\(name)-\(suffix).workflow.js")
+                suffix += 1
+            }
+            try saveBuilderProposal(to: url)
+        } catch { notice = error.localizedDescription }
     }
 
     private func rememberBuilderLaunch(_ author: BuilderModel?, graph: WorkflowGraph?, for file: WorkflowFile) {
