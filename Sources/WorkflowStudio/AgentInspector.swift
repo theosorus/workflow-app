@@ -96,6 +96,8 @@ struct AgentInspector: View {
         }
         .font(.system(size: 13))
         .disabled(studio.analyzing)
+        // Leave room for the native find/replace bar and line-number gutter in compact editors.
+        .preference(key: InspectorWidth.self, value: page == .javascript || page == .schema ? 378 : 0)
     }
 
     private var identity: some View {

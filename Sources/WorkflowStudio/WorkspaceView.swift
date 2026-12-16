@@ -10,9 +10,17 @@ extension Studio.Tab {
     }
 }
 
+struct InspectorWidth: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 struct WorkspaceView: View {
     let studio: Studio
     let scriptSession: ScriptEditorSession
+    @State private var inspectorMinimum: CGFloat = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -28,6 +36,7 @@ struct WorkspaceView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onPreferenceChange(InspectorWidth.self) { inspectorMinimum = $0 }
     }
 
     // A previous graph can still be present during the debounced CLI analysis.
@@ -101,7 +110,7 @@ struct WorkspaceView: View {
                     if studio.inspectorOpen, let node = graph.flattened.first(where: { $0.id == studio.nodeID }) {
                         Divider().overlay(Palette.line)
                         inspector(node)
-                            .frame(width: min(360, max(298, viewport.size.width * 0.31)))
+                            .frame(width: max(inspectorMinimum, min(360, max(298, viewport.size.width * 0.31))))
                     }
                 }
             }

@@ -123,7 +123,11 @@ func verifyAccessibility(runtime: RuntimeSettings, storage: URL, output: URL, si
             try await wait("la barre de recherche du code") {
                 code.enclosingScrollView?.isFindBarVisible == true && !host.isEnabled("graph.index.query")
             }
-            return "La recherche native de texte reste distincte de la recherche d’étapes."
+            try await wait("une barre de recherche sans rognage") {
+                guard let bar = code.enclosingScrollView?.findBarView else { return false }
+                return bar.bounds.width > 0 && bar.bounds.width >= bar.fittingSize.width
+            }
+            return "La barre native tient dans le volet. La recherche d’étapes reste fermée."
         }
         func inSearch() -> Bool {
             host.isEnabled("graph.index.query") && (host.window.firstResponder as? NSTextView)?.isFieldEditor == true
