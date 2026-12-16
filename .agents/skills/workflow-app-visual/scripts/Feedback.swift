@@ -477,6 +477,9 @@ struct Feedback {
                 runs.append(await resumeComposer(runtime: runtime, storage: work, output: output, size: size))
                 runs.append(await recover(runtime: runtime, storage: work, output: output, size: size))
             }
+            if enabled("inspector") {
+                runs.append(await verifyInspector(runtime: runtime, storage: work, output: output, size: size))
+            }
             if enabled("script") {
                 runs.append(await verifyScript(runtime: runtime, storage: work, output: output, size: size))
             }
