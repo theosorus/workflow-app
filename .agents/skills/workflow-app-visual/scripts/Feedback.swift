@@ -455,6 +455,10 @@ struct Feedback {
         }
         runs.append(await verifyGraphNavigation(runtime: runtime, storage: work, output: output))
         let fixture = RuntimeSettings(cli: arguments[5])
+        for size in sizes {
+            runs.append(await verifyExecution(runtime: fixture, storage: work, output: output, size: size))
+        }
+        runs.append(await verifyLaunchRecovery(runtime: fixture, storage: work, output: output))
         let policy = WorkflowPolicyScenario(runtime: fixture, storage: work, output: output)
         runs.append(await policy.run())
         runs.append(await verifyBuilderModel(runtime: fixture, storage: work, output: output))

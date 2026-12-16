@@ -2,6 +2,7 @@ const { spawn } = require("node:child_process");
 
 const command = process.argv.slice(2);
 const runtime = process.env.DW_VISUAL_RUNTIME;
+const fake = command.includes("--executor") && command[command.indexOf("--executor") + 1] === "fake";
 if (!runtime) {
   console.error("Indique le CLI compilé avec DW_VISUAL_RUNTIME.");
   process.exitCode = 2;
@@ -14,8 +15,13 @@ if (!runtime) {
     { id: prefix + "dw-context", name: "Modèle à long contexte" },
   ];
   process.stdout.write(JSON.stringify({ version: 1, executor: harness, models }) + "\n");
+} else if ((["run", "resume"].includes(command[0]) && (!command.includes("--simulate") || !fake))
+    || (command[0] === "builder" && !fake)) {
+  console.error("Le parcours d’interface autorise uniquement les simulations.");
+  process.exitCode = 2;
 } else {
-  const child = spawn(process.execPath, [runtime, ...command], { stdio: "inherit" });
+  // The parent forwards cancellation. Sending it twice can interrupt journal finalization.
+  const child = spawn(process.execPath, [runtime, ...command], { stdio: "inherit", detached: true });
   for (const signal of ["SIGINT", "SIGTERM"]) {
     process.on(signal, () => child.kill(signal));
   }

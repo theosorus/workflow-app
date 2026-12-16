@@ -36,6 +36,7 @@ struct HistoryView: View {
                                                 in: RoundedRectangle(cornerRadius: 7))
                                 }
                                 .buttonStyle(.plain)
+                                .feedbackTarget("history.row.\(run.id)")
                             }
                         }.padding(12)
                     }
@@ -52,6 +53,7 @@ struct HistoryView: View {
                                     }
                                     .buttonStyle(StudioButton())
                                     .disabled(studio.running)
+                                    .feedbackTarget("history.resume")
                                 }
                                 if inspection.incompleteTail { Text("Les dernières lignes du journal sont incomplètes.").foregroundStyle(Palette.amber) }
                                 if inspection.replayEntries.isEmpty { Text("Aucun appel agent dans ce journal.").foregroundStyle(Palette.muted) }
