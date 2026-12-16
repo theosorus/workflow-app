@@ -510,6 +510,7 @@ struct Feedback {
             let policy = WorkflowPolicyScenario(runtime: fixture, storage: work, output: output)
             runs.append(await policy.run())
             runs.append(await verifyBuilderModel(runtime: fixture, storage: work, output: output))
+            runs.append(await verifyBuilderSessions(runtime: fixture, storage: work, output: output))
         }
         guard !runs.isEmpty else { throw StudioError("Groupe de scénarios inconnu. Consulte feedback.sh --help.") }
         let passed = runs.allSatisfy(\.passed)

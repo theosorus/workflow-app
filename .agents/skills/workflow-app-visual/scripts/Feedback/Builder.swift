@@ -45,7 +45,8 @@ func verifyCreation(runtime: RuntimeSettings, storage: URL, output: URL, size: C
             try await host.click("library.create")
             try await wait("l’ouverture du Builder") { studio.inBuilder && host.isEnabled("builder.input") }
             guard studio.builder.conversation.draft == nil, !host.isEnabled("builder.send"),
-                  !host.isEnabled("builder.create"), studio.builder.modelChoice.harness == .fake else {
+                  !host.isEnabled("builder.create"), host.isEnabled("builder.chooseModel"),
+                  studio.builder.modelChoice.harness == .fake else {
                 throw StudioError("L’état initial du Builder ne correspond pas à une nouvelle conversation.")
             }
             return "Nouvelle conversation en simulation. Envoi désactivé tant que le champ est vide."
@@ -56,7 +57,10 @@ func verifyCreation(runtime: RuntimeSettings, storage: URL, output: URL, size: C
             guard !studio.builder.busy, studio.builder.conversation.messages.isEmpty else {
                 throw StudioError("L’amorce a lancé une demande sans validation.")
             }
-            return "Amorce prête à modifier. Aucun message transmis."
+            guard studio.builder.conversation.constraints.contains(.readOnly) else {
+                throw StudioError("L’amorce d’audit n’a pas demandé la lecture seule dans le cadrage.")
+            }
+            return "Lecture seule demandée. Amorce prête à modifier, aucun message transmis."
         }
         try await trace.record("03-saisir", expecting: "Le champ natif prend le texte, accents et emoji compris", host: host) {
             try host.typeMessage(goal, replacing: true)
@@ -82,6 +86,7 @@ func verifyCreation(runtime: RuntimeSettings, storage: URL, output: URL, size: C
             guard studio.builder.graph != nil, studio.builder.conversation.hasProposal,
                   studio.builder.conversation.messages.count == 4,
                   studio.builder.conversation.messages[2].displayContent == "Une checklist à suivre",
+                  host.isEnabled("builder.example.model"), host.isEnabled("builder.preview.read-only"),
                   !host.isEnabled("builder.apply"), studio.library.files.isEmpty else {
                 throw StudioError(studio.builder.error ?? studio.builder.graphError ?? "La proposition de création est invalide.")
             }

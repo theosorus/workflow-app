@@ -31,8 +31,10 @@ struct BuilderView: View {
                         .frame(width: width)
                         .background(Palette.sidebar)
                     Divider().overlay(Palette.line)
-                    BuilderPreview(studio: studio, compact: viewport.size.width - width < 400)
-                        .id(builder.selectedID)
+                    BuilderPreview(studio: studio, compact: viewport.size.width - width < 400) {
+                        chooseModel = true
+                    }
+                    .id(builder.selectedID)
                 }
             }
         }
@@ -60,7 +62,7 @@ struct BuilderView: View {
                     .multilineTextAlignment(.center)
                     .padding(.top, compact ? 12 : 18)
                     .accessibilityAddTraits(.isHeader)
-                Text("Tu pourras ajuster la proposition du Builder avant de l’enregistrer.")
+                Text("Prépare le script ici. Tu choisiras le dossier du projet au lancement.")
                     .font(.system(size: 13))
                     .foregroundStyle(Palette.muted)
                     .multilineTextAlignment(.center)
@@ -68,22 +70,8 @@ struct BuilderView: View {
                 if builder.error != nil { recovery.padding(.top, 12) }
                 composer(welcome: true, compact: false)
                     .padding(.top, compact ? 18 : 26)
-                if builder.modelChoice.harness == .fake {
-                    HStack(spacing: 5) {
-                        Image(systemName: "flask").accessibilityHidden(true)
-                        Text("La simulation utilise des réponses d’exemple.")
-                        Button("Choisir un modèle") { chooseModel = true }
-                            .buttonStyle(.plain)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(Palette.accent)
-                    }
-                    .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                BuilderModeSummary(model: builder.modelChoice) { chooseModel = true }
                     .padding(.top, 10)
-                } else {
-                    Label("Les nouveaux agents utiliseront \(builder.modelChoice.harness.title) par défaut.", systemImage: "cpu")
-                        .font(.system(size: 12)).foregroundStyle(Palette.muted)
-                        .padding(.top, 10)
-                }
                 HStack(spacing: 10) {
                     ForEach(BuilderStarter.creation) { starter in
                         starterButton(starter, compact: false)
@@ -106,6 +94,9 @@ struct BuilderView: View {
                 builder.input = starter.prompt
             } else {
                 builder.input += "\n" + starter.prompt
+            }
+            for constraint in starter.constraints where !builder.conversation.constraints.contains(constraint) {
+                builder.updateBrief(constraint: constraint)
             }
             composing = true
         } label: {
@@ -445,7 +436,8 @@ struct BuilderView: View {
                     Button { studio.sendToBuilder() } label: {
                         HStack(spacing: 6) {
                             if compact { Image(systemName: "arrow.up") }
-                            Text(builder.selectedAnswers.isEmpty ? "Envoyer" : "Envoyer mes choix")
+                            Text(welcome && builder.modelChoice.harness == .fake ? "Essayer le Builder" :
+                                 builder.selectedAnswers.isEmpty ? "Envoyer" : "Envoyer mes choix")
                             if !compact {
                                 Text("⌘↩").font(.system(size: 11, weight: .medium)).accessibilityHidden(true)
                             }
@@ -514,20 +506,43 @@ struct BuilderView: View {
     private func briefButton(compact: Bool) -> some View {
         let brief = builder.conversation
         let custom = !brief.clarify || !brief.constraints.isEmpty || brief.size != .unrestricted
+        let readOnly = brief.constraints.contains(.readOnly)
+        let label = readOnly ? "Lecture seule demandée" : "Cadrage"
         return Button { showBrief = true } label: {
             HStack(spacing: 6) {
-                Image(systemName: "slider.horizontal.3")
-                if !compact { Text("Cadrage") }
+                Image(systemName: readOnly ? "lock.shield" : "slider.horizontal.3")
+                if !compact { Text(label) }
             }
             .font(.system(size: 12, weight: .medium))
             .padding(.horizontal, 9).frame(height: 32)
         }
         .buttonStyle(StudioPlainButton(selected: custom))
-        .accessibilityLabel("Cadrage de la demande")
-        .help("Cadrage de la demande")
+        .accessibilityLabel(readOnly ? "Cadrage · Lecture seule demandée" : "Cadrage de la demande")
+        .help(readOnly ? "Le Builder reçoit la consigne. Vérifie les permissions avant le lancement." : "Cadrage de la demande")
         .feedbackTarget("builder.brief")
         .popover(isPresented: $showBrief, arrowEdge: .top) { BuilderBrief(builder: builder) }
         .disabled(builder.busy)
+    }
+}
+
+struct BuilderModeSummary: View {
+    let model: BuilderModel
+    let chooseModel: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if model.harness == .fake {
+                Label("La démo locale crée un seul agent d’exemple, sans analyser ton projet.", systemImage: "flask")
+                Button("Choisir un modèle", action: chooseModel)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Palette.accent)
+                    .fontWeight(.semibold)
+                    .feedbackTarget("builder.chooseModel")
+            } else {
+                Label("À l’envoi, \(model.harness.title) crée le script et devient le choix par défaut des nouveaux agents.", systemImage: "cpu")
+            }
+        }
+        .font(.system(size: 12)).foregroundStyle(Palette.muted)
     }
 }
 
@@ -570,20 +585,27 @@ private struct BuilderReplyText: View, Equatable {
 private struct BuilderPreview: View {
     let studio: Studio
     let compact: Bool
+    let chooseModel: () -> Void
     private var builder: WorkflowBuilder { studio.builder }
     @State private var preview = true
     @State private var selectedNode: String?
+
+    private var simulated: Bool {
+        builder.conversation.hasProposal && builder.conversation.proposalAuthor?.harness == .fake
+    }
 
     var body: some View {
         let node = builder.graph?.flattened.first { $0.id == selectedNode }
         return VStack(spacing: 0) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(builder.conversation.hasProposal ? "Proposition" : "Script actuel")
+                    Text(simulated ? "Exemple simulé" : builder.conversation.hasProposal ? "Proposition" : "Script actuel")
                         .font(.system(size: 14, weight: .semibold)).lineLimit(1)
                     if let node {
                         Text("\(node.title) · ligne \(node.line)")
                             .font(.system(size: 11)).foregroundStyle(Palette.muted).lineLimit(1)
+                    } else if simulated && builder.conversation.origin == nil {
+                        Text("Démonstration locale").font(.system(size: 11)).foregroundStyle(Palette.muted)
                     } else if let name = builder.graph?.meta.name {
                         Text(name).font(.system(size: 11)).foregroundStyle(Palette.muted).lineLimit(1).help(name)
                     }
@@ -619,11 +641,44 @@ private struct BuilderPreview: View {
             }
             if builder.conversation.hasProposal {
                 Divider().overlay(Palette.line)
+                proposalNotes
                 proposalActions
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: builder.conversation.draft) { selectedNode = nil }
+    }
+
+    @ViewBuilder
+    private var proposalNotes: some View {
+        let readOnly = builder.conversation.constraints.contains(.readOnly)
+        if simulated || readOnly {
+            VStack(alignment: .leading, spacing: 6) {
+                if simulated {
+                    if builder.modelChoice.harness == .fake {
+                        Button(action: chooseModel) {
+                            Label("Choisir un modèle pour adapter les étapes", systemImage: "cpu")
+                                .fontWeight(.medium)
+                        }
+                        .buttonStyle(.plain).foregroundStyle(Palette.accent)
+                        .feedbackTarget("builder.example.model")
+                        .disabled(builder.busy)
+                    } else {
+                        Label("Envoie une nouvelle demande à \(builder.modelChoice.harness.title) pour adapter cet exemple.",
+                              systemImage: "flask")
+                    }
+                }
+                if readOnly {
+                    Label("Vérifie la lecture seule dans Permissions avant le lancement.", systemImage: "lock.shield")
+                        .feedbackTarget("builder.preview.read-only")
+                }
+            }
+            .font(.system(size: 12)).foregroundStyle(Palette.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 14).padding(.top, 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Palette.sidebar)
+        }
     }
 
     private var proposalActions: some View {
@@ -662,11 +717,12 @@ private struct BuilderStarter: Identifiable {
     let tint: Color
     let title: String
     var detail = ""
+    var constraints: [BuilderConstraint] = []
     let prompt: String
 
     static let creation = [
         Self(id: "review", symbol: "doc.text.magnifyingglass", tint: Palette.sky, title: "Auditer un projet",
-             detail: "Repérer les fragilités et proposer des correctifs.",
+             detail: "Repérer les fragilités et proposer des correctifs.", constraints: [.readOnly],
              prompt: "Analyse mon projet en lecture seule. Examine le code et les tests en parallèle, puis classe les problèmes par impact avec des pistes de correction."),
         Self(id: "release", symbol: "shippingbox", tint: Palette.accent, title: "Préparer une livraison",
              detail: "Vérifier les changements et rédiger une note de version.",
@@ -713,7 +769,7 @@ private struct BuilderMark: View {
     }
 }
 
-private struct BuilderBrief: View {
+struct BuilderBrief: View {
     let builder: WorkflowBuilder
     @Environment(\.dismiss) private var dismiss
 
@@ -737,10 +793,16 @@ private struct BuilderBrief: View {
             ))
             Divider().overlay(Palette.line)
             ForEach(BuilderConstraint.allCases) { constraint in
-                Toggle(constraint.title, isOn: Binding(
+                Toggle(constraint == .readOnly ? "Demander la lecture seule aux agents" : constraint.title, isOn: Binding(
                     get: { builder.conversation.constraints.contains(constraint) },
                     set: { _ in builder.updateBrief(constraint: constraint) }
                 ))
+                .feedbackTarget("builder.constraint.\(constraint.id)")
+            }
+            if builder.conversation.constraints.contains(.readOnly) {
+                Text("Cette consigne guide le Builder. Vérifie l’accès au projet dans Permissions avant le lancement.")
+                    .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .font(.system(size: 13)).padding(16).frame(width: 340)
@@ -752,48 +814,102 @@ private struct BuilderBrief: View {
 struct BuilderModelChooser: View {
     let studio: Studio
     @Environment(\.dismiss) private var dismiss
-    @State private var harness: Harness
+    @State private var harness: Harness?
     @State private var providerID: UUID?
 
     init(studio: Studio) {
         self.studio = studio
-        _harness = State(initialValue: studio.builder.modelChoice.harness)
-        _providerID = State(initialValue: studio.builder.modelChoice.providerID)
+        let current = studio.builder.modelChoice
+        _harness = State(initialValue: current.harness == .fake ? nil : current.harness)
+        _providerID = State(initialValue: current.providerID)
     }
 
+    private var current: BuilderModel { studio.builder.modelChoice }
+
     var body: some View {
-        let current = studio.builder.modelChoice
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 9) {
+            if let harness { models(for: harness) }
+            else { sessions }
+        }
+        .padding(14).frame(width: 380)
+        .foregroundStyle(Palette.ink)
+        .background(Palette.panel)
+    }
+
+    private var sessions: some View {
+        VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("Modèle du Builder").font(.system(size: 16, weight: .semibold))
                 Spacer()
-                Button("Connexions…") {
-                    dismiss()
-                    studio.showConnections(for: harness)
+                StudioIconButton(icon: "xmark", label: "Fermer le choix du modèle") { dismiss() }
+            }
+            Text("Choisis une application. Tu pourras tester sa session locale ou configurer un profil.")
+                .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 3)
+            ForEach(HarnessProfiles.supported) { candidate in
+                Button {
+                    providerID = candidate == current.harness ? current.providerID : nil
+                    harness = candidate
+                } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: "cpu").foregroundStyle(Palette.sky).frame(width: 18)
+                        Text(candidate.title).fontWeight(.medium).foregroundStyle(Palette.ink)
+                        Spacer(minLength: 6)
+                        let configured = !studio.profiles[candidate].providers.isEmpty
+                        Text(configured ? "Session ou profil" : "Session locale")
+                            .font(.system(size: 11))
+                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .medium))
+                    }
+                    .padding(.horizontal, 10).frame(height: 36)
                 }
-                .buttonStyle(.plain)
-                .font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.accent)
+                .buttonStyle(StudioPlainButton(selected: current.harness == candidate))
+                .background(Palette.card, in: RoundedRectangle(cornerRadius: 8))
+                .feedbackTarget("builder.model.harness.\(candidate.rawValue)")
             }
-            Picker("Harnais", selection: $harness) {
-                ForEach([.fake] + HarnessProfiles.supported) { Text($0.title).tag($0) }
-            }
-            .pickerStyle(.segmented).labelsHidden()
-            .onChange(of: harness) { providerID = harness == current.harness ? current.providerID : nil }
-            if harness == .fake {
-                Text("Réponses de démonstration sans fournisseur.").font(.system(size: 12)).foregroundStyle(Palette.muted)
-                Button("Utiliser la simulation") { select(BuilderModel()) }.buttonStyle(StudioButton(prominent: true))
-            } else {
-                ConnectionPicker(profiles: studio.profiles, harness: harness, providerID: $providerID)
-                ModelList(studio: studio, harness: harness, providerID: providerID,
-                          selected: current.harness == harness && current.providerID == providerID ? current.model.map { [$0] } ?? [] : [],
-                          multiple: false) { model in
-                    select(BuilderModel(harness: harness, providerID: providerID, model: model.id))
+            Divider().overlay(Palette.line).padding(.vertical, 4)
+            Button { select(BuilderModel()) } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: "flask").frame(width: 18)
+                    Text("Simulation").fontWeight(.medium)
+                    Spacer()
+                    Text("Exemple sans compte").font(.system(size: 11))
+                    if current.harness == .fake { Image(systemName: "checkmark") }
                 }
+                .padding(.horizontal, 10).frame(height: 36)
             }
+            .buttonStyle(StudioPlainButton(selected: current.harness == .fake))
+            .accessibilityAddTraits(current.harness == .fake ? .isSelected : [])
+            .feedbackTarget("builder.model.simulation")
         }
-        .padding(14)
-        .frame(width: 380)
-        .background(Palette.panel)
+        .font(.system(size: 13))
+    }
+
+    @ViewBuilder
+    private func models(for selected: Harness) -> some View {
+        HStack(spacing: 5) {
+            StudioIconButton(icon: "chevron.left", label: "Changer de session ou revenir à la simulation") { harness = nil }
+                .feedbackTarget("builder.model.back")
+            Text(selected.title).font(.system(size: 16, weight: .semibold))
+            Spacer(minLength: 0)
+            Button {
+                dismiss()
+                studio.showConnections(for: selected)
+            } label: {
+                Label("Connexions…", systemImage: "gearshape")
+                    .font(.system(size: 12, weight: .medium))
+                    .padding(.horizontal, 7).frame(height: 32)
+            }
+            .buttonStyle(StudioPlainButton())
+            .help("Tester la session de \(selected.title) ou configurer un profil")
+            .feedbackTarget("builder.model.connections")
+        }
+        ConnectionPicker(profiles: studio.profiles, harness: selected, providerID: $providerID)
+        ModelList(studio: studio, harness: selected, providerID: providerID,
+                  selected: current.harness == selected && current.providerID == providerID ? current.model.map { [$0] } ?? [] : [],
+                  multiple: false) { model in
+            select(BuilderModel(harness: selected, providerID: providerID, model: model.id))
+        }
     }
 
     private func select(_ model: BuilderModel) {
