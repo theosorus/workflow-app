@@ -95,8 +95,7 @@ struct LaunchSheet: View {
                                 .font(.system(size: 13, weight: pane == page ? .semibold : .medium))
                                 .padding(.horizontal, 12).frame(height: 31)
                         }
-                        .buttonStyle(StudioPlainButton(selected: pane == page))
-                        .accessibilityAddTraits(pane == page ? .isSelected : [])
+                        .studioTab(selected: pane == page)
                         .feedbackTarget("workflow.setup.\(page.rawValue)")
                     }
                 }

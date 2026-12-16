@@ -78,8 +78,7 @@ struct RuntimeSheet: View {
                         Text(page.title).font(.system(size: 13, weight: pane == page ? .semibold : .medium))
                             .padding(.horizontal, 12).frame(height: 31)
                     }
-                    .buttonStyle(StudioPlainButton(selected: pane == page))
-                    .accessibilityAddTraits(pane == page ? .isSelected : [])
+                    .studioTab(selected: pane == page)
                     .feedbackTarget("connections.tab.\(page.rawValue)")
                 }
             }
