@@ -143,7 +143,8 @@ final class FeedbackHost {
 
 @MainActor
 func wait(_ operation: String, until condition: () -> Bool) async throws {
-    let clock = ContinuousClock()
+    // Nothing in this in-process UI can progress while macOS is asleep.
+    let clock = SuspendingClock()
     let deadline = clock.now.advanced(by: .seconds(8))
     while !condition() && clock.now < deadline {
         try await Task.sleep(for: .milliseconds(40))
