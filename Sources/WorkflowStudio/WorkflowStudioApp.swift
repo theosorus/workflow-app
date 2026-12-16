@@ -4,12 +4,17 @@ import SwiftUI
 @MainActor
 struct WorkflowStudioApp: App {
     @State private var studio = Studio()
+    @State private var titleBarInset: CGFloat = 0
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
         Window("Dynamic Workflow", id: "workspace") {
             StudioView(studio: studio)
-                .frame(minWidth: 940, minHeight: 570)
+                // AppKit adds the title bar's safe area to the minimum frame.
+                // Studio already leaves room for the three window controls.
+                .frame(minWidth: 940, minHeight: max(0, 570 - titleBarInset))
+                .ignoresSafeArea(.container, edges: .top)
+                .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { titleBarInset = $0 }
                 .modifier(IncomingScripts(studio: studio))
                 .onAppear { delegate.studio = studio }
         }
