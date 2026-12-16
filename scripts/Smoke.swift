@@ -1,4 +1,7 @@
 import Foundation
+#if STUDIO_TEST_HOST
+@testable import WorkflowStudio
+#endif
 
 @main
 @MainActor

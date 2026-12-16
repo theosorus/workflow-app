@@ -1,5 +1,8 @@
 import AppKit
 import SwiftUI
+#if STUDIO_TEST_HOST
+@testable import WorkflowStudio
+#endif
 
 @main
 @MainActor

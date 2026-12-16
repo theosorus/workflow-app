@@ -59,7 +59,7 @@ fi
 work="$(mktemp -d "$scratch/work.XXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
 
-source "$script_dir/build-host.sh"
-build_visual_host "$project" "$script_dir/Feedback.swift" "$work/WorkflowStudioFeedback" "$@"
+source "$project/scripts/build-test-host.sh"
+build_test_host "$project" "$script_dir/Feedback.swift" "$work/WorkflowStudioFeedback" "$@"
 runtime="$project/../workflow-runtime/dist/cli.js"
 DW_VISUAL_RUNTIME="$runtime" "$work/WorkflowStudioFeedback" "$runtime" "$work" "$output" "$size" "$script_dir/catalog-fixture.js"

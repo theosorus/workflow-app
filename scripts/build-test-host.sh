@@ -1,9 +1,9 @@
-# Shared build for development-only SwiftUI hosts.
-build_visual_host() {
+# Build a test entry point against exactly the sources SwiftPM just compiled.
+build_test_host() {
     local project="$1" entry="$2" executable="$3"
     shift 3
     local scratch="$project/.build" runtime="$project/../workflow-runtime"
-    local bin file
+    local bin file object_list
     local sources=()
 
     if [[ ! -d "$runtime/node_modules" ]]; then
@@ -15,6 +15,23 @@ build_visual_host() {
     export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$scratch/clang-cache}"
     swift build --package-path "$project" --scratch-path "$scratch" "$@" >&2
     bin="$(swift build --package-path "$project" --scratch-path "$scratch" --show-bin-path "$@")"
+
+    # Only the application entry point must be omitted. Use SwiftPM's link
+    # list so removed files left in the build directory are never linked.
+    object_list="$bin/WorkflowStudio.product/Objects.LinkFileList"
+    if [[ -f "$object_list" && "$bin" == */debug ]]; then
+        while IFS= read -r file; do
+            if [[ -f "$file" && "$(basename "$file")" != WorkflowStudioApp.swift.o ]]; then
+                sources+=("$file")
+            fi
+        done < "$object_list"
+        if swiftc -parse-as-library -D STUDIO_TEST_HOST -I "$bin/Modules" \
+                -o "$executable" "$entry" "${sources[@]}"; then
+            return
+        fi
+        printf 'Compilation directe du pilote et des sources Swift.\n' >&2
+        sources=()
+    fi
 
     for file in "$project/Sources/WorkflowStudio/"*.swift; do
         if [[ "${file##*/}" != WorkflowStudioApp.swift ]]; then
