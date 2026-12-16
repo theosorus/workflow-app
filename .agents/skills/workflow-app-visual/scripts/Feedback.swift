@@ -470,6 +470,9 @@ struct Feedback {
         var runs: [FeedbackRun] = []
         let fixture = RuntimeSettings(cli: arguments[5])
         for size in sizes {
+            if suite == "project" {
+                runs.append(await verifyProject(runtime: runtime, storage: work, output: output, size: size))
+            }
             if enabled("library") {
                 runs.append(await verifyLibrary(runtime: runtime, storage: work, output: output, size: size))
             }
