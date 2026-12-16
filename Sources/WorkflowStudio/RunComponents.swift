@@ -90,10 +90,13 @@ struct ResultCard: View {
     let title: String
     let value: String
     let target: String
+    let structured: Bool
     var accent = Palette.mint
     @Environment(\.resultPasteboard) private var pasteboard
     @State private var expanded = false
     @State private var copied: Bool?
+    @State private var showJSON = false
+    @State private var outline: ResultOutline?
     private let previewSize = 6_000
 
     var body: some View {
@@ -106,6 +109,14 @@ struct ResultCard: View {
                 Text(title).font(.system(size: 15, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
+                if outline != nil {
+                    Button { showJSON.toggle() } label: {
+                        Label(showJSON ? "Lecture" : "JSON", systemImage: showJSON ? "list.bullet" : "curlybraces")
+                    }
+                    .buttonStyle(StudioButton())
+                    .help(showJSON ? "Lire le résultat par champ" : "Afficher le JSON complet")
+                    .feedbackTarget(target + ".toggle")
+                }
                 Button(action: copy) {
                     Label(copied == true ? "Copié" : "Copier",
                           systemImage: copied == true ? "checkmark" : "doc.on.doc")
@@ -121,8 +132,11 @@ struct ResultCard: View {
             }
             if value.isEmpty {
                 Text("Le texte renvoyé est vide.").font(.system(size: 13)).foregroundStyle(Palette.muted)
+            } else if let outline, !showJSON {
+                ResultTree(outline: outline, target: target)
             } else {
                 MonospaceBlock(text: preview)
+                    .feedbackTarget(target + ".text")
             }
             if canExpand {
                 Button(expanded ? "Réduire" : "Afficher tout le texte") { expanded.toggle() }
@@ -140,7 +154,15 @@ struct ResultCard: View {
                 copied = nil
             } catch {}
         }
-        .onChange(of: value) { copied = nil; expanded = false }
+        .onChange(of: value, initial: true) { resetPreview() }
+        .onChange(of: structured) { resetPreview() }
+    }
+
+    private func resetPreview() {
+        outline = ResultOutline(value: value, structured: structured)
+        copied = nil
+        expanded = false
+        showJSON = false
     }
 
     private func copy() {

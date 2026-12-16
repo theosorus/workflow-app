@@ -13,6 +13,7 @@ struct Smoke {
             try checkUTF16()
             try checkLaunchValidation()
             try checkArguments()
+            try checkResultOutline()
             try checkRunState()
             try checkArchiveRecovery()
             try await checkWorkflow(runtime)
@@ -153,6 +154,30 @@ struct Smoke {
         }
     }
 
+    private static func checkResultOutline() throws {
+        let sameText = #"{"clé":"donnée"}"#
+        let text = JSONValue.text(sameText)
+        try check(ResultOutline(value: text.formatted, structured: text.isContainer) == nil,
+                  "Une chaîne qui ressemble à un objet doit rester du texte.")
+        let output = JSONValue.object([
+            "items": .array([.object(["titre": .text("Revue 🌿"), "action": .boolean(false)])]),
+            "observation": .null, "texte": .text(""), "revues": .array([]), "version": .number(1),
+        ])
+        let rows = ResultOutline(value: output.formatted, structured: output.isContainer)?.rows ?? []
+        try check(rows.first?.key == "items" && rows.first?.group == true
+                  && rows.contains(where: { $0.key == "№ 1 · Revue 🌿" && $0.parents == [0] })
+                  && rows.contains(where: { $0.text == "Non" && $0.parents == [0, 1] })
+                  && Set(rows.map(\.text)).isSuperset(of: ["Aucune valeur", "Texte vide", "Liste vide", "1"]),
+                  "Les niveaux, valeurs vides ou libellés du résultat ne sont pas lisibles.")
+        let deep = String(repeating: "[", count: 8) + "0" + String(repeating: "]", count: 8)
+        let wide = JSONValue.array(Array(repeating: JSONValue.number(1), count: 100))
+        try check(ResultOutline(value: deep, structured: true) == nil && ResultOutline(value: wide.formatted, structured: true) == nil,
+                  "Un résultat volumineux ne doit pas produire une arborescence partielle.")
+        let legacy = #"{"runID":"id","executionID":"e","status":"completed","result":"{}","warnings":[],"permissions":[],"input":0,"output":0}"#
+        let receipt = try JSONDecoder().decode(RunReceipt.self, from: Data(legacy.utf8))
+        try check(receipt.structuredResult == nil && receipt.result == "{}", "Un ancien bilan n’est plus lisible.")
+    }
+
     private static func checkRunState() throws {
         var run = LiveRun(workflow: "Démonstration", harness: .fake)
         func consume(_ data: String) throws {
@@ -248,6 +273,7 @@ struct Smoke {
         try await wait("lecture du journal") { studio.inspection != nil || studio.historyError != nil }
         try check(studio.inspection?.replayEntries.count == 5, studio.historyError ?? "Le journal est incomplet.")
         try check(studio.historyBrowser.receipt?.result == studio.liveRun?.result
+                  && studio.historyBrowser.receipt?.structuredResult == true
                   && studio.historyBrowser.receipt?.executionID == studio.liveRun?.executionID,
                   "Le bilan local ne correspond pas à la simulation.")
         let initialReceipt = studio.historyBrowser.receipt

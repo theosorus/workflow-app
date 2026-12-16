@@ -9,6 +9,7 @@ struct RunReceipt: Codable {
     let executionID: String
     let status: String
     let result: String?
+    let structuredResult: Bool?
     let error: String?
     let warnings: [String]
     let permissions: [String]
@@ -22,6 +23,7 @@ struct RunReceipt: Codable {
         executionID = execution
         status = run.status
         result = run.result
+        structuredResult = run.structuredResult
         error = run.error
         warnings = run.warnings
         permissions = run.agents.flatMap { agent in

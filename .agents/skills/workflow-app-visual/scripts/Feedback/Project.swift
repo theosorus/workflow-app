@@ -57,6 +57,25 @@ func verifyProject(runtime: RuntimeSettings, storage: URL, output: URL, size: CG
             return "Deux branches simulées, aucune contre-revue en l’absence de constat."
         }
         guard let run = studio.visibleRun, let id = run.id else { throw StudioError("Aucun identifiant d’audit.") }
+        try await trace.record("replier", expecting: "La liste des revues se replie avec les deux résultats sans changer les données", host: host) {
+            try await wait("les deux rapports détaillés") {
+                host.isEnabled("run.copy-result.fields") && host.isEnabled("run.copy-result.group.3")
+            }
+            try await host.click("run.copy-result.group.2")
+            try await wait("le repli de la liste") { host.rejectsMissingControl("run.copy-result.group.3") }
+            guard studio.visibleRun?.result == run.result else { throw StudioError("Le contenu a changé.") }
+            return "Une seule ligne représente les deux revues."
+        }
+        try await trace.record("json", expecting: "Le JSON brut reste lisible à la demande", host: host) {
+            try await host.click("run.copy-result.toggle")
+            try await wait("la vue brute") { host.isEnabled("run.copy-result.text") && !host.isEnabled("run.copy-result.fields") }
+            return "Le résultat complet est accessible."
+        }
+        try await trace.record("lecture", expecting: "Le bouton Lecture restaure la liste des champs", host: host) {
+            try await host.click("run.copy-result.toggle")
+            try await wait("les champs") { host.isEnabled("run.copy-result.fields") && !host.isEnabled("run.copy-result.text") }
+            return "Les sections du bilan sont de nouveau visibles."
+        }
         for agent in run.agents {
             try await trace.record(agent.call.label, expecting: "La réponse de l’appel nommé reste consultable", host: host) {
                 try await host.click("run.agent." + agent.id)
@@ -71,6 +90,7 @@ func verifyProject(runtime: RuntimeSettings, storage: URL, output: URL, size: CG
             try await wait("le journal de l’audit") { studio.history.first?.id == id && !studio.loadingHistory }
             try await host.click("history.row." + id)
             try await wait("le détail de l’audit") { studio.inspection?.runId == id }
+            try await wait("le résultat structuré du bilan enregistré") { host.isEnabled("history.copy-result.fields") }
             guard let inspection = studio.inspection, inspection.replayEntries.count == 2,
                   Set(inspection.replayEntries.map(\.label)) == names else { throw StudioError("Journal incomplet.") }
             return "Les deux appels figurent dans le journal, sans branche fictive."

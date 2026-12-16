@@ -13,6 +13,7 @@ struct LiveAgent: Identifiable {
     var cachedFrom: RunEvent.Source?
     var rerun: RunEvent.Rerun?
     var result: String?
+    var structuredResult = false
     var error: String?
     var id: String { call.callId }
 
@@ -64,6 +65,7 @@ struct LiveRun {
     var input = 0
     var output = 0
     var result: String?
+    private(set) var structuredResult = false
     var error: String?
     var errorLine: Int?
     var diagnostics = ""
@@ -185,6 +187,7 @@ struct LiveRun {
             if event.type == "run.result" {
                 status = event.status ?? "failed"
                 result = event.result?.formatted
+                structuredResult = event.result?.isContainer == true
                 warnings = (event.issues ?? []).compactMap { $0.error?.description }
                 if (event.exitCode ?? 0) != 0 && status == "completed" { status = "partial" }
             }
@@ -274,6 +277,7 @@ struct LiveRun {
                 key = "\(latest.generation)/\(agent.id)"
             } else { continue }
             agents[index].result = values[key]?.formatted
+            agents[index].structuredResult = values[key]?.isContainer == true
         }
     }
 }

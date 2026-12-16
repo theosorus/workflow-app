@@ -215,7 +215,7 @@ struct RunView: View {
             .buttonStyle(StudioPlainButton()).feedbackTarget("run.permissions")
         }
         if let result = run.result {
-            ResultCard(title: "Résultat du workflow", value: result, target: "run.copy-result")
+            ResultCard(title: "Résultat du workflow", value: result, target: "run.copy-result", structured: run.structuredResult)
             if run.harness == .fake && !run.agents.isEmpty {
                 Text("En simulation, « fake » indique une réponse d’exemple. Aucun modèle réel n’a été appelé.")
                     .font(.system(size: 12)).foregroundStyle(Palette.muted).lineSpacing(2)
@@ -328,7 +328,8 @@ struct RunView: View {
         }
         if let error = agent.error { RunNotice(message: error, icon: "xmark.circle", tint: Palette.rose) }
         if let value = agent.result {
-            ResultCard(title: "Réponse de l’agent", value: value, target: "run.copy-agent", accent: Palette.sky)
+            ResultCard(title: "Réponse de l’agent", value: value, target: "run.copy-agent",
+                       structured: agent.structuredResult, accent: Palette.sky)
         } else if agent.status == "ok" || agent.status == "cached" {
             if studio.loadingLiveResults {
                 ProgressView("Lecture de la réponse…").controlSize(.small)
