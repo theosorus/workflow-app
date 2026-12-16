@@ -30,6 +30,17 @@ extension GraphNode {
         return children.count > 1 ? "En parallèle · \(children.count) branches" : "En parallèle"
     }
 
+    fileprivate var decision: String? {
+        guard kind == .loop || kind == .condition, let value = detail?.trimmed,
+              !value.isEmpty, value != "Répétitions selon le script" else { return nil }
+        return value
+    }
+
+    fileprivate var indexTitle: String {
+        let context = kind == .parallel ? detail : decision
+        return context.map { "\(controlTitle) · \($0)" } ?? controlTitle
+    }
+
     fileprivate func details(harness: Harness?, source: String?) -> String {
         guard let agent else { return detail ?? "" }
         let options = AgentParameters(source: source ?? "", agent: agent)
@@ -41,10 +52,17 @@ extension GraphNode {
 }
 
 /// Natural sizes in points. The canvas scales the drawing and its hit areas together.
-private struct GraphLayout {
+struct GraphLayout {
+    struct Branch {
+        let index: Int
+        let count: Int
+        var title: String { "Branche \(index)" }
+    }
+
     struct Card: Identifiable {
         let node: GraphNode
         var frame: CGRect
+        var branch: Branch?
         var id: String { node.id }
     }
 
@@ -83,7 +101,12 @@ private struct GraphLayout {
             children = columns(node.children.enumerated().map { index, lane in
                 // A numbered lane duplicates the fork. Keep explicit condition labels and empty lanes.
                 if node.kind == .parallel, lane.kind == .lane, lane.title == "Branche \(index + 1)", !lane.children.isEmpty {
-                    return sequence(lane.children, width: laneWidth)
+                    var column = sequence(lane.children, width: laneWidth)
+                    let branch = Branch(index: index + 1, count: node.children.count)
+                    for position in column.cards.indices where column.cards[position].branch == nil {
+                        column.cards[position].branch = branch
+                    }
+                    return column
                 }
                 return block(lane, width: laneWidth)
             }, gap: gap)
@@ -93,18 +116,31 @@ private struct GraphLayout {
         let card: CGSize
         switch node.kind {
         case .agent:
-            let agentWidth = min(238, max(172, floor(width)))
+            let long = node.title.count > 55
+            let agentWidth = min(238, max(long ? 192 : 172, floor(width)))
             let tall = agentWidth < 216 || node.title.count > 40 || node.title.contains("\n")
-            card = CGSize(width: agentWidth, height: tall ? 82 : 66)
+            card = CGSize(width: agentWidth, height: long ? 98 : tall ? 82 : 66)
         case .phase where node.line == 0: card = CGSize(width: 100, height: 22)
         case .phase: card = CGSize(width: min(320, max(210, width)), height: node.title.count > 30 ? 42 : 26)
-        case .lane: card = CGSize(width: 112, height: 22)
-        case .loop: card = CGSize(width: 108, height: 26)
+        case .lane:
+            let labelWidth = CGFloat(node.title.count) * 7.5 + 44
+            card = CGSize(width: min(260, max(112, labelWidth)), height: 26)
+        case .condition, .loop:
+            if let detail = node.decision {
+                let base: CGFloat = node.kind == .condition ? 126 : 103
+                if detail.count <= 18 {
+                    card = CGSize(width: base + 7.5 * CGFloat(detail.count), height: 28)
+                } else {
+                    card = CGSize(width: min(305, max(206, floor(width))), height: detail.count > 52 ? 76 : 60)
+                }
+            } else {
+                card = CGSize(width: node.kind == .condition ? 138 : 108, height: 26)
+            }
         default: card = CGSize(width: min(260, max(184, floor(width))), height: node.detail == nil ? 26 : 48)
         }
         let loop = node.kind == .loop && children.size.height > 0
         var layout = GraphLayout()
-        layout.size = CGSize(width: max(card.width, children.size.width) + (loop ? 68 : 0), height: card.height)
+        layout.size = CGSize(width: max(card.width, children.size.width) + (loop ? 44 : 0), height: card.height)
         let center = layout.size.width / 2
         let frame = CGRect(origin: CGPoint(x: center - card.width / 2, y: 0), size: card)
         layout.cards.append(Card(node: node, frame: frame))
@@ -163,7 +199,7 @@ private struct GraphLayout {
 
     private mutating func place(_ other: GraphLayout, x: CGFloat, y: CGFloat) {
         let offset = CGAffineTransform(translationX: x, y: y)
-        cards += other.cards.map { Card(node: $0.node, frame: $0.frame.offsetBy(dx: x, dy: y)) }
+        cards += other.cards.map { Card(node: $0.node, frame: $0.frame.offsetBy(dx: x, dy: y), branch: $0.branch) }
         tracks.addPath(other.tracks, transform: offset)
         loops.addPath(other.loops, transform: offset)
         arrows.addPath(other.arrows, transform: offset)
@@ -225,12 +261,19 @@ struct WorkflowCanvas: View {
                         let zoom = scale(for: layout.size, in: viewport)
                         VStack(spacing: 0) {
                             surface(layout, zoom: zoom, viewport: viewport, proxy: proxy)
+                                .overlay {
+                                    panning(layout, zoom: zoom, viewport: viewport, proxy: proxy, toolbar: false)
+                                }
                                 .accessibilityHidden(indexOpen)
+                                .background {
+                                    Color.clear.feedbackTarget("graph.viewport")
+                                        .accessibilityHidden(true).allowsHitTesting(false)
+                                }
                                 .overlay(alignment: .bottomLeading) {
                                     if indexOpen { index(layout, viewport: viewport) }
                                 }
                             Divider().overlay(Palette.line)
-                            zoomControls(layout, zoom: zoom, viewport: viewport)
+                            zoomControls(layout, zoom: zoom, viewport: viewport, proxy: proxy)
                                 .frame(height: 40).background(Palette.panel)
                         }
                     }
@@ -274,10 +317,8 @@ struct WorkflowCanvas: View {
             }
             zoomTarget = nil
         }
-        .onChange(of: viewport.width, initial: true) {
-            if !overview {
-                center(layout, zoom: zoom, viewport: viewport, proxy: proxy, animate: false)
-            }
+        .onChange(of: viewport, initial: true) { previous, current in
+            resize(from: previous, to: current, layout: layout, zoom: zoom, proxy: proxy)
         }
         .onChange(of: focusRequest) {
             center(layout, zoom: zoom, viewport: viewport, proxy: proxy, animate: true)
@@ -303,6 +344,40 @@ struct WorkflowCanvas: View {
     private func point(at location: CGPoint, zoom: CGFloat) -> ZoomPoint {
         let position = CGPoint(x: (location.x - diagramOrigin.x) / zoom, y: (location.y - diagramOrigin.y) / zoom)
         return ZoomPoint(position: position, viewport: location, scale: zoom)
+    }
+
+    /// Keep the place being read, even when it is far from the selected agent.
+    /// Adjacent branches can change width and cards can wrap during a resize.
+    private func resize(from previous: CGSize, to viewport: CGSize, layout: GraphLayout, zoom: CGFloat,
+                        proxy: ScrollViewProxy) {
+        guard !overview else { return }
+        guard previous != viewport, previous.width > 0, previous.height > 0 else {
+            center(layout, zoom: zoom, viewport: viewport, proxy: proxy, animate: false)
+            return
+        }
+        let previousLayout = GraphLayout(nodes: graph.nodes, width: (previous.width - 2 * inset) / readableZoom)
+        let previousZoom = scale(for: previousLayout.size, in: previous)
+        let middle = CGPoint(x: previous.width / 2, y: previous.height / 2)
+        let reading = point(at: middle, zoom: previousZoom).position
+        func distance(_ card: GraphLayout.Card) -> CGFloat {
+            hypot(card.frame.midX - reading.x, card.frame.midY - reading.y)
+        }
+        guard let nearest = previousLayout.cards.min(by: { distance($0) < distance($1) }),
+              let updated = layout.cards.first(where: { $0.id == nearest.id }) else { return }
+        var position = CGPoint(x: reading.x + updated.frame.midX - nearest.frame.midX,
+                               y: reading.y + updated.frame.midY - nearest.frame.midY)
+        if diagramOrigin.y >= inset - 1 { position.y = 0 }
+        if let selected = layout.cards.first(where: { $0.id == selection }),
+           let old = previousLayout.cards.first(where: { $0.id == selection }),
+           abs(old.frame.midX - reading.x) * previousZoom < middle.x,
+           abs(old.frame.midY - reading.y) * previousZoom < middle.y {
+            // Shrinking the canvas by opening the inspector must not hide its card.
+            if (abs(selected.frame.midX - position.x) + selected.frame.width / 2) * zoom > viewport.width / 2 {
+                position.x = selected.frame.midX
+            }
+        }
+        let target = ZoomPoint(position: position, viewport: CGPoint(x: viewport.width / 2, y: viewport.height / 2), scale: zoom)
+        pan(layout, zoom: zoom, viewport: viewport, proxy: proxy, target: target, animate: false)
     }
 
     private func center(_ layout: GraphLayout, zoom: CGFloat, viewport: CGSize, proxy: ScrollViewProxy, animate: Bool) {
@@ -358,7 +433,7 @@ struct WorkflowCanvas: View {
     private func index(_ layout: GraphLayout, viewport: CGSize) -> some View {
         ZStack(alignment: .bottomLeading) {
             Color.black.opacity(0.2).onTapGesture { indexOpen = false }.accessibilityHidden(true)
-            GraphIndex(nodes: layout.cards.map(\.node).filter { $0.line > 0 }, selection: selection,
+            GraphIndex(cards: layout.cards.filter { $0.node.line > 0 }, selection: selection,
                        harness: defaultHarness, source: graph.source, close: { indexOpen = false }) { node in
                 indexOpen = false
                 select(node.id, reveal: true)
@@ -371,7 +446,22 @@ struct WorkflowCanvas: View {
         }
     }
 
-    private func zoomControls(_ layout: GraphLayout, zoom: CGFloat, viewport: CGSize) -> some View {
+    @ViewBuilder
+    private func panning(_ layout: GraphLayout, zoom: CGFloat, viewport: CGSize,
+                         proxy: ScrollViewProxy, toolbar: Bool) -> some View {
+        if !overview, layout.size.width * zoom + 2 * inset > viewport.width + 1, !toolbar || viewport.width >= 370 {
+            GraphPanning(cards: layout.cards, viewport: viewport, width: layout.size.width,
+                         inset: inset, zoom: zoom, origin: $diagramOrigin, toolbar: toolbar) { x in
+                let middle = CGPoint(x: viewport.width / 2, y: viewport.height / 2)
+                let y = point(at: middle, zoom: zoom).position.y
+                let target = ZoomPoint(position: CGPoint(x: x, y: y), viewport: middle, scale: zoom)
+                pan(layout, zoom: zoom, viewport: viewport, proxy: proxy, target: target, animate: true)
+            }
+            .disabled(indexOpen)
+        }
+    }
+
+    private func zoomControls(_ layout: GraphLayout, zoom: CGFloat, viewport: CGSize, proxy: ScrollViewProxy) -> some View {
         let center = CGPoint(x: viewport.width / 2, y: viewport.height / 2)
         let count = layout.cards.filter { $0.node.kind == .agent }.count
         let title = count > 0 ? "\(count) agent\(count > 1 ? "s" : "")" : "Étapes"
@@ -388,10 +478,12 @@ struct WorkflowCanvas: View {
             }
             .buttonStyle(StudioPlainButton(selected: indexOpen))
             .layoutPriority(1)
-            .help("Retrouver une étape du graphe")
+            .keyboardShortcut("f", modifiers: [.command, .shift])
+            .help("Retrouver une étape du graphe  ⇧⌘F")
             .accessibilityLabel("Parcourir les étapes du graphe, \(title)")
             .feedbackTarget("graph.index")
             Spacer(minLength: 0)
+            panning(layout, zoom: zoom, viewport: viewport, proxy: proxy, toolbar: true)
             Button {
                 overview.toggle()
                 if !overview { focusRequest += 1 }
@@ -412,7 +504,8 @@ struct WorkflowCanvas: View {
                 Button { setZoom(zoom - 0.1, preserving: point(at: center, zoom: zoom)) } label: {
                     Image(systemName: "minus").frame(width: 28, height: 28)
                 }
-                .help("Réduire le graphe")
+                .keyboardShortcut("-", modifiers: .command)
+                .help("Réduire le graphe  ⌘−")
                 .accessibilityLabel("Réduire le graphe")
                 .feedbackTarget("graph.zoom.out")
                 .disabled(zoom <= minZoom)
@@ -423,14 +516,16 @@ struct WorkflowCanvas: View {
                 } label: {
                     Text("\(Int((zoom * 100).rounded())) %").monospacedDigit().frame(width: 48, height: 28)
                 }
-                .help("Rétablir le zoom de lecture")
+                .keyboardShortcut("0", modifiers: .command)
+                .help("Rétablir le zoom de lecture  ⌘0")
                 .accessibilityLabel("Rétablir le zoom de lecture")
                 .accessibilityValue("\(Int((zoom * 100).rounded())) pour cent")
                 .feedbackTarget("graph.zoom.reset")
                 Button { setZoom(zoom + 0.1, preserving: point(at: center, zoom: zoom)) } label: {
                     Image(systemName: "plus").frame(width: 28, height: 28)
                 }
-                .help("Agrandir le graphe")
+                .keyboardShortcut("+", modifiers: .command)
+                .help("Agrandir le graphe  ⌘+")
                 .accessibilityLabel("Agrandir le graphe")
                 .feedbackTarget("graph.zoom.in")
                 .disabled(zoom >= maxZoom)
@@ -523,7 +618,7 @@ private struct GraphCard: View {
                                 in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text(node.title).font(.system(size: 13, weight: .semibold)).lineLimit(3)
+                Text(node.title).font(.system(size: 13, weight: .semibold)).lineLimit(node.title.count > 55 ? 4 : 3)
                     .foregroundStyle(Palette.ink)
                 HStack(spacing: 5) {
                     if compact { Image(systemName: node.icon).foregroundStyle(node.tint) }
@@ -562,7 +657,34 @@ private struct GraphCard: View {
         node.tint.opacity(selected ? 0.22 : hovered ? 0.12 : 0)
     }
 
+    @ViewBuilder
     private var control: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        if let detail = node.decision {
+            let inline = detail.count <= 18
+            let group = inline ? AnyLayout(HStackLayout(spacing: 7)) : AnyLayout(VStackLayout(spacing: 3))
+            group {
+                Label(node.controlTitle, systemImage: node.icon)
+                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(node.tint)
+                if inline { Rectangle().fill(node.tint.opacity(0.4)).frame(width: 1, height: 12) }
+                Text(detail).font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Palette.ink).multilineTextAlignment(.center)
+                    .lineLimit(inline ? 1 : 3)
+                    .feedbackTarget("graph.detail.\(node.id)")
+            }
+            .padding(.horizontal, 10).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                shape.fill(Palette.background)
+                shape.fill(node.tint.opacity(0.1))
+                shape.fill(activeFill)
+            }
+            .overlay { shape.strokeBorder(node.tint.opacity(selected || hovered ? 0.9 : 0.28)) }
+        } else {
+            basicControl
+        }
+    }
+
+    private var basicControl: some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         return VStack(spacing: 2) {
             HStack(spacing: 6) {
@@ -577,15 +699,16 @@ private struct GraphCard: View {
                 shape.fill(activeFill)
             }
             .overlay { shape.strokeBorder(node.tint.opacity(selected || hovered ? 0.9 : 0.2)) }
-            if node.kind != .loop, let detail = node.detail {
+            if node.kind != .loop, node.kind != .condition, let detail = node.detail {
                 Text(detail).font(.system(size: 11)).lineLimit(1).foregroundStyle(Palette.muted)
+                    .feedbackTarget("graph.detail.\(node.id)")
             }
         }
     }
 }
 
 private struct GraphIndex: View {
-    let nodes: [GraphNode]
+    let cards: [GraphLayout.Card]
     let selection: String?
     let harness: Harness?
     let source: String?
@@ -595,11 +718,34 @@ private struct GraphIndex: View {
     @State private var cursor: String?
     @FocusState private var focused: Bool
 
-    private var matches: [GraphNode] {
-        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return nodes }
-        return nodes.filter { node in
-            [node.title, node.details(harness: harness, source: source), String(node.line)].contains { $0.localizedStandardContains(text) }
+    private var matches: [GraphLayout.Card] {
+        let text = query.trimmed.lowercased()
+        guard !text.isEmpty else { return cards }
+        for prefix in ["ligne ", "l.", ":"] where text.hasPrefix(prefix) {
+            if let line = Int(String(text.dropFirst(prefix.count)).trimmed) {
+                return cards.filter { $0.node.line == line }
+            }
+        }
+        var words = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        var branch: Int?
+        if let position = words.firstIndex(of: "branche"), position + 1 < words.count,
+           let index = Int(words[position + 1]) {
+            branch = index
+            words.removeSubrange(position...position + 1)
+        }
+        return cards.filter { card in
+            if let branch, card.branch?.index != branch { return false }
+            let node = card.node
+            if String(node.line) == text { return true }
+            let label = node.indexTitle + " " + (card.branch?.title ?? "")
+            let details = node.details(harness: harness, source: source)
+            return words.allSatisfy { word in
+                // “Synthèse 3” offers 3, 30, 31… before Enter can change the selection.
+                if Int(word) != nil {
+                    return node.indexTitle.split(whereSeparator: { !$0.isNumber }).contains { $0.hasPrefix(word) }
+                }
+                return label.localizedStandardContains(word) || details.localizedStandardContains(word)
+            }
         }
     }
 
@@ -612,7 +758,7 @@ private struct GraphIndex: View {
                     .textFieldStyle(.plain).focused($focused)
                     .feedbackTarget("graph.index.query")
                     .onSubmit {
-                        if let node = items.first(where: { $0.id == cursor }) ?? items.first { choose(node) }
+                        if let card = items.first(where: { $0.id == cursor }) ?? items.first { choose(card.node) }
                     }
                     .onKeyPress(.upArrow) { move(-1, in: items) }
                     .onKeyPress(.downArrow) { move(1, in: items) }
@@ -620,6 +766,10 @@ private struct GraphIndex: View {
                         close()
                         return .handled
                     }
+                if !query.isEmpty {
+                    Text("\(items.count)").monospacedDigit().font(.system(size: 11))
+                        .foregroundStyle(Palette.muted).accessibilityLabel("\(items.count) résultats")
+                }
                 StudioIconButton(icon: "xmark", label: "Fermer la liste des étapes", action: close)
             }
             .padding(.leading, 8)
@@ -631,27 +781,32 @@ private struct GraphIndex: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(spacing: 2) {
-                            ForEach(items) { node in
+                            ForEach(items) { card in
+                                let node = card.node
                                 Button { choose(node) } label: {
                                     HStack(spacing: 8) {
                                         Image(systemName: node.icon).foregroundStyle(node.tint).frame(width: 18)
-                                        Text(node.title).lineLimit(2).multilineTextAlignment(.leading)
+                                        Text(node.indexTitle).lineLimit(3).multilineTextAlignment(.leading)
                                         Spacer(minLength: 4)
                                         if node.id == selection { Image(systemName: "checkmark") }
-                                        Text("L. \(node.line)").font(.system(size: 11)).monospacedDigit()
+                                        VStack(alignment: .trailing, spacing: 2) {
+                                            if let branch = card.branch { Text(branch.title) }
+                                            Text("L. \(node.line)")
+                                        }
+                                        .font(.system(size: 11)).monospacedDigit().fixedSize()
                                     }
                                     .padding(.horizontal, 8).padding(.vertical, 6).frame(minHeight: 30)
                                 }
                                 .buttonStyle(StudioPlainButton(selected: node.id == cursor))
-                                .help("\(node.title) · Ligne \(node.line)")
-                                .accessibilityLabel("\(node.title), ligne \(node.line)")
+                                .help("\(node.indexTitle) · Ligne \(node.line)")
+                                .accessibilityLabel([node.indexTitle, card.branch?.title, "Ligne \(node.line)"].compactMap { $0 }.joined(separator: ", "))
                                 .accessibilityAddTraits(node.id == selection ? .isSelected : [])
                                 .feedbackTarget("graph.index.\(node.id)")
                             }
                         }
                     }
                     .onChange(of: cursor, initial: true) {
-                        if let cursor { proxy.scrollTo(cursor) }
+                        if let cursor { proxy.scrollTo(cursor, anchor: .center) }
                     }
                 }
             }
@@ -660,13 +815,13 @@ private struct GraphIndex: View {
         .padding(10)
         .onAppear {
             focused = true
-            cursor = selection ?? items.first?.id
+            cursor = items.first(where: { $0.id == selection })?.id ?? items.first?.id
         }
         .onChange(of: query) { cursor = items.first?.id }
         .onExitCommand(perform: close)
     }
 
-    private func move(_ offset: Int, in items: [GraphNode]) -> KeyPress.Result {
+    private func move(_ offset: Int, in items: [GraphLayout.Card]) -> KeyPress.Result {
         guard let index = items.firstIndex(where: { $0.id == cursor }) else { return .ignored }
         cursor = items[min(items.count - 1, max(0, index + offset))].id
         return .handled

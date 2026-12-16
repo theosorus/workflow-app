@@ -1,0 +1,100 @@
+import SwiftUI
+
+/// The diagram may be several screens wider than the viewport. Track the
+/// scroll offset here so reading it on every wheel event doesn't lay out all cards.
+struct GraphPanning: View {
+    let cards: [GraphLayout.Card]
+    let viewport: CGSize
+    let width: CGFloat
+    let inset: CGFloat
+    let zoom: CGFloat
+    @Binding var origin: CGPoint
+    let toolbar: Bool
+    let move: (CGFloat) -> Void
+
+    private var visible: CGRect {
+        CGRect(x: -origin.x / zoom, y: -origin.y / zoom,
+               width: viewport.width / zoom, height: viewport.height / zoom)
+    }
+
+    private var row: [GraphLayout.Card] {
+        let rect = visible
+        return cards.filter { $0.frame.maxY > rect.minY && $0.frame.minY < rect.maxY }
+    }
+
+    private var branch: GraphLayout.Branch? {
+        let window = visible
+        return row.first(where: {
+            $0.branch != nil && abs($0.frame.midX - window.midX) <= $0.frame.width / 2
+                && abs($0.frame.midY - window.midY) <= $0.frame.height / 2 + 10
+        })?.branch
+    }
+
+    var body: some View {
+        if toolbar {
+            let left = next(-1)
+            let right = next(1)
+            let current = branch
+            HStack(spacing: 0) {
+                Button { if let x = next(-1) { move(x) } } label: {
+                    Image(systemName: "chevron.left").frame(width: 26, height: 28)
+                }
+                .accessibilityLabel("Déplacer le graphe vers les étapes à gauche")
+                .help("Afficher les étapes à gauche  ⌥⌘←")
+                .keyboardShortcut(.leftArrow, modifiers: [.option, .command])
+                .disabled(left == nil || origin.x >= inset - 1)
+                .feedbackTarget("graph.pan.left")
+                Button { move(width / 2) } label: {
+                    Group {
+                        if let current {
+                            Text("\(current.index)/\(current.count)").monospacedDigit().font(.system(size: 11))
+                        } else {
+                            Image(systemName: "align.horizontal.center")
+                        }
+                    }
+                    .frame(minWidth: 34, minHeight: 28)
+                }
+                .accessibilityLabel("Recentrer le graphe horizontalement")
+                .accessibilityValue(current.map { "\($0.title) sur \($0.count)" } ?? "")
+                .help((current.map { "\($0.title) sur \($0.count) · " } ?? "") + "Recentrer horizontalement")
+                .disabled(abs(visible.midX - width / 2) * zoom < 1)
+                .feedbackTarget("graph.pan.center")
+                Button { if let x = next(1) { move(x) } } label: {
+                    Image(systemName: "chevron.right").frame(width: 26, height: 28)
+                }
+                .accessibilityLabel("Déplacer le graphe vers les étapes à droite")
+                .help("Afficher les étapes à droite  ⌥⌘→")
+                .keyboardShortcut(.rightArrow, modifiers: [.option, .command])
+                .disabled(right == nil || origin.x + width * zoom + inset <= viewport.width + 1)
+                .feedbackTarget("graph.pan.right")
+            }
+            .buttonStyle(StudioPlainButton())
+            .background(Palette.card, in: RoundedRectangle(cornerRadius: 8))
+            .fixedSize()
+        } else {
+            let candidates = row.map(\.frame)
+            let window = visible
+            if !candidates.contains(where: { window.intersection($0).width > min(40, $0.width / 2) }),
+               let nearest = candidates.min(by: { abs($0.midX - window.midX) < abs($1.midX - window.midX) }) {
+                Button { move(nearest.midX) } label: {
+                    Label("Retrouver les étapes", systemImage: nearest.midX < window.midX ? "arrow.left" : "arrow.right")
+                }
+                .buttonStyle(StudioButton())
+                .help("Afficher les étapes à cette hauteur sans modifier la sélection")
+                .feedbackTarget("graph.pan.recover")
+            }
+        }
+    }
+
+    private func next(_ direction: CGFloat) -> CGFloat? {
+        let window = visible
+        let steps = row
+        let agents = steps.filter { $0.node.kind == .agent }
+        let frames = (agents.isEmpty ? steps : agents).map(\.frame)
+        let distances = frames.map { ($0.midX - window.midX) * direction }
+        if let distance = distances.filter({ $0 > 16 }).min() { return window.midX + distance * direction }
+        // A single magnified card may be wider than the viewport.
+        let clipped = frames.contains { direction < 0 ? $0.minX < window.minX : $0.maxX > window.maxX }
+        return clipped ? window.midX + window.width * 0.5 * direction : nil
+    }
+}
