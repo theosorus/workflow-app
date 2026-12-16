@@ -2,331 +2,712 @@ import SwiftUI
 
 struct BuilderView: View {
     @Bindable var studio: Studio
-    @Bindable var builder: WorkflowBuilder
-    @State private var preview = true
-    @State private var selectedNode: String?
+    @Bindable private var builder: WorkflowBuilder
     @State private var chooseModel = false
-    @State private var showBrief: Bool
+    @State private var showBrief = false
+    @FocusState private var composing: Bool
 
     init(studio: Studio) {
         self.studio = studio
         self.builder = studio.builder
-        _showBrief = State(initialValue: studio.builder.conversation.messages.isEmpty)
+    }
+
+    private var isNew: Bool {
+        builder.conversation.draft == nil && builder.conversation.messages.isEmpty
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Divider().overlay(Palette.line)
-            HStack(spacing: 0) {
-                conversation
-                    .frame(minWidth: 310, idealWidth: 365, maxWidth: 460)
-                    .background(Palette.panel)
-                Divider().overlay(Palette.line)
-                proposal
-            }
-        }
-        .onChange(of: builder.selectedID) {
-            selectedNode = nil
-            showBrief = builder.conversation.messages.isEmpty
-        }
-    }
-
-    private var header: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "text.bubble").foregroundStyle(Palette.mint)
-                .font(.system(size: 17, weight: .semibold))
-                .frame(width: 36, height: 36)
-                .background(Palette.mint.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Builder de workflows").font(.system(size: 19, weight: .semibold))
-                Text(builder.conversation.origin.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Nouveau workflow")
-                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.muted)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 10)
-            if builder.conversations.count > 1 {
-                Picker("Conversation", selection: Binding(
-                    get: { builder.selectedID },
-                    set: { builder.select($0, runtime: studio.runtime) }
-                )) {
-                    ForEach(builder.conversations) { Text($0.title).tag($0.id) }
+        GeometryReader { viewport in
+            if isNew {
+                welcome(height: viewport.size.height)
+            } else if builder.conversation.draft == nil {
+                conversation(compact: false)
+                    .frame(maxWidth: 720)
+                    .frame(maxWidth: .infinity)
+            } else {
+                let width = min(max(350, viewport.size.width * 0.44), 460)
+                HStack(spacing: 0) {
+                    conversation(compact: true)
+                        .frame(width: width)
+                        .background(Palette.sidebar)
+                    Divider().overlay(Palette.line)
+                    BuilderPreview(studio: studio, compact: viewport.size.width - width < 400)
+                        .id(builder.selectedID)
                 }
-                .labelsHidden().frame(maxWidth: 210)
-                .disabled(builder.busy)
             }
-            Button {
-                builder.create(runtime: studio.runtime)
-            } label: { Label("Nouvelle", systemImage: "plus") }
-                .buttonStyle(StudioButton())
-                .help("Nouvelle conversation")
-                .accessibilityLabel("Nouvelle conversation")
-                .disabled(builder.busy)
         }
-        .padding(.horizontal, 18).frame(height: 65)
-        .background(Palette.sidebar)
+        .background(Palette.background)
+        .onChange(of: builder.selectedID) {
+            chooseModel = false
+            showBrief = false
+        }
     }
 
-    private var conversation: some View {
+    // MARK: First request
+
+    private func welcome(height: CGFloat) -> some View {
+        let compact = height < 590
+        return ScrollView {
+            VStack(spacing: 0) {
+                if builder.conversations.count > 1 {
+                    conversationBar
+                }
+                Spacer(minLength: 16).frame(maxHeight: 86)
+                BuilderMark()
+                Text("Quel workflow veux-tu créer ?")
+                    .font(.system(size: compact ? 26 : 30, weight: .semibold))
+                    .tracking(-0.7)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, compact ? 12 : 18)
+                    .accessibilityAddTraits(.isHeader)
+                Text("Tu pourras ajuster la proposition du Builder avant de l’enregistrer.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.muted)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 7)
+                if builder.error != nil { recovery.padding(.top, 12) }
+                composer(welcome: true, compact: false)
+                    .padding(.top, compact ? 18 : 26)
+                if builder.modelChoice.harness == .fake {
+                    HStack(spacing: 5) {
+                        Image(systemName: "flask").accessibilityHidden(true)
+                        Text("La simulation utilise des réponses d’exemple.")
+                        Button("Choisir un modèle") { chooseModel = true }
+                            .buttonStyle(.plain)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(Palette.accent)
+                    }
+                    .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                    .padding(.top, 10)
+                } else {
+                    Label("Les nouveaux agents utiliseront \(builder.modelChoice.harness.title) par défaut.", systemImage: "cpu")
+                        .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                        .padding(.top, 10)
+                }
+                HStack(spacing: 10) {
+                    ForEach(BuilderStarter.creation) { starter in
+                        starterButton(starter, compact: false)
+                    }
+                }
+                .padding(.top, compact ? 22 : 32)
+                Spacer(minLength: 24)
+            }
+            .frame(maxWidth: 660)
+            .padding(.horizontal, 28)
+            .frame(maxWidth: .infinity, minHeight: height)
+        }
+    }
+
+    private func starterButton(_ starter: BuilderStarter, compact: Bool) -> some View {
+        Button {
+            let current = builder.input.trimmingCharacters(in: .whitespacesAndNewlines)
+            let examples = compact ? BuilderStarter.revision : BuilderStarter.creation
+            if current.isEmpty || examples.contains(where: { $0.prompt == current }) {
+                builder.input = starter.prompt
+            } else {
+                builder.input += "\n" + starter.prompt
+            }
+            composing = true
+        } label: {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 8) {
+                    Image(systemName: starter.symbol)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(starter.tint)
+                    if compact { Text(starter.title).foregroundStyle(Palette.ink) }
+                    Spacer(minLength: 0)
+                    Image(systemName: "arrow.up.left").font(.system(size: 11, weight: .semibold))
+                }
+                if !compact {
+                    Text(starter.title).foregroundStyle(Palette.ink)
+                    Text(starter.detail)
+                        .font(.system(size: 12))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(minHeight: 30, alignment: .topLeading)
+                }
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .multilineTextAlignment(.leading)
+            .padding(compact ? 11 : 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(StudioPlainButton())
+        .background(Palette.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .feedbackTarget("builder.starter.\(starter.id)")
+        .help(starter.prompt)
+        .accessibilityLabel(starter.title)
+        .accessibilityHint("Insère une demande que tu peux modifier avant de l’envoyer")
+    }
+
+    // MARK: Conversation
+
+    private func conversation(compact: Bool) -> some View {
         VStack(spacing: 0) {
-            builderSettings
+            conversationBar
             Divider().overlay(Palette.line)
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 18) {
                         if builder.conversation.messages.isEmpty {
-                            Text("Que doit faire le workflow ?")
-                                .font(.system(size: 16, weight: .semibold))
-                            Text("Décris les entrées, les étapes et le résultat attendu. L’agent pourra poser des questions et proposer un script.")
-                                .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                            revisionWelcome
                         }
                         ForEach(builder.conversation.messages) { message in
                             messageView(message).id(message.id)
                         }
                         if builder.busy {
-                            HStack(spacing: 8) {
+                            HStack(spacing: 9) {
                                 ProgressView().controlSize(.small)
-                                Text("L’agent prépare sa réponse…").font(.system(size: 12)).foregroundStyle(Palette.muted)
+                                Text("Le Builder prépare sa réponse…")
+                                    .font(.system(size: 13)).foregroundStyle(Palette.muted)
                             }
-                        }
-                        if let error = builder.error {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Label(error, systemImage: "exclamationmark.circle")
-                                    .font(.system(size: 12)).foregroundStyle(Palette.amber)
-                                    .textSelection(.enabled)
-                                if builder.canRetry {
-                                    Button("Réessayer") { studio.sendToBuilder(retry: true) }
-                                        .buttonStyle(StudioButton())
-                                }
-                            }
+                        } else if builder.error != nil || builder.canRetry {
+                            recovery
                         }
                         Color.clear.frame(height: 1).id("bottom")
                     }
-                    .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).padding(.top, 16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .onChange(of: builder.conversation.messages.count) {
-                    if builder.conversation.messages.count == 1 { showBrief = false }
-                    scrollToLatest(using: proxy)
-                }
+                .feedbackTarget("builder.thread")
+                .onChange(of: builder.conversation.messages.last?.id) { scrollToLatest(using: proxy) }
                 .onChange(of: builder.busy) { scrollToLatest(using: proxy) }
+                .onChange(of: builder.error) { scrollToLatest(using: proxy) }
                 .onAppear { scrollToLatest(using: proxy) }
+                if builder.questions.count > 1 {
+                    answerProgress(proxy)
+                }
             }
-            Divider().overlay(Palette.line)
-            composer
+            composer(welcome: false, compact: compact)
+                .padding(.horizontal, 12).padding(.bottom, 12)
         }
     }
 
-    private var builderSettings: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Button { chooseModel = true } label: {
-                HStack(spacing: 9) {
-                    Image(systemName: "cpu").foregroundStyle(Palette.mint)
-                    VStack(alignment: .leading, spacing: 4) {
-                        SectionCaption(text: "Modèle du builder")
-                        Text(builder.modelChoice.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                    }
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 10)).foregroundStyle(Palette.muted)
-                }
-                .padding(8)
-                .background(Palette.card, in: RoundedRectangle(cornerRadius: 8))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .feedbackTarget("builder.model")
-            .help(builder.modelChoice.title)
-            .accessibilityLabel("Modèle du builder · \(builder.modelChoice.title)")
-            .popover(isPresented: $chooseModel, arrowEdge: .bottom) { BuilderModelChooser(studio: studio) }
-            DisclosureGroup("Cadrage de la demande", isExpanded: $showBrief) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Picker("Taille du workflow", selection: Binding(
-                        get: { builder.conversation.size },
-                        set: { builder.updateBrief(size: $0) }
+    private var conversationBar: some View {
+        HStack(spacing: 8) {
+            if builder.conversations.count > 1 {
+                Menu {
+                    Picker("Conversation", selection: Binding(
+                        get: { builder.selectedID },
+                        set: { builder.select($0, runtime: studio.runtime) }
                     )) {
-                        ForEach(WorkflowSize.allCases) { Text($0.title).tag($0) }
+                        ForEach(builder.conversations) { Text($0.title).tag($0.id) }
                     }
-                    Toggle("Pose-moi des questions pour clarifier le besoin", isOn: Binding(
-                        get: { builder.conversation.clarify },
-                        set: { builder.updateBrief(clarify: $0) }
-                    ))
-                    ForEach(BuilderConstraint.allCases) { constraint in
-                        Toggle(constraint.title, isOn: Binding(
-                            get: { builder.conversation.constraints.contains(constraint) },
-                            set: { _ in builder.updateBrief(constraint: constraint) }
-                        ))
-                    }
-                }.padding(.top, 8)
+                    .pickerStyle(.inline)
+                } label: {
+                    Label("Conversations", systemImage: "clock.arrow.circlepath")
+                }
+                .menuStyle(.borderlessButton).fixedSize()
+                .feedbackTarget("builder.history")
+                .accessibilityLabel("Choisir une conversation")
+            } else {
+                Label("Conversation", systemImage: "bubble.left.and.bubble.right")
             }
-            .font(.system(size: 12))
+            Spacer(minLength: 2)
+            let tokens = builder.conversation.outputTokens
+            if tokens > 0 {
+                Text("\(tokens.formatted(.number.notation(.compactName))) jetons")
+                    .font(.system(size: 11)).monospacedDigit().lineLimit(1)
+                    .foregroundStyle(Palette.muted)
+                    .help("\(tokens) jetons de sortie dans cette conversation")
+                    .accessibilityLabel("\(tokens) jetons de sortie")
+            }
+            if !isNew || !builder.input.isEmpty {
+                Button {
+                    builder.create(runtime: studio.runtime)
+                } label: {
+                    Label("Nouvelle", systemImage: "plus")
+                        .fixedSize()
+                        .font(.system(size: 12, weight: .medium))
+                        .padding(.horizontal, 8).frame(height: 32)
+                }
+                .buttonStyle(StudioPlainButton())
+                .feedbackTarget("builder.new")
+                .help("Nouvelle conversation  ⌘N")
+                .accessibilityLabel("Nouvelle conversation")
+            }
+        }
+        .font(.system(size: 13, weight: .semibold))
+        .padding(.leading, 16).padding(.trailing, 8)
+        .frame(height: 50)
+        .disabled(builder.busy)
+    }
+
+    private var revisionWelcome: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("Que veux-tu modifier ?")
+                .font(.system(size: 18, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+            Text(builder.modelChoice.harness == .fake
+                 ? "En simulation, le Builder ajoute ta demande en commentaire. Choisis un modèle pour modifier les étapes."
+                 : "Le Builder prépare une proposition. Tu pourras l’examiner avant de l’appliquer.")
+                .font(.system(size: 13)).lineSpacing(2)
+                .foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 5)
+            ForEach(BuilderStarter.revision) { starter in
+                starterButton(starter, compact: true)
+            }
+        }
+    }
+
+    private var recovery: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(builder.error ?? "La dernière demande est restée sans réponse.", systemImage: "exclamationmark.circle")
+                .font(.system(size: 13)).foregroundStyle(Palette.amber)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                if builder.canRetry {
+                    Button("Réessayer") { studio.sendToBuilder(retry: true) }
+                        .buttonStyle(StudioButton())
+                        .feedbackTarget("builder.retry")
+                }
+                if studio.runtime.location == nil {
+                    Button("Configurer le runtime") { studio.settingsOpen = true }
+                        .buttonStyle(StudioButton())
+                }
+            }
         }
         .padding(12)
-        .disabled(builder.busy)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.amber.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
     }
 
     private func scrollToLatest(using proxy: ScrollViewProxy) {
-        if builder.questions.isEmpty {
-            proxy.scrollTo("bottom", anchor: .bottom)
-        } else {
+        if !builder.questions.isEmpty && builder.error == nil {
             proxy.scrollTo("builder.questions", anchor: .top)
+        } else if !builder.conversation.messages.isEmpty {
+            proxy.scrollTo("bottom", anchor: .bottom)
         }
     }
 
-    private func messageView(_ message: BuilderMessage) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 7) {
-                SectionCaption(text: message.role == .user ? "Toi" : "Agent builder")
-                if let author = message.author {
-                    Text(author.title).font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(Palette.muted).lineLimit(1).help(author.title)
-                }
-            }
-            Text(message.role == .assistant
-                 ? (try? AttributedString(markdown: message.content, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-                    ?? AttributedString(message.content)
-                 : AttributedString(message.content))
-                .font(.system(size: 13)).textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if message.id == builder.conversation.messages.last?.id, !builder.questions.isEmpty {
-                questionChoices
-                    .id("builder.questions")
-            }
-            if let diagnostics = message.diagnostics, !diagnostics.isEmpty {
-                DisclosureGroup("Diagnostics du Builder") {
-                    Text(diagnostics.joined(separator: "\n"))
-                        .font(.system(size: 11)).foregroundStyle(Palette.muted).textSelection(.enabled)
-                }
-                .font(.system(size: 11)).foregroundStyle(Palette.muted)
-            }
-        }
-        .padding(11)
-        .background(message.role == .user ? Palette.card : Palette.background, in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    private var questionChoices: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(Array(builder.questions.enumerated()), id: \.offset) { index, question in
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(question.prompt)
-                        .font(.system(size: 12, weight: .semibold))
-                        .fixedSize(horizontal: false, vertical: true)
-                    ForEach(Array(question.choices.enumerated()), id: \.offset) { choiceIndex, choice in
-                        let selected = builder.selectedAnswers[index] == choice
-                        Button {
-                            builder.chooseAnswer(choice, to: index)
-                            if builder.questions.count == 1 { studio.sendToBuilder() }
-                        } label: {
-                            Label(choice, systemImage: selected ? "checkmark.circle.fill" : "circle")
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .buttonStyle(StudioButton(prominent: selected))
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                        .feedbackTarget("builder.answer.\(index).\(choiceIndex)")
+    @ViewBuilder private func messageView(_ message: BuilderMessage) -> some View {
+        if message.role == .user {
+            Text(message.displayContent ?? message.content)
+                .font(.system(size: 13)).lineSpacing(2)
+                .textSelection(.enabled)
+                .padding(.horizontal, 13).padding(.vertical, 10)
+                .background(Palette.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 12))
+                .padding(.leading, 24)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        } else {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles").foregroundStyle(Palette.sky)
+                    Text("Builder").font(.system(size: 13, weight: .semibold))
+                    if let author = message.author {
+                        Text(author.title).font(.system(size: 11))
+                            .foregroundStyle(Palette.muted).lineLimit(1).help(author.title)
                     }
                 }
+                Text((try? AttributedString(markdown: message.content, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+                     ?? AttributedString(message.content))
+                    .font(.system(size: 13)).lineSpacing(2).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if message.id == builder.conversation.messages.last?.id, !builder.questions.isEmpty {
+                    questionChoices.id("builder.questions")
+                } else if let questions = message.questions, !questions.isEmpty {
+                    ForEach(Array(questions.enumerated()), id: \.offset) { index, question in
+                        let prefix = questions.count == 1 ? "" : "\(index + 1). "
+                        Text(prefix + question.prompt)
+                            .font(.system(size: 13, weight: .medium))
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if let diagnostics = message.diagnostics, !diagnostics.isEmpty {
+                    DisclosureGroup("Diagnostics du Builder") {
+                        Text(diagnostics.joined(separator: "\n"))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                }
             }
         }
+    }
+
+    // MARK: Clarifications
+
+    private var questionChoices: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            ForEach(Array(builder.questions.enumerated()), id: \.offset) { index, question in
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        if builder.questions.count > 1 {
+                            Text("\(index + 1)").foregroundStyle(Palette.accent)
+                                .frame(width: 22, height: 22)
+                                .background(Palette.accent.opacity(0.12), in: Circle())
+                        }
+                        Text(question.prompt)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(.system(size: 13, weight: .semibold))
+                    .padding(.bottom, 2)
+                    ForEach(Array(question.choices.enumerated()), id: \.offset) { choiceIndex, choice in
+                        answer(choice, index: index, choiceIndex: choiceIndex)
+                    }
+                }
+                .id("question.\(index)")
+            }
+        }
+        .padding(.top, 5)
         .disabled(builder.busy)
     }
 
-    private var composer: some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            ZStack(alignment: .topLeading) {
-                TextEditor(text: $builder.input)
-                    .font(.system(size: 13))
-                    .scrollContentBackground(.hidden)
-                    .padding(6)
-                    .frame(height: 63)
-                    .accessibilityLabel("Message au builder")
-                if builder.input.isEmpty {
-                    Text("Écris au builder…").font(.system(size: 13)).foregroundStyle(Palette.muted)
-                        .padding(.leading, 11).padding(.top, 8)
-                        .allowsHitTesting(false)
+    private func answer(_ choice: String, index: Int, choiceIndex: Int) -> some View {
+        let selected = builder.selectedAnswers[index] == choice
+        let immediate = builder.questions.count == 1
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        return Button {
+            builder.chooseAnswer(choice, to: index)
+            if immediate { studio.sendToBuilder() }
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                if !immediate {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                }
+                Text(choice)
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if immediate {
+                    Image(systemName: "arrow.up.right").foregroundStyle(Palette.accent)
                 }
             }
-            .background(Palette.background, in: RoundedRectangle(cornerRadius: 7))
-            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Palette.line).allowsHitTesting(false) }
-            HStack {
-                if builder.conversation.outputTokens > 0 {
-                    Text("\(builder.conversation.outputTokens) jetons de sortie")
-                        .font(.system(size: 10, design: .monospaced)).foregroundStyle(Palette.muted)
+            .padding(.horizontal, 12).padding(.vertical, 10)
+        }
+        .buttonStyle(StudioPlainButton(selected: selected))
+        .background(shape.fill(Palette.card))
+        .overlay { shape.strokeBorder(selected ? Palette.accent : Palette.line).allowsHitTesting(false) }
+        .accessibilityLabel(choice)
+        .accessibilityHint(immediate ? "Envoie cette réponse" : "Sélectionne cette réponse")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .help(immediate ? "Envoyer cette réponse" : "Sélectionner cette réponse")
+        .feedbackTarget("builder.answer.\(index).\(choiceIndex)")
+    }
+
+    private func answerProgress(_ proxy: ScrollViewProxy) -> some View {
+        HStack {
+            Text("Réponses · \(builder.selectedAnswers.count) / \(builder.questions.count)")
+                .monospacedDigit()
+            Spacer()
+            if let missing = builder.questions.indices.first(where: { builder.selectedAnswers[$0] == nil }) {
+                Button("Voir la question \(missing + 1)") {
+                    proxy.scrollTo("question.\(missing)", anchor: .top)
                 }
-                Spacer()
+                .buttonStyle(.plain)
+                .foregroundStyle(Palette.accent)
+                .feedbackTarget("builder.next")
+            } else {
+                Label("Prêt à envoyer", systemImage: "checkmark.circle").foregroundStyle(Palette.mint)
+            }
+        }
+        .font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
+        .padding(.horizontal, 16).frame(height: 34)
+    }
+
+    // MARK: Composer
+
+    private func composer(welcome: Bool, compact: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: welcome ? 16 : 12, style: .continuous)
+        return VStack(spacing: 4) {
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $builder.input)
+                    .font(.system(size: welcome ? 15 : 13))
+                    .scrollContentBackground(.hidden)
+                    .focused($composing)
+                    .accessibilityLabel("Message au Builder")
+                    .feedbackTarget("builder.input")
+                    .id(builder.selectedID)
+                if builder.input.isEmpty {
+                    Text(placeholder)
+                        .font(.system(size: welcome ? 15 : 13))
+                        .foregroundStyle(Palette.muted)
+                        .padding(.leading, 5)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(height: welcome ? 74 : 53)
+            .padding(.horizontal, 3).padding(.top, 5)
+            HStack(spacing: 6) {
+                modelButton
+                briefButton(compact: compact)
+                Spacer(minLength: 0)
                 if builder.busy {
                     Button { builder.stop() } label: { Label("Arrêter", systemImage: "stop.fill") }
                         .buttonStyle(StudioButton())
+                        .feedbackTarget("builder.stop")
                 } else {
                     Button { studio.sendToBuilder() } label: {
-                        Label(builder.selectedAnswers.isEmpty ? "Envoyer" : "Envoyer mes choix", systemImage: "arrow.up")
+                        HStack(spacing: 6) {
+                            if compact { Image(systemName: "arrow.up") }
+                            Text(builder.selectedAnswers.isEmpty ? "Envoyer" : "Envoyer mes choix")
+                            if !compact {
+                                Text("⌘↩").font(.system(size: 11, weight: .medium)).accessibilityHidden(true)
+                            }
+                        }
+                        .fixedSize()
                     }
-                        .buttonStyle(StudioButton(prominent: true))
-                        .feedbackTarget("builder.send")
-                        .keyboardShortcut(.return, modifiers: [.command])
-                        .disabled(!builder.canSend)
+                    .buttonStyle(StudioButton(prominent: true))
+                    .feedbackTarget("builder.send")
+                    .keyboardShortcut(.return, modifiers: [.command])
+                    .help("Envoyer  ⌘↩")
+                    .disabled(!builder.canSend)
                 }
             }
-        }.padding(12)
+        }
+        .padding(welcome ? 12 : 8)
+        .background(shape.fill(Palette.panel))
+        .overlay { shape.strokeBorder(composing ? Palette.accent.opacity(0.8) : Palette.line).allowsHitTesting(false) }
+        .task(id: builder.selectedID) {
+            if builder.conversation.messages.isEmpty { composing = true }
+        }
     }
 
-    private var proposal: some View {
-        VStack(spacing: 0) {
+    private var placeholder: String {
+        if isNew { return "Décris les étapes à automatiser et le résultat attendu…" }
+        if !builder.questions.isEmpty {
+            return builder.selectedAnswers.isEmpty ? "Ou donne une réponse libre…" : "Ajoute une précision si besoin…"
+        }
+        return builder.conversation.draft == nil ? "Écris au Builder…" : "Décris les changements souhaités…"
+    }
+
+    private var modelButton: some View {
+        let choice = builder.modelChoice
+        return Button { chooseModel = true } label: {
+            HStack(spacing: 6) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        Image(systemName: choice.harness == .fake ? "flask" : "cpu")
+                            .foregroundStyle(Palette.sky)
+                        Text(choice.title)
+                    }
+                    .fixedSize()
+                    Text(choice.title).fixedSize()
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(choice.harness.title).font(.system(size: 11, weight: .semibold))
+                        if let model = choice.model {
+                            Text(model).font(.system(size: 10)).foregroundStyle(Palette.muted)
+                        }
+                    }
+                    .lineLimit(1).truncationMode(.middle)
+                }
+                .foregroundStyle(Palette.ink)
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .medium))
+            }
+            .font(.system(size: 12, weight: .medium))
+            .padding(.horizontal, 8).frame(height: 32)
+        }
+        .buttonStyle(StudioPlainButton())
+        .background(Palette.card, in: RoundedRectangle(cornerRadius: 8))
+        .feedbackTarget("builder.model")
+        .help("Modèle du Builder · \(builder.modelChoice.title)")
+        .accessibilityLabel("Modèle du Builder · \(builder.modelChoice.title)")
+        .popover(isPresented: $chooseModel, arrowEdge: .top) { BuilderModelChooser(studio: studio) }
+        .disabled(builder.busy)
+    }
+
+    private func briefButton(compact: Bool) -> some View {
+        let brief = builder.conversation
+        let custom = !brief.clarify || !brief.constraints.isEmpty || brief.size != .unrestricted
+        return Button { showBrief = true } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "slider.horizontal.3")
+                if !compact { Text("Cadrage") }
+            }
+            .font(.system(size: 12, weight: .medium))
+            .padding(.horizontal, 9).frame(height: 32)
+        }
+        .buttonStyle(StudioPlainButton(selected: custom))
+        .accessibilityLabel("Cadrage de la demande")
+        .help("Cadrage de la demande")
+        .feedbackTarget("builder.brief")
+        .popover(isPresented: $showBrief, arrowEdge: .top) { BuilderBrief(builder: builder) }
+        .disabled(builder.busy)
+    }
+}
+
+private struct BuilderPreview: View {
+    let studio: Studio
+    let compact: Bool
+    private var builder: WorkflowBuilder { studio.builder }
+    @State private var preview = true
+    @State private var selectedNode: String?
+
+    var body: some View {
+        let node = builder.graph?.flattened.first { $0.id == selectedNode }
+        return VStack(spacing: 0) {
             HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(builder.conversation.hasProposal ? "Proposition" : builder.conversation.draft == nil ? "Brouillon" : "Script actuel")
-                        .font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                    if let node = builder.graph?.flattened.first(where: { $0.id == selectedNode }) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(builder.conversation.hasProposal ? "Proposition" : "Script actuel")
+                        .font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                    if let node {
                         Text("\(node.title) · ligne \(node.line)")
-                            .font(.system(size: 10, design: .monospaced)).foregroundStyle(Palette.muted).lineLimit(1)
+                            .font(.system(size: 11)).foregroundStyle(Palette.muted).lineLimit(1)
                     } else if let name = builder.graph?.meta.name {
-                        Text(name).font(.system(size: 11)).foregroundStyle(Palette.muted).lineLimit(1)
+                        Text(name).font(.system(size: 11)).foregroundStyle(Palette.muted).lineLimit(1).help(name)
                     }
                 }
-                Spacer()
-                Picker("Vue du brouillon", selection: $preview) {
+                Spacer(minLength: 0)
+                Picker("Vue de la proposition", selection: $preview) {
                     Text("Graphe").tag(true)
                     Text("Script").tag(false)
                 }
                 .pickerStyle(.segmented).labelsHidden().frame(width: 132)
-                .disabled(builder.conversation.draft == nil)
             }
-            .padding(12).background(Palette.panel)
+            .padding(.horizontal, 15).frame(height: 50).background(Palette.sidebar)
             Divider().overlay(Palette.line)
-            if preview, let graph = builder.graph {
+            if !preview, let draft = builder.conversation.draft {
+                JavaScriptEditor(text: .constant(draft), readOnly: true, line: node?.line)
+            } else if let graph = builder.graph {
                 WorkflowCanvas(graph: graph, selection: $selectedNode)
-            } else if let draft = builder.conversation.draft, !preview {
-                JavaScriptEditor(text: .constant(draft), readOnly: true)
             } else if builder.analyzing {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let error = builder.graphError {
-                EmptyPanel(icon: "exclamationmark.circle", title: "Aperçu indisponible", message: error)
+                ProgressView("Analyse du script…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                EmptyPanel(icon: "doc.badge.gearshape", title: "Le script apparaîtra ici",
-                           message: "Tu peux demander des changements avant d’ajouter la proposition à la bibliothèque.")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ScrollView {
+                    EmptyPanel(icon: "exclamationmark.circle", title: "Aperçu indisponible",
+                               message: builder.graphError ?? "Analyse le script pour afficher le graphe.")
+                    Button("Relancer l’analyse") { builder.analyze(runtime: studio.runtime) }
+                        .buttonStyle(StudioButton())
+                        .feedbackTarget("builder.analyze")
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             if builder.conversation.hasProposal {
                 Divider().overlay(Palette.line)
-                HStack(spacing: 7) {
-                    Spacer(minLength: 0)
-                    if let origin = builder.conversation.origin, studio.library.files.contains(where: { $0.path == origin }) {
-                        Button("Appliquer") { studio.applyBuilderDraft(createNew: false) }
-                            .buttonStyle(StudioButton())
-                            .feedbackTarget("builder.apply")
-                            .help("Appliquer au script ouvert")
-                            .accessibilityLabel("Appliquer au script")
-                    }
-                    Button("Nouveau fichier…") { studio.applyBuilderDraft(createNew: true) }
-                        .buttonStyle(StudioButton(prominent: true))
-                        .help("Enregistrer comme nouveau workflow")
-                }
-                .padding(10).background(Palette.panel)
-                .disabled(builder.graph == nil || builder.busy || builder.analyzing)
+                proposalActions
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: builder.conversation.draft) { selectedNode = nil }
     }
 
+    private var proposalActions: some View {
+        let editing = studio.library.files.contains { $0.path == builder.conversation.origin }
+        return HStack(spacing: 8) {
+            Spacer(minLength: 0)
+            Button { studio.applyBuilderDraft(createNew: true) } label: {
+                HStack(spacing: 6) {
+                    if !compact { Image(systemName: "folder") }
+                    Text("Enregistrer sous…")
+                }
+            }
+            .buttonStyle(StudioButton())
+            .feedbackTarget("builder.saveAs")
+            .help("Enregistrer la proposition dans un nouveau fichier")
+            .accessibilityLabel("Enregistrer sous")
+            if editing {
+                Button("Appliquer au script") { studio.applyBuilderDraft(createNew: false) }
+                    .buttonStyle(StudioButton(prominent: true))
+                    .feedbackTarget("builder.apply")
+                    .help("Appliquer au script d’origine avant de l’enregistrer")
+            } else {
+                Button("Créer dans la bibliothèque") { studio.createBuilderWorkflow() }
+                    .buttonStyle(StudioButton(prominent: true))
+                    .feedbackTarget("builder.create")
+            }
+        }
+        .padding(12).background(Palette.sidebar)
+        .disabled(builder.graph == nil || builder.busy || builder.analyzing)
+    }
+}
+
+private struct BuilderStarter: Identifiable {
+    let id: String
+    let symbol: String
+    let tint: Color
+    let title: String
+    var detail = ""
+    let prompt: String
+
+    static let creation = [
+        Self(id: "review", symbol: "doc.text.magnifyingglass", tint: Palette.sky, title: "Auditer un projet",
+             detail: "Repérer les fragilités et proposer des correctifs.",
+             prompt: "Analyse mon projet en lecture seule. Examine le code et les tests en parallèle, puis classe les problèmes par impact avec des pistes de correction."),
+        Self(id: "release", symbol: "shippingbox", tint: Palette.accent, title: "Préparer une livraison",
+             detail: "Vérifier les changements et rédiger une note de version.",
+             prompt: "Prépare une livraison. Examine les changements, propose un plan de vérification et rédige une note de version destinée aux utilisateurs."),
+        Self(id: "notes", symbol: "list.bullet.rectangle", tint: Palette.mint, title: "Synthétiser des notes",
+             detail: "Extraire les décisions et les prochaines actions.",
+             prompt: "À partir des notes fournies au lancement, résume les décisions, identifie les questions ouvertes et classe les prochaines actions par priorité.")
+    ]
+
+    static let revision = [
+        Self(id: "verify", symbol: "checkmark.circle", tint: Palette.mint, title: "Ajouter une vérification",
+             prompt: "Ajoute une étape qui vérifie le résultat final et précise si une correction est nécessaire."),
+        Self(id: "inputs", symbol: "slider.horizontal.3", tint: Palette.sky, title: "Paramétrer les entrées",
+             prompt: "Repère les données qui varient et rends-les configurables au lancement avec des valeurs par défaut."),
+        Self(id: "parallel", symbol: "arrow.triangle.branch", tint: Palette.accent, title: "Paralléliser les tâches",
+             prompt: "Repère les étapes indépendantes et exécute-les en parallèle en préservant les dépendances.")
+    ]
+}
+
+private struct BuilderMark: View {
+    var body: some View {
+        HStack(spacing: 0) {
+            mark("doc.text", color: Palette.sky)
+            Capsule().fill(Palette.line).frame(width: 25, height: 1.5)
+            Image(systemName: "sparkles")
+                .font(.system(size: 23, weight: .medium))
+                .foregroundStyle(Palette.accent)
+                .frame(width: 52, height: 52)
+                .background(Palette.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 16))
+                .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Palette.accent.opacity(0.38)) }
+            Capsule().fill(Palette.line).frame(width: 25, height: 1.5)
+            mark("checkmark", color: Palette.mint)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func mark(_ symbol: String, color: Color) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(color)
+            .frame(width: 32, height: 32)
+            .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(color.opacity(0.28)) }
+    }
+}
+
+private struct BuilderBrief: View {
+    let builder: WorkflowBuilder
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack {
+                Text("Cadrage de la demande").font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Button("Terminé") { dismiss() }
+                    .buttonStyle(.plain).foregroundStyle(Palette.accent)
+            }
+            Picker("Taille du workflow", selection: Binding(
+                get: { builder.conversation.size },
+                set: { builder.updateBrief(size: $0) }
+            )) {
+                ForEach(WorkflowSize.allCases) { Text($0.title).tag($0) }
+            }
+            Toggle("Clarifier le besoin avant de proposer un script", isOn: Binding(
+                get: { builder.conversation.clarify },
+                set: { builder.updateBrief(clarify: $0) }
+            ))
+            Divider().overlay(Palette.line)
+            ForEach(BuilderConstraint.allCases) { constraint in
+                Toggle(constraint.title, isOn: Binding(
+                    get: { builder.conversation.constraints.contains(constraint) },
+                    set: { _ in builder.updateBrief(constraint: constraint) }
+                ))
+            }
+        }
+        .font(.system(size: 13)).padding(16).frame(width: 340)
+        .foregroundStyle(Palette.ink)
+        .background(Palette.panel)
+    }
 }
 
 struct BuilderModelChooser: View {
@@ -345,14 +726,14 @@ struct BuilderModelChooser: View {
         let current = studio.builder.modelChoice
         VStack(alignment: .leading, spacing: 11) {
             HStack {
-                Text("Modèle du builder").font(.system(size: 16, weight: .semibold))
+                Text("Modèle du Builder").font(.system(size: 16, weight: .semibold))
                 Spacer()
                 Button("Connexions…") {
                     dismiss()
                     studio.settingsOpen = true
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.mint)
+                .font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.accent)
             }
             Picker("Harnais", selection: $harness) {
                 ForEach([.fake] + HarnessProfiles.supported) { Text($0.title).tag($0) }
