@@ -177,6 +177,11 @@ extension View {
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    /// Preserve an editable native child while exposing the purpose of a hidden or split label.
+    func studioControlLabel(_ name: String) -> some View {
+        accessibilityElement(children: .contain).accessibilityLabel(name)
+    }
+
     func studioProseField(_ name: String) -> some View {
         modifier(ProseNavigation(name: name))
     }
@@ -231,8 +236,7 @@ private struct ProseNavigation: ViewModifier {
                 }
                 return .handled
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(name)
+            .studioControlLabel(name)
     }
 
     private final class WindowAnchor {

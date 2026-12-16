@@ -41,6 +41,20 @@ private extension FeedbackHost {
         return "\(count) boutons nommés."
     }
 
+    // Native switches and menus expose their label separately. Preserve the editable child.
+    func hasNamedGroup(_ prefix: String) -> Bool {
+        let root = window.attachedSheet?.contentView ?? view
+        return (root.accessibilityChildren() ?? []).contains { object in
+            let group = object as AnyObject
+            guard group.accessibilityIdentifier?()?.hasPrefix(prefix) == true,
+                  group.accessibilityLabel?()?.isEmpty == false else { return false }
+            return (group.accessibilityChildren?() ?? []).contains { child in
+                let role = (child as AnyObject).accessibilityRole?()
+                return role == .popUpButton || role == .button || role == .checkBox || role?.rawValue == "AXSwitch"
+            }
+        }
+    }
+
     func focused(_ id: String) -> Bool {
         element(id)?.isAccessibilityFocused?() == true
     }
@@ -215,6 +229,21 @@ func verifyAccessibility(runtime: RuntimeSettings, storage: URL, output: URL, si
             }
             guard studio.builder.input.isEmpty else { throw StudioError("Le message a changé.") }
             return "Aucun message modifié ou envoyé."
+        }
+        try await trace.record("09-autorisation", expecting: "Les réglages nomment le choix de connexion et l’autorisation", host: host) {
+            try host.window.key(33, "[", modifiers: .command)
+            try await host.click("workflow.settings")
+            try await wait("les réglages et leurs contrôles natifs") {
+                host.window.attachedSheet != nil && host.hasNamedGroup("workflow.enable.") && host.hasNamedGroup("connection.")
+            }
+            return "Le sélecteur et l’interrupteur restent présents dans leurs groupes nommés."
+        }
+        try await trace.record("10-filtre", expecting: "Le filtre d’historique indique ce qu’il filtre", host: host) {
+            try host.window.attachedSheet?.key(53, "\u{1b}")
+            try await wait("la fermeture des réglages") { host.window.attachedSheet == nil }
+            try await host.click("navigation.history")
+            try await wait("le sélecteur de l’historique") { host.hasNamedGroup("history.filter") }
+            return "Le libellé est associé au menu natif."
         }
     } catch { trace.recordPreparationError(error) }
     return trace.result(scenario: "accessibility")

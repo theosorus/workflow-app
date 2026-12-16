@@ -140,6 +140,7 @@ struct HistoryView: View {
                     ForEach(Filter.allCases, id: \.self) { value in Text(value.rawValue).tag(value) }
                 }
                 .labelsHidden().fixedSize()
+                .studioControlLabel("Filtrer l’historique")
                 .feedbackTarget("history.filter")
                 Spacer()
                 if searchingArchive || browser.loading {

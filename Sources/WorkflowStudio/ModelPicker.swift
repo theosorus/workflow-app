@@ -310,6 +310,7 @@ struct ConnectionPicker: View {
         .lineLimit(1)
         .truncationMode(.middle)
         .help(providerID.map { titles[$0] ?? "Connexion retirée" } ?? session)
+        .studioControlLabel(editing ? "Profil de \(harness.title)" : "Connexion à \(harness.title)")
         .feedbackTarget(editing ? "connections.profile" : "connection.\(harness.rawValue)")
     }
 }

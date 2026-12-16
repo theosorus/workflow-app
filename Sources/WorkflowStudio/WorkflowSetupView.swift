@@ -343,6 +343,7 @@ struct LaunchSheet: View {
                         set: { options.setEnabled($0, for: harness) }
                     ))
                     .toggleStyle(.switch).controlSize(.small)
+                    .studioControlLabel("Autoriser \(harness.title) dans ce workflow")
                     .feedbackTarget("workflow.enable.\(harness.rawValue)")
                 }
             }
