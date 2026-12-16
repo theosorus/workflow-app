@@ -79,7 +79,8 @@ func verifyDocuments(runtime: RuntimeSettings, storage: URL, output: URL, size: 
             try await wait("l’ouverture de la copie") { !studio.analyzing && studio.canLaunch }
             guard try String(contentsOf: file.url, encoding: .utf8) == initial,
                   try String(contentsOf: copy, encoding: .utf8).contains("Texte local à conserver 🌿."),
-                  studio.selectedFile?.id == copy.path && !studio.dirty && studio.fileIssue == nil else {
+                  studio.selectedFile?.id == copy.standardizedFileURL.resolvingSymlinksInPath().path,
+                  !studio.dirty && studio.fileIssue == nil else {
                 throw StudioError("La copie a altéré le fichier original ou perdu la consigne.")
             }
             return "Le nouveau script contient le brouillon. L’original externe est intact."
