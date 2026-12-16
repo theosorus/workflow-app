@@ -163,7 +163,10 @@ struct BuilderView: View {
                         } else if builder.error != nil || builder.canRetry {
                             recovery
                         }
-                        Color.clear.frame(height: 1).id("bottom")
+                        BuilderThreadEnd {
+                            if builder.questions.isEmpty { proxy.scrollTo("bottom", anchor: .bottom) }
+                        }
+                        .feedbackTarget("builder.bottom").id("bottom")
                     }
                     .padding(.horizontal, 16).padding(.top, 16)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -300,10 +303,7 @@ struct BuilderView: View {
                             .foregroundStyle(Palette.muted).lineLimit(1).help(author.title)
                     }
                 }
-                Text((try? AttributedString(markdown: message.content, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-                     ?? AttributedString(message.content))
-                    .font(.system(size: 13)).lineSpacing(2).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                BuilderReplyText(content: message.content).equatable()
                 if message.id == builder.conversation.messages.last?.id, !builder.questions.isEmpty {
                     questionChoices.id("builder.questions")
                 } else if let questions = message.questions, !questions.isEmpty {
@@ -528,6 +528,42 @@ struct BuilderView: View {
         .feedbackTarget("builder.brief")
         .popover(isPresented: $showBrief, arrowEdge: .top) { BuilderBrief(builder: builder) }
         .disabled(builder.busy)
+    }
+}
+
+// Keep the most recent reply in view on resize without interrupting a reader browsing history.
+private struct BuilderThreadEnd: View {
+    let reveal: () -> Void
+    @State private var previous: Position?
+
+    private struct Position: Equatable {
+        let size: CGSize
+        let visible: Bool
+    }
+
+    var body: some View {
+        Color.clear.frame(height: 1)
+            .onGeometryChange(for: Position?.self) { proxy in
+                guard let viewport = proxy.bounds(of: .scrollView) else { return nil }
+                return Position(size: viewport.size, visible: viewport.maxY >= 0)
+            } action: { current in
+                defer { previous = current }
+                if let previous, let current, previous.size != current.size, previous.visible, !current.visible {
+                    reveal()
+                }
+            }
+    }
+}
+
+// Keep historical Markdown independent from the text being typed.
+private struct BuilderReplyText: View, Equatable {
+    let content: String
+
+    var body: some View {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        Text((try? AttributedString(markdown: content, options: options)) ?? AttributedString(content))
+            .font(.system(size: 13)).lineSpacing(2).textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

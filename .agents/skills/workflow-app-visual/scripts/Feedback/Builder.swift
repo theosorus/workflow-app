@@ -164,9 +164,23 @@ private extension FeedbackHost {
         return window.performKeyEquivalent(with: event)
     }
 
-    func visibleAnswer(_ identifier: String) -> Bool {
+    func resizeThread(to size: CGSize) async throws {
+        let previous = try control("builder.thread").frame
+        resize(to: size)
+        try await wait("la nouvelle taille de la conversation") {
+            guard let current = try? self.control("builder.thread") else { return false }
+            return self.view.bounds == self.bounds && current.frame != previous && self.showsThreadEnd
+        }
+    }
+
+    var showsThreadEnd: Bool {
+        guard let thread = try? control("builder.thread"), let bottom = try? control("builder.bottom") else { return false }
+        return thread.frame.insetBy(dx: -1, dy: -1).contains(bottom.frame)
+    }
+
+    func visibleAnswer(_ identifier: String, minimumHeight: CGFloat = 1) -> Bool {
         guard let thread = try? control("builder.thread"), let answer = try? control(identifier) else { return false }
-        return answer.isEnabled && thread.frame.contains(answer.frame) && answer.frame.height > 0
+        return answer.isEnabled && thread.frame.contains(answer.frame) && answer.frame.height >= minimumHeight
     }
 }
 
@@ -197,8 +211,13 @@ func multiQuestions(runtime: RuntimeSettings, storage: URL, output: URL, size: C
     do {
         try trace.setup()
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        // An archived transcript must scroll directly to the active questions.
+        let history = (1...32).flatMap { turn in
+            [BuilderMessage(role: .user, content: "Étape \(turn). Vérifie la page suivante."),
+             BuilderMessage(role: .assistant, content: "La page \(turn) est vérifiée. **Poursuivons le parcours.**")]
+        }
         var conversation = BuilderConversation()
-        conversation.messages = [
+        conversation.messages = history + [
             .init(role: .user, content: "Refonte de la direction artistique et des parcours de l’application."),
             .init(role: .assistant, content: "Voici les trois points à préciser.", author: BuilderModel(),
                   questions: longQuestions, diagnostics: ["Exemple de diagnostic long qui mérite un détail séparé."]),
@@ -213,7 +232,10 @@ func multiQuestions(runtime: RuntimeSettings, storage: URL, output: URL, size: C
         try await trace.record("01-questions", expecting: "Les questions archivées sont affichées", host: host) {
             try await host.click("sidebar.builder")
             try await wait("la réouverture des questions") { studio.inBuilder && host.visibleAnswer("builder.answer.0.0") }
-            return "Trois questions, neuf choix possibles."
+            guard host.visibleAnswer("builder.answer.0.0", minimumHeight: 44) else {
+                throw StudioError("La première réponse ne laisse pas assez de place à son libellé sur deux lignes.")
+            }
+            return "Après 64 messages, les premières réponses sont visibles. Trois questions, neuf choix possibles."
         }
         try await trace.record("02-reponse-un", expecting: "La première réponse ne déclenche pas l’envoi", host: host) {
             try await host.click("builder.answer.0.0")
@@ -222,6 +244,9 @@ func multiQuestions(runtime: RuntimeSettings, storage: URL, output: URL, size: C
             return "Premier choix conservé."
         }
         try await trace.record("03-reponse-deux", expecting: "Le défilement permet d’atteindre la deuxième question", host: host) {
+            guard host.visibleAnswer("builder.answer.0.0") else {
+                throw StudioError("Le défilement a quitté la question sélectionnée.")
+            }
             try await host.click("builder.next")
             try await wait("la deuxième question") { host.visibleAnswer("builder.answer.1.0") }
             try await host.click("builder.answer.1.0")
@@ -242,15 +267,22 @@ func multiQuestions(runtime: RuntimeSettings, storage: URL, output: URL, size: C
             try await wait("la saisie du complément") { studio.builder.input == extra }
             try await host.click("builder.send")
             try await wait("la proposition") { !studio.builder.busy && !studio.builder.analyzing && studio.builder.graph != nil }
+            try await wait("le dernier message après ouverture de l’aperçu") { host.showsThreadEnd }
             let messages = studio.builder.conversation.messages
-            guard messages.count == 4, let shown = messages[2].displayContent, shown.contains(extra),
+            guard messages.count == history.count + 4, let answer = messages.dropLast().last,
+                  let shown = answer.displayContent, shown.contains(extra),
                   longQuestions.allSatisfy({ question in
-                      messages[2].content.contains(question.prompt) && messages[2].content.contains(question.choices[0])
+                      answer.content.contains(question.prompt) && answer.content.contains(question.choices[0])
                           && !shown.contains(question.prompt) && shown.contains(question.choices[0])
                   }) else {
                 throw StudioError("Une réponse ou le complément n’a pas été transmis.")
             }
             return "Les trois réponses et le complément sont bien présents dans le message."
+        }
+        try await trace.record("06-redimensionner", expecting: "La dernière réponse reste visible après réduction de la fenêtre", host: host) {
+            try await host.resizeThread(to: CGSize(width: 1550, height: 1000))
+            try await host.resizeThread(to: size)
+            return "Fin de la discussion visible aux deux tailles."
         }
     } catch { trace.recordPreparationError(error) }
     return trace.result(scenario: "builder.questions")

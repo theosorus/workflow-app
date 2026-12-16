@@ -36,7 +36,7 @@ final class FeedbackHost {
     let view: NSHostingView<AnyView>
     let window: NSWindow
     private let frames = FeedbackFrames()
-    private let bounds: CGRect
+    private(set) var bounds: CGRect
     private var eventNumber = 0
 
     convenience init(studio: Studio, size: CGSize) {
@@ -52,12 +52,19 @@ final class FeedbackHost {
         let frames = self.frames
         view = NSHostingView(rootView: AnyView(
             content
-                .frame(width: size.width, height: size.height)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .environment(\.colorScheme, .dark)
                 .collectFeedbackControls { frames.controls = $0 }
         ))
+        view.sizingOptions = []
         window.contentView = view
         window.orderBack(nil)
+    }
+
+    func resize(to size: CGSize) {
+        bounds = CGRect(origin: .zero, size: size)
+        window.setContentSize(size)
+        view.layoutSubtreeIfNeeded()
     }
 
     func close() {
