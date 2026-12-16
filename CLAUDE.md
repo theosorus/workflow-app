@@ -4,7 +4,7 @@ App Mac de création et de pilotage de dynamic workflows. Le contexte d'ensemble
 
 ## Statut
 
-Phase de cadrage : pas de code, pas de stack choisie. Le runtime est construit d'abord. Avant d'écrire du code, de créer un projet ou d'ajouter une dépendance, vérifier que la question correspondante est tranchée dans `docs/decisions.md`. Sinon, la poser à l'utilisateur.
+Première version locale en SwiftUI et Swift Package Manager. L'application utilise les commandes et événements de `dw`. Les décisions de cette version sont dans `docs/decisions.md`.
 
 ## Règles du projet
 

@@ -17,3 +17,11 @@ Les décisions transverses (runtime, format, harnais) sont dans le repo `workflo
 ## A4. Priorité au visuel
 
 2026-12-15. L'essentiel de l'effort de l'app porte sur la vue graphique des workflows et l'édition des agents depuis cette vue.
+
+## A5. Première version en SwiftUI
+
+2026-12-16. SwiftUI et Swift Package Manager produisent le bundle macOS local. Le graphe utilise une disposition statique et l’activité des agents passe par les événements NDJSON de `dw`.
+
+## A6. Analyse du script par le CLI
+
+2026-12-16. `dw graph` fournit un graphe statique et les plages des arguments d’agent. L’inspecteur remplace ces plages dans le script. Les expressions de prompt calculées se modifient dans l’onglet Script. L’édition structurelle de JavaScript reste une question ouverte.

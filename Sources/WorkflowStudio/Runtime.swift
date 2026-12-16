@@ -1,0 +1,178 @@
+import Foundation
+
+struct StudioError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+struct RuntimeSettings: Codable, Equatable {
+    var cli = ""
+    var node = ""
+}
+
+struct RuntimeClient {
+    let settings: RuntimeSettings
+    let location: URL?
+    private let environment: [String: String]
+
+    init(settings: RuntimeSettings, roots: [URL] = [Bundle.main.bundleURL, URL(fileURLWithPath: FileManager.default.currentDirectoryPath)]) {
+        self.settings = settings
+        var environment = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let paths = [environment["PATH"], "/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin",
+                     home + "/.volta/bin", home + "/.asdf/shims", "/usr/bin", "/bin"].compactMap { $0 }
+        environment["PATH"] = paths.joined(separator: ":")
+        environment["NO_COLOR"] = "1"
+        self.environment = environment
+
+        let explicit = settings.cli.isEmpty ? environment["WORKFLOW_DW"] : settings.cli
+        if let explicit, !explicit.isEmpty {
+            let url = URL(fileURLWithPath: NSString(string: explicit).expandingTildeInPath)
+            self.location = FileManager.default.isReadableFile(atPath: url.path) ? url : nil
+        } else {
+            self.location = Self.find("dw", path: environment["PATH"]) ?? roots.lazy
+                .flatMap { root in sequence(first: root.standardizedFileURL, next: Self.parent).prefix(8) }
+                .map { $0.appendingPathComponent("workflow-runtime/dist/cli.js") }
+                .first { FileManager.default.isReadableFile(atPath: $0.path) }
+        }
+    }
+
+    func start(_ arguments: [String]) throws -> RuntimeJob {
+        guard let location else {
+            throw StudioError("Indique le chemin de dw ou de dist/cli.js dans les réglages du runtime.")
+        }
+
+        let process = Process()
+        process.environment = environment
+        process.standardInput = FileHandle.nullDevice
+        if location.pathExtension == "js" || location.pathExtension == "mjs" || !settings.node.isEmpty {
+            let node = settings.node.isEmpty
+                ? Self.find("node", path: environment["PATH"])
+                : URL(fileURLWithPath: NSString(string: settings.node).expandingTildeInPath)
+            guard let node, FileManager.default.isExecutableFile(atPath: node.path) else {
+                throw StudioError("Node.js est introuvable. Indique le chemin de node dans les réglages du runtime.")
+            }
+            process.executableURL = node
+            process.arguments = [location.path] + arguments
+        } else {
+            process.executableURL = location
+            process.arguments = arguments
+        }
+        return try RuntimeJob(process: process)
+    }
+
+    func json<T: Decodable>(_ type: T.Type, _ arguments: [String]) async throws -> T {
+        let job = try start(arguments + ["--format", "json"])
+        return try await withTaskCancellationHandler {
+            var output = Data()
+            var diagnostics = ""
+            var status: Int32 = -1
+            for await record in job.records {
+                switch record {
+                case let .line(line):
+                    output.append(line)
+                    output.append(10)
+                case let .diagnostics(message): diagnostics = message
+                case let .exit(code): status = code
+                }
+            }
+            try Task.checkCancellation()
+            if status != 0 {
+                if let failure = try? JSONDecoder().decode(Failure.self, from: output), let error = failure.error {
+                    throw StudioError(error.description)
+                }
+                throw StudioError(diagnostics.isEmpty ? "dw s’est arrêté avec le code \(status)." : diagnostics)
+            }
+            do {
+                return try JSONDecoder().decode(type, from: output)
+            } catch {
+                throw StudioError("La réponse de dw est incompatible avec l’application. Recompile le runtime du projet.")
+            }
+        } onCancel: {
+            job.stop()
+        }
+    }
+
+    private static func find(_ command: String, path: String?) -> URL? {
+        path?.split(separator: ":").lazy
+            .map { URL(fileURLWithPath: String($0)).appendingPathComponent(command) }
+            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+
+    private static func parent(_ url: URL) -> URL? {
+        let parent = url.deletingLastPathComponent()
+        return parent.path == url.path ? nil : parent
+    }
+}
+
+final class RuntimeJob: @unchecked Sendable {
+    enum Record: Sendable {
+        case line(Data)
+        case diagnostics(String)
+        case exit(Int32)
+    }
+
+    let records: AsyncStream<Record>
+    private let process: Process
+
+    init(process: Process) throws {
+        self.process = process
+        let output = Pipe()
+        let errors = Pipe()
+        process.standardOutput = output
+        process.standardError = errors
+        let (records, continuation) = AsyncStream<Record>.makeStream()
+        self.records = records
+
+        do {
+            try process.run()
+        } catch {
+            continuation.finish()
+            throw StudioError("Impossible de lancer dw. \(error.localizedDescription)")
+        }
+        try? output.fileHandleForWriting.close()
+        try? errors.fileHandleForWriting.close()
+
+        let drains = DispatchGroup()
+        DispatchQueue.global(qos: .userInitiated).async(group: drains) {
+            var buffer = Data()
+            Self.drain(output.fileHandleForReading) { bytes in
+                buffer.append(bytes)
+                var start = buffer.startIndex
+                while let newline = buffer[start...].firstIndex(of: 10) {
+                    continuation.yield(.line(buffer.subdata(in: start..<newline)))
+                    start = newline + 1
+                }
+                if start > buffer.startIndex { buffer.removeSubrange(..<start) }
+            }
+            if !buffer.isEmpty { continuation.yield(.line(buffer)) }
+        }
+        DispatchQueue.global(qos: .utility).async(group: drains) {
+            var tail = Data()
+            Self.drain(errors.fileHandleForReading) { bytes in
+                tail.append(bytes)
+                if tail.count > 65_536 { tail.removeFirst(tail.count - 65_536) }
+            }
+            let message = String(decoding: tail, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !message.isEmpty { continuation.yield(.diagnostics(message)) }
+        }
+        drains.notify(queue: .global(qos: .utility)) {
+            process.waitUntilExit()
+            continuation.yield(.exit(process.terminationStatus))
+            continuation.finish()
+        }
+    }
+
+    func stop() {
+        if process.isRunning { process.terminate() }
+    }
+
+    private static func drain(_ handle: FileHandle, receive: (Data) -> Void) {
+        while true {
+            let bytes = handle.availableData
+            guard !bytes.isEmpty else { return }
+            receive(bytes)
+        }
+    }
+}
