@@ -49,6 +49,8 @@ struct LiveAgent: Identifiable {
 }
 
 struct LiveRun {
+    enum Recovery { case runtime, settings, history }
+
     let workflow: String
     let harness: Harness
     var budget: Int?
@@ -70,17 +72,89 @@ struct LiveRun {
     private(set) var agents: [LiveAgent] = []
     private var agentIndex: [String: Int] = [:]
     private var finalUsage = false
+    private let resuming: String?
+    private var lastSequence = -1
+    private var endStatus: String?
+    private var terminal: RunEvent?
+    private var streamIssue: String?
+    private(set) var recovery: Recovery?
+    var journalID: String? { id ?? resuming }
     var reused: Int { agents.lazy.filter { $0.status == "cached" }.count }
 
-    init(workflow: String, harness: Harness, budget: Int? = nil) {
+    init(workflow: String, harness: Harness, budget: Int? = nil, resuming: String? = nil) {
         self.workflow = workflow
         self.harness = harness
         self.budget = budget
+        self.resuming = resuming
     }
 
     func agent(_ id: String?) -> LiveAgent? {
         guard let id, let index = agentIndex[id] else { return nil }
         return agents[index]
+    }
+
+    /// The CLI sends numbered events followed by one unnumbered run.result.
+    /// A resumed journal has the same run ID but a fresh execution ID and sequence.
+    mutating func receive(_ line: Data) -> RunEvent? {
+        guard line.contains(where: { $0 > 32 }) else { return nil }
+        do {
+            let packet = try JSONDecoder().decode(RuntimePayload<RunEvent>.self, from: line)
+            let event = packet.value
+            let final = event.type == "run.result"
+            // Invalid options or an unreadable script can fail before run.start.
+            let earlyFailure = final && id == nil && event.runId == nil && event.executionId == nil
+                && event.status == "failed" && event.error != nil
+            if !earlyFailure {
+                let expected = id ?? resuming
+                guard let run = event.runId, !run.isEmpty, let execution = event.executionId, !execution.isEmpty,
+                      expected == nil || expected == run, executionID == nil || executionID == execution,
+                      id != nil || event.type == "run.start" else {
+                    throw StudioError("Un événement ne correspond pas à cette exécution.")
+                }
+            }
+            if final {
+                if let terminal {
+                    if terminal.status != event.status || terminal.exitCode != event.exitCode || terminal.result != event.result {
+                        noteIssue("dw a transmis des bilans contradictoires.")
+                    }
+                    return nil
+                }
+                guard let code = event.exitCode, (0...255).contains(code),
+                      let verdict = event.status, ["completed", "failed", "aborted"].contains(verdict) else {
+                    throw StudioError("Le bilan de dw est incomplet.")
+                }
+                if !earlyFailure, endStatus != verdict {
+                    noteIssue("La fin de l’exécution et le bilan de dw ne concordent pas.")
+                }
+                terminal = event
+                return event
+            }
+            guard let sequence = packet.sequence, sequence >= 0 else {
+                throw StudioError("Un événement de dw n’est pas numéroté.")
+            }
+            // Repeated packets must not double usage, logs, or journal writes.
+            guard sequence > lastSequence else { return nil }
+            guard terminal == nil, endStatus == nil, event.type != "run.start" || id == nil else {
+                throw StudioError("Les étapes de dw sont arrivées dans le désordre.")
+            }
+            if sequence != lastSequence + 1 { noteIssue("Des événements manquent dans le suivi.") }
+            lastSequence = sequence
+            if event.type == "run.end" { endStatus = event.status }
+            if (event.type.hasPrefix("agent.") || event.type == "permission.gap"), event.call == nil {
+                throw StudioError("Un appel de dw ne précise pas l’agent concerné.")
+            }
+            consume(event)
+            return event
+        } catch {
+            let issue = error as? StudioError
+            if issue?.needsRuntimeSetup == true { recovery = .runtime }
+            noteIssue(issue?.message ?? "Une partie du suivi de dw est illisible.")
+            return nil
+        }
+    }
+
+    private mutating func noteIssue(_ message: String) {
+        if streamIssue == nil { streamIssue = message }
     }
 
     mutating func consume(_ event: RunEvent) {
@@ -137,11 +211,46 @@ struct LiveRun {
     }
 
     mutating func finish(exitCode: Int32, stopping: Bool) {
-        if status == "running" {
-            status = stopping ? "aborted" : "failed"
-            if !stopping, error == nil {
-                error = "Le runtime s’est arrêté avant le résultat final (code \(exitCode))."
+        // The CLI can report success before the process exits with a different code.
+        if let terminal {
+            consume(terminal)
+            if terminal.exitCode != Int(exitCode) {
+                noteIssue("dw a quitté avec le code \(exitCode), différent du code indiqué dans le bilan.")
             }
+            if status == "completed", agents.contains(where: { $0.status == "running" }) {
+                noteIssue("Des agents n’ont pas transmis leur état final.")
+            }
+            if status == "failed", error == nil { error = "Le moteur a signalé un échec sans en préciser la cause." }
+            if terminal.error?.code == "INVALID_ARGS", errorLine == nil { recovery = resuming == nil ? .settings : .history }
+            if terminal.error?.code == "STOP_UNCONFIRMED" {
+                if journalID != nil { recovery = .history }
+                status = "unconfirmed"
+                warnings.append("Vérifie les modifications du projet et l’historique avant toute reprise.")
+            }
+            self.terminal = nil
+        } else if status == "running" {
+            // The journal may already record all calls as completed even when
+            // the final return value was lost on the way back to the app.
+            status = stopping ? "unconfirmed" : endStatus == "completed" ? "partial" : "failed"
+            if journalID != nil, recovery == nil, errorLine == nil { recovery = .history }
+            if stopping {
+                if let error { warnings.append(error) }
+                error = harness == .fake
+                    ? "Le moteur n’a pas confirmé l’arrêt de la simulation. Consulte l’historique avant de relancer."
+                    : "Le moteur n’a pas confirmé l’arrêt des agents. Vérifie les modifications du projet avant de reprendre."
+            } else if error == nil {
+                let code = exitCode == 0 ? "" : " (code \(exitCode))"
+                if journalID == nil { recovery = .runtime }
+                let hint = journalID != nil ? " Vérifie les appels enregistrés avant de reprendre."
+                    : diagnostics.isEmpty ? "" : " Ouvre les diagnostics du runtime pour en savoir plus."
+                error = (streamIssue ?? "dw a quitté sans résultat final\(code).") + hint
+                streamIssue = nil
+            }
+        }
+        if let streamIssue {
+            if status == "completed" { status = "partial" }
+            if journalID != nil, recovery == nil, errorLine == nil { recovery = .history }
+            warnings.append(streamIssue + (journalID == nil ? "" : " Vérifie les appels enregistrés."))
         }
         if durationMs == nil { durationMs = max(0, Date().timeIntervalSince(startedAt) * 1_000) }
         for index in agents.indices where agents[index].status == "running" {

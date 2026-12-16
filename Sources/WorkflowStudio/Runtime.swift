@@ -1,12 +1,19 @@
+import Darwin
 import Foundation
 
 struct StudioError: LocalizedError {
     let message: String
     let line: Int?
-    init(_ message: String, line: Int? = nil) {
+    let needsRuntimeSetup: Bool
+    init(_ message: String, line: Int? = nil, needsRuntimeSetup: Bool = false) {
         self.message = message
         self.line = line
+        self.needsRuntimeSetup = needsRuntimeSetup
     }
+    init(cause: Error) {
+        self = cause as? StudioError ?? StudioError(cause.localizedDescription, needsRuntimeSetup: cause is RuntimePathIssue)
+    }
+
     var errorDescription: String? { message }
 }
 
@@ -39,6 +46,25 @@ enum RuntimePathIssue: LocalizedError {
     }
 
     var errorDescription: String? { "\(title). \(suggestion)" }
+}
+
+/// Control commands and NDJSON events share the same versioned envelope.
+/// Check it before interpreting a payload that may already have changed shape.
+struct RuntimePayload<Value: Decodable>: Decodable {
+    private enum Key: String, CodingKey { case version, seq }
+    let value: Value
+    let sequence: Int?
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: Key.self)
+        let version = try fields.decode(Int.self, forKey: .version)
+        guard version == 1 else {
+            throw StudioError("Format de dw incompatible (version \(version)). Choisis un moteur compatible avec la version 1 dans Connexions.",
+                              needsRuntimeSetup: true)
+        }
+        sequence = try fields.decodeIfPresent(Int.self, forKey: .seq)
+        value = try Value(from: decoder)
+    }
 }
 
 struct RuntimeClient {
@@ -105,6 +131,7 @@ struct RuntimeClient {
     }
 
     func json<T: Decodable>(_ type: T.Type, _ arguments: [String], environment: [String: String] = [:]) async throws -> T {
+        try Task.checkCancellation()
         let job = try start(arguments + ["--format", "json"], environment: environment)
         return try await withTaskCancellationHandler {
             var output = Data()
@@ -124,12 +151,19 @@ struct RuntimeClient {
                 if let failure = try? JSONDecoder().decode(Failure.self, from: output), let error = failure.error {
                     throw StudioError(error.description, line: error.issues?.compactMap(\.line).first)
                 }
-                throw StudioError(diagnostics.isEmpty ? "dw s’est arrêté avec le code \(status)." : diagnostics)
+                throw StudioError(diagnostics.isEmpty ? "dw s’est arrêté avec le code \(status)." : diagnostics, needsRuntimeSetup: true)
             }
             do {
-                return try JSONDecoder().decode(type, from: output)
+                switch arguments.first {
+                case "graph", "runs", "inspect", "models", "builder":
+                    return try JSONDecoder().decode(RuntimePayload<T>.self, from: output).value
+                default:
+                    return try JSONDecoder().decode(type, from: output)
+                }
+            } catch let error as StudioError {
+                throw error
             } catch {
-                throw StudioError("La réponse de dw est incompatible avec l’application. Recompile le runtime du projet.")
+                throw StudioError("Réponse de dw illisible. Vérifie le moteur dans Connexions, puis réessaie.", needsRuntimeSetup: true)
             }
         } onCancel: {
             job.stop()
@@ -160,7 +194,6 @@ struct RuntimeClient {
     func graph(of source: String, filename: String = "workflow.js") async throws -> WorkflowGraph {
         try await withTemporaryFile(filename, contents: Data(source.utf8)) { path in
             var graph = try await json(WorkflowGraph.self, ["graph", path.path])
-            guard graph.version == 1 else { throw StudioError("Cette version du graphe demande une mise à jour de l’application.") }
             graph.source = source
             return graph
         }
@@ -187,8 +220,14 @@ final class RuntimeJob: @unchecked Sendable {
     let records: AsyncStream<Record>
     private let process: Process
 
-    init(process: Process) throws {
+    private let stopGrace: DispatchTimeInterval
+    private let stopLock = NSLock()
+    private var stopping = false
+
+    // dw can spend up to 15 seconds confirming the shutdown of its agents.
+    init(process: Process, stopGrace: DispatchTimeInterval = .seconds(20)) throws {
         self.process = process
+        self.stopGrace = stopGrace
         let output = Pipe()
         let errors = Pipe()
         process.standardOutput = output
@@ -196,8 +235,14 @@ final class RuntimeJob: @unchecked Sendable {
         let (records, continuation) = AsyncStream<Record>.makeStream()
         self.records = records
         let drains = DispatchGroup()
+        // A descendant can keep stdout or stderr open long after dw has exited.
+        // Wake both readers on process exit so they only finish the queued bytes.
+        let exit = Pipe()
         drains.enter()
-        process.terminationHandler = { _ in drains.leave() }
+        process.terminationHandler = { _ in
+            try? exit.fileHandleForWriting.close()
+            drains.leave()
+        }
 
         do {
             try process.run()
@@ -205,27 +250,29 @@ final class RuntimeJob: @unchecked Sendable {
             process.terminationHandler = nil
             drains.leave()
             continuation.finish()
-            throw StudioError("Impossible de lancer dw. \(error.localizedDescription)")
+            throw StudioError("Impossible de lancer dw. \(error.localizedDescription)", needsRuntimeSetup: true)
         }
         try? output.fileHandleForWriting.close()
         try? errors.fileHandleForWriting.close()
 
         DispatchQueue.global(qos: .userInitiated).async(group: drains) {
             var buffer = Data()
-            Self.drain(output.fileHandleForReading) { bytes in
-                buffer.append(bytes)
-                var start = buffer.startIndex
-                while let newline = buffer[start...].firstIndex(of: 10) {
-                    continuation.yield(.line(buffer.subdata(in: start..<newline)))
+            Self.drain(output.fileHandleForReading, exit: exit.fileHandleForReading) { bytes in
+                // Search only the new bytes, even for multi-megabyte results.
+                var start = bytes.startIndex
+                while let newline = bytes[start...].firstIndex(of: 10) {
+                    buffer.append(bytes[start..<newline])
+                    continuation.yield(.line(buffer))
+                    buffer = Data()
                     start = newline + 1
                 }
-                if start > buffer.startIndex { buffer.removeSubrange(..<start) }
+                buffer.append(bytes[start...])
             }
             if !buffer.isEmpty { continuation.yield(.line(buffer)) }
         }
         DispatchQueue.global(qos: .utility).async(group: drains) {
             var tail = Data()
-            Self.drain(errors.fileHandleForReading) { bytes in
+            Self.drain(errors.fileHandleForReading, exit: exit.fileHandleForReading) { bytes in
                 tail.append(bytes)
                 if tail.count > 65_536 { tail.removeFirst(tail.count - 65_536) }
             }
@@ -239,11 +286,26 @@ final class RuntimeJob: @unchecked Sendable {
     }
 
     func stop() {
-        if process.isRunning { process.terminate() }
+        stopLock.withLock {
+            guard !stopping, process.isRunning else { return }
+            stopping = true
+            process.terminate()
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + stopGrace) { [weak process] in
+                guard let process, process.isRunning, process.processIdentifier > 1 else { return }
+                // Only our child, never the process group or a provider daemon.
+                _ = Darwin.kill(process.processIdentifier, SIGKILL)
+            }
+        }
     }
 
-    private static func drain(_ handle: FileHandle, receive: (Data) -> Void) {
+    private static func drain(_ handle: FileHandle, exit: FileHandle, receive: (Data) -> Void) {
+        defer { try? handle.close() }
+        var descriptors = [handle, exit].map { pollfd(fd: $0.fileDescriptor, events: Int16(POLLIN), revents: 0) }
         while true {
+            let ready = poll(&descriptors, 2, -1)
+            if ready < 0, errno == EINTR { continue }
+            guard ready > 0 else { return }
+            guard descriptors[0].revents != 0 else { return }
             let bytes = handle.availableData
             guard !bytes.isEmpty else { return }
             receive(bytes)

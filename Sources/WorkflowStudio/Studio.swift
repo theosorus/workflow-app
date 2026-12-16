@@ -845,7 +845,8 @@ final class Studio {
         runJob = job
         liveRunPath = file.path
         liveRunSource = source
-        liveRun = LiveRun(workflow: graph?.meta.name ?? file.title, harness: options.harness, budget: Int(options.budget))
+        liveRun = LiveRun(workflow: graph?.meta.name ?? file.title, harness: options.harness,
+                          budget: Int(options.budget), resuming: resumeRun?.id)
         liveAgentID = nil
         stopping = false
         area = .workflow
@@ -853,10 +854,10 @@ final class Studio {
         runSetup = false
         Task {
             for await record in job.records {
+                guard runJob === job else { return }
                 switch record {
                 case let .line(line):
-                    if let event = try? JSONDecoder().decode(RunEvent.self, from: line), event.version == 1 {
-                        liveRun?.consume(event)
+                    if let event = liveRun?.receive(line) {
                         if let call = event.call, call.callId == liveAgentID,
                            event.type == "agent.end" || event.type == "agent.cached" {
                             readLiveResultsIfNeeded()
