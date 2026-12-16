@@ -31,6 +31,15 @@ struct StudioSidebar: View {
     let studio: Studio
     let expanded: Bool
     @Binding var query: String
+    @State private var lastViewport: SelectionViewport?
+
+    private struct SelectionViewport: Equatable {
+        let size: CGSize
+        let visible: Bool
+    }
+
+    private let rowHeight: CGFloat = 42
+    private let rowSpacing: CGFloat = 4
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -38,6 +47,7 @@ struct StudioSidebar: View {
                 if !expanded { FlowMark().frame(width: 30, height: 30).padding(.bottom, 9) }
                 action("Rechercher", "magnifyingglass", hint: "⌘K") { studio.searchOpen = true }
                     .feedbackTarget("navigation.search")
+                    .keyboardShortcut("k", modifiers: .command)
                 action("Bibliothèque", "square.grid.2x2", selected: studio.area == .library) { studio.showLibrary() }
                     .feedbackTarget("sidebar.library")
                 action("Builder", "sparkles", selected: studio.inBuilder, busy: studio.builder.busy) { studio.showBuilder() }
@@ -71,10 +81,10 @@ struct StudioSidebar: View {
                     if expanded {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Connexions").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.ink)
-                            let detected = studio.runtime.location != nil
+                            let problem = studio.runtime.pathIssue
                             HStack(spacing: 5) {
-                                Circle().fill(detected ? Palette.mint : Palette.amber).frame(width: 6, height: 6)
-                                Text(detected ? "Runtime détecté" : "Runtime introuvable").font(.system(size: 11))
+                                Circle().fill(problem == nil ? Palette.mint : Palette.amber).frame(width: 6, height: 6)
+                                Text(problem?.title ?? "Moteur détecté").font(.system(size: 11)).lineLimit(2)
                             }
                         }
                         Spacer(minLength: 0)
@@ -119,13 +129,19 @@ struct StudioSidebar: View {
             .frame(maxWidth: .infinity, minHeight: 35)
         }
         .buttonStyle(StudioPlainButton(selected: selected))
-        .help(title)
+        .help(hint.map { title + "  " + $0 } ?? title)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var files: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let files = studio.library.files
+        let labels = WorkflowFile.qualifiers(in: files)
+        let matching = files.filter { $0.matches(query, qualifier: labels[$0.id]) }
+        let selected = studio.area == .workflow ? studio.library.selected : nil
+        let selectedIndex = matching.firstIndex { $0.id == selected }
+        let visibleSelection = selectedIndex.map { matching[$0].id }
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 1) {
                 SectionCaption(text: "Workflows").padding(.leading, 8)
                 Spacer(minLength: 0)
@@ -136,44 +152,77 @@ struct StudioSidebar: View {
                     .disabled(studio.builder.busy)
             }
             .padding(.top, 9)
-            if studio.library.files.count > 6 || !query.isEmpty {
+            if files.count > 6 || !query.isEmpty {
                 SearchField(text: $query, placeholder: "Filtrer les workflows")
+                    .feedbackTarget("sidebar.search")
             }
-            ScrollView {
-                LazyVStack(spacing: 4) {
-                    let matching = studio.library.files.filter { $0.matches(query) }
-                    ForEach(matching) { file in
-                        let selected = studio.area == .workflow && studio.selectedFile?.id == file.id
-                        Button { studio.select(file) } label: {
-                            HStack(alignment: .firstTextBaseline, spacing: 9) {
-                                Image(systemName: "doc.text").font(.system(size: 12, weight: .medium)).frame(width: 17)
-                                Text(file.title)
-                                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                                    .foregroundStyle(selected ? Palette.ink : Palette.muted)
-                                    .lineLimit(2).multilineTextAlignment(.leading)
-                                Spacer(minLength: 0)
-                                if studio.running && studio.liveRunPath == file.path {
-                                    Image(systemName: "waveform").foregroundStyle(Palette.mint)
-                                } else if studio.dirty && studio.selectedFile?.id == file.id {
-                                    Circle().fill(Palette.amber).frame(width: 6, height: 6)
-                                }
-                            }
-                            .padding(.horizontal, 9).padding(.vertical, 8)
-                            .frame(maxWidth: .infinity, minHeight: 34)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: rowSpacing) {
+                        ForEach(matching) { file in
+                            fileButton(file, selected: selected == file.id, qualifier: labels[file.id])
                         }
-                        .buttonStyle(StudioPlainButton(selected: selected))
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                        .help("\(file.title)\n\(file.path)")
-                        .contextMenu { FileActions(studio: studio, file: file) }
-                        .feedbackTarget("sidebar.file.\(file.id)")
+                        if matching.isEmpty {
+                            Text(query.trimmed.isEmpty ? "Aucun workflow enregistré" : "Aucun résultat")
+                                .font(.system(size: 12)).foregroundStyle(Palette.muted).padding(8)
+                        }
                     }
-                    if matching.isEmpty {
-                        Text(query.trimmed.isEmpty ? "Aucun workflow enregistré" : "Aucun résultat")
-                            .font(.system(size: 12)).foregroundStyle(Palette.muted).padding(8)
+                    // Follow a visible selection on resize, while respecting manual scrolling.
+                    .onGeometryChange(for: SelectionViewport?.self) { geometry in
+                        guard let selectedIndex, let frame = geometry.bounds(of: .scrollView) else { return nil }
+                        let top = CGFloat(selectedIndex) * (rowHeight + rowSpacing)
+                        return SelectionViewport(size: frame.size, visible: frame.minY <= top + 1 && frame.maxY >= top + rowHeight - 1)
+                    } action: { current in
+                        defer { lastViewport = current }
+                        if let lastViewport, let current, lastViewport.size != current.size, lastViewport.visible,
+                           !current.visible, let visibleSelection {
+                            proxy.scrollTo(visibleSelection, anchor: .center)
+                        }
                     }
+                }
+                .id(query.trimmed)
+                .feedbackTarget("sidebar.files")
+                .onChange(of: visibleSelection, initial: true) {
+                    if let visibleSelection { proxy.scrollTo(visibleSelection, anchor: .center) }
                 }
             }
         }
+    }
+
+    private func fileButton(_ file: WorkflowFile, selected: Bool, qualifier: String?) -> some View {
+        let missing = !FileManager.default.isReadableFile(atPath: file.path)
+        return Button { studio.select(file) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: missing ? "exclamationmark.triangle" : "doc.text")
+                    .font(.system(size: 12, weight: .medium)).frame(width: 17)
+                    .foregroundStyle(missing ? Palette.amber : selected ? Palette.accent : Palette.muted)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(file.title)
+                        .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? Palette.ink : Palette.muted)
+                        .lineLimit(qualifier == nil && !missing ? 2 : 1)
+                    if let detail = qualifier ?? (missing ? "Fichier introuvable" : nil) {
+                        Text(detail).font(.system(size: 11))
+                            .foregroundStyle(missing ? Palette.amber : selected ? Palette.accent : Palette.muted)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                if studio.running && studio.liveRunPath == file.path {
+                    Image(systemName: "waveform").foregroundStyle(Palette.mint)
+                } else if studio.dirty && studio.selectedFile?.id == file.id {
+                    Circle().fill(Palette.amber).frame(width: 6, height: 6)
+                }
+            }
+            .padding(.horizontal, 9)
+            .frame(maxWidth: .infinity).frame(height: rowHeight)
+        }
+        .buttonStyle(StudioPlainButton(selected: selected))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .help("\(file.title)\n\(file.path)")
+        .contextMenu { FileActions(studio: studio, file: file) }
+        .feedbackTarget("sidebar.file.\(file.id)")
     }
 }
 
@@ -191,9 +240,36 @@ struct FileActions: View {
 }
 
 extension WorkflowFile {
-    func matches(_ query: String) -> Bool {
+    func matches(_ query: String, qualifier: String? = nil) -> Bool {
         let text = query.trimmed
         return text.isEmpty || title.localizedStandardContains(text) || url.lastPathComponent.localizedStandardContains(text)
+            || url.deletingLastPathComponent().lastPathComponent.localizedStandardContains(text)
+            || qualifier?.localizedStandardContains(text) == true
+            || (text.contains("/") && path.localizedStandardContains(text))
+    }
+
+    func scriptLabel(in files: [WorkflowFile]) -> String {
+        let name = url.lastPathComponent
+        guard let qualifier = Self.qualifiers(in: files)[id] else { return name }
+        return qualifier == name || qualifier.hasSuffix("/" + name) ? qualifier : qualifier + "/" + name
+    }
+
+    // Use the shortest distinguishing suffix for workflows with identical titles.
+    // If the script names are also identical, the parent folders carry the distinction.
+    static func qualifiers(in files: [WorkflowFile]) -> [String: String] {
+        var labels: [String: String] = [:]
+        for group in Dictionary(grouping: files, by: \.title).values where group.count > 1 {
+            let sameName = Set(group.map { $0.url.lastPathComponent }).count == 1
+            let paths = group.map { $0.url.pathComponents.dropLast(sameName ? 1 : 0) }
+            var depth = 1
+            var names = paths.map { $0.last ?? "" }
+            while Set(names).count < group.count && paths.contains(where: { $0.count > depth }) {
+                depth += 1
+                names = paths.map { $0.suffix(depth).joined(separator: "/") }
+            }
+            for (file, name) in zip(group, names) { labels[file.id] = name }
+        }
+        return labels
     }
 
     var displayPath: String { NSString(string: path).abbreviatingWithTildeInPath }

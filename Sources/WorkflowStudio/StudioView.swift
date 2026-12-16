@@ -3,6 +3,7 @@ import SwiftUI
 struct StudioView: View {
     @Bindable var studio: Studio
     @State private var libraryQuery = ""
+    @State private var searchAction: (() -> Void)?
 
     var body: some View {
         GeometryReader { bounds in
@@ -24,6 +25,9 @@ struct StudioView: View {
         .background(Palette.background)
         .tint(Palette.accent)
         .preferredColorScheme(.dark)
+        .onChange(of: studio.area == .workflow ? studio.library.selected : nil) {
+            revealSelectedFile()
+        }
         .sheet(isPresented: $studio.settingsOpen) {
             RuntimeSheet(studio: studio, initialHarness: studio.settingsHarness)
         }
@@ -37,7 +41,9 @@ struct StudioView: View {
                 LaunchSheet(studio: studio, file: file, configureOnly: true)
             }
         }
-        .sheet(isPresented: $studio.searchOpen) { StudioSearch(studio: studio) }
+        .sheet(isPresented: $studio.searchOpen, onDismiss: finishSearch) {
+            StudioSearch(studio: studio) { searchAction = $0 }
+        }
         .alert("Dynamic Workflow", isPresented: Binding(
             get: { studio.notice != nil },
             set: { if !$0 { studio.notice = nil } }
@@ -46,6 +52,20 @@ struct StudioView: View {
         } message: {
             Text(studio.notice ?? "")
         }
+    }
+
+    private func revealSelectedFile() {
+        guard !libraryQuery.isEmpty, studio.area == .workflow, let file = studio.selectedFile else { return }
+        let qualifier = WorkflowFile.qualifiers(in: studio.library.files)[file.id]
+        if !file.matches(libraryQuery, qualifier: qualifier) { libraryQuery = "" }
+    }
+
+    // A command may present another sheet. Let AppKit finish dismissing search first.
+    private func finishSearch() {
+        guard let action = searchAction else { return }
+        searchAction = nil
+        action()
+        revealSelectedFile()
     }
 
     @ViewBuilder
@@ -127,7 +147,7 @@ struct StudioView: View {
                 }
                 Button { studio.revealScript(file) } label: {
                     HStack(spacing: 4) {
-                        Text(file.url.lastPathComponent)
+                        Text(file.scriptLabel(in: studio.library.files))
                             .lineLimit(1).truncationMode(.middle)
                         Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .medium))
                     }

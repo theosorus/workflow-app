@@ -2,6 +2,7 @@ import SwiftUI
 
 struct StudioSearch: View {
     let studio: Studio
+    var schedule: (@escaping () -> Void) -> Void = { $0() }
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var index = 0
@@ -12,16 +13,20 @@ struct StudioSearch: View {
         let title: String
         let details: String
         let icon: String
+        var file: WorkflowFile? = nil
         let perform: () -> Void
     }
 
     private var results: [Result] {
-        var entries = studio.library.files.filter { $0.matches(query) }.map { file in
-            Result(id: file.path, title: file.title, details: file.url.lastPathComponent, icon: "doc.text") {
+        let files = studio.library.files
+        let qualifiers = WorkflowFile.qualifiers(in: files)
+        var entries = files.filter { $0.matches(query, qualifier: qualifiers[$0.id]) }.map { file in
+            Result(id: file.path, title: file.title, details: qualifiers[file.id] ?? file.url.lastPathComponent,
+                   icon: "doc.text", file: file) {
                 studio.select(file)
             }
         }
-        if let graph = studio.graph, let file = studio.selectedFile, !query.trimmed.isEmpty {
+        if !studio.analyzing, let graph = studio.graph, let file = studio.selectedFile, !query.trimmed.isEmpty {
             entries += graph.flattened.filter { node in
                 node.agent != nil && node.title.localizedStandardContains(query.trimmed)
             }.map { node in
@@ -33,8 +38,10 @@ struct StudioSearch: View {
             }
         }
         var actions = [
-            Result(id: "library", title: "Bibliothèque", details: "", icon: "square.grid.2x2", perform: studio.showLibrary),
-            Result(id: "history", title: "Historique des exécutions", details: "", icon: "clock.arrow.circlepath", perform: { studio.loadHistory() }),
+            Result(id: "builder", title: "Ouvrir le Builder", details: "⇧⌘B", icon: "bubble.left.and.bubble.right",
+                   perform: { studio.showBuilder() }),
+            Result(id: "library", title: "Bibliothèque", details: "⇧⌘L", icon: "square.grid.2x2", perform: studio.showLibrary),
+            Result(id: "history", title: "Historique des exécutions", details: "⇧⌘H", icon: "clock.arrow.circlepath", perform: { studio.loadHistory() }),
             Result(id: "open", title: "Ouvrir un script…", details: "⌘O", icon: "folder", perform: studio.openScript),
             Result(id: "script", title: "Écrire un script…", details: "⇧⌘N", icon: "square.and.pencil", perform: studio.createScript),
             Result(id: "connections", title: "Connexions", details: "⌘,", icon: "gearshape", perform: { studio.showConnections() })
@@ -77,18 +84,23 @@ struct StudioSearch: View {
                     ScrollView {
                         LazyVStack(spacing: 3) {
                             ForEach(Array(rows.enumerated()), id: \.element.id) { offset, row in
+                                let missing = row.file.map { !FileManager.default.isReadableFile(atPath: $0.path) } ?? false
                                 Button { choose(row) } label: {
                                     HStack(spacing: 10) {
-                                        Image(systemName: row.icon).frame(width: 18)
+                                        Image(systemName: missing ? "exclamationmark.triangle" : row.icon)
+                                            .foregroundStyle(missing ? Palette.amber : index == offset ? Palette.accent : Palette.muted)
+                                            .frame(width: 18)
                                         Text(row.title).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.ink)
                                         Spacer()
                                         Text(row.details).font(.system(size: 11)).truncationMode(.middle)
+                                            .layoutPriority(row.file == nil ? 0 : 1)
                                     }
                                     .lineLimit(1)
                                     .padding(.horizontal, 10).frame(height: 37)
                                 }
                                 .buttonStyle(StudioPlainButton(selected: index == offset))
                                 .feedbackTarget("search.result.\(offset)")
+                                .help(row.file?.displayPath ?? row.title)
                                 .accessibilityAddTraits(index == offset ? .isSelected : [])
                                 .id(offset)
                             }
@@ -101,6 +113,10 @@ struct StudioSearch: View {
             Divider().overlay(Palette.line)
             HStack {
                 Text("↑ ↓  Naviguer")
+                Spacer()
+                if !rows.isEmpty {
+                    Text("\(index + 1) sur \(rows.count)").monospacedDigit()
+                }
                 Spacer()
                 Text("↩  Ouvrir       Échap  Fermer")
             }
@@ -120,11 +136,7 @@ struct StudioSearch: View {
     }
 
     private func choose(_ result: Result) {
+        schedule(result.perform)
         dismiss()
-        // Defer the command until SwiftUI has released the search sheet.
-        Task { @MainActor in
-            await Task.yield()
-            result.perform()
-        }
     }
 }

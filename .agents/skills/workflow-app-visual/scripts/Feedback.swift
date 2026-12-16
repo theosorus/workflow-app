@@ -45,7 +45,7 @@ final class FeedbackHost {
 
     init<Content: View>(content: Content, size: CGSize) {
         bounds = CGRect(origin: .zero, size: size)
-        window = NSWindow(contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
+        window = FeedbackWindow(contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
         window.alphaValue = 0
@@ -127,6 +127,8 @@ final class FeedbackHost {
     func screenshot(to url: URL) async throws {
         view.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(240))
+        let view = window.attachedSheet?.contentView ?? self.view
+        let bounds = view.bounds
         view.layoutSubtreeIfNeeded()
         guard let bitmap = view.bitmapImageRepForCachingDisplay(in: bounds) else {
             throw StudioError("AppKit ne peut pas capturer le parcours.")
@@ -452,9 +454,13 @@ struct Feedback {
         }
 
         _ = NSApplication.shared
+        NSApplication.shared.setActivationPolicy(.prohibited)
         var runs: [FeedbackRun] = []
         let fixture = RuntimeSettings(cli: arguments[5])
         for size in sizes {
+            if enabled("navigation") {
+                runs.append(await verifyNavigation(runtime: fixture, storage: work, output: output, size: size))
+            }
             if enabled("builder") {
                 let scenario = IterationScenario(runtime: runtime, storage: work, output: output, size: size)
                 runs.append(await scenario.run())

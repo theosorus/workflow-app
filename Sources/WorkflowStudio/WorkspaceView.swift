@@ -100,7 +100,7 @@ struct WorkspaceView: View {
 
     private var recovery: some View {
         HStack {
-            if studio.runtime.location == nil {
+            if studio.runtime.pathIssue != nil {
                 Button("Configurer le runtime") { studio.showConnections() }
                     .buttonStyle(StudioButton(prominent: true))
             } else {
