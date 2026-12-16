@@ -42,6 +42,7 @@ struct BuilderMessage: Codable, Identifiable {
     var author: BuilderModel? = nil
     var questions: [BuilderQuestion]? = nil
     var diagnostics: [String]? = nil
+    var displayContent: String? = nil
 
     var requestContent: String {
         let prompts = (questions ?? []).map { "\($0.prompt)\n\($0.choices.joined(separator: " · "))" }
@@ -239,14 +240,17 @@ final class WorkflowBuilder {
         if !retry {
             guard canSend else { return }
             let answers = questions.enumerated().compactMap { index, question in
-                selectedAnswers[index].map { "\(question.prompt)\n\($0)" }
+                selectedAnswers[index].map { choice in
+                    (request: "\(question.prompt)\n\(choice)", display: questions.count == 1 ? choice : "\(index + 1). \(choice)")
+                }
             }
-            let text = (answers + [input.trimmingCharacters(in: .whitespacesAndNewlines)])
+            let text = (answers.map(\.request) + [input.trimmed]).filter { !$0.isEmpty }.joined(separator: "\n\n")
+            let display = answers.isEmpty ? nil : [answers.map(\.display).joined(separator: "\n"), input.trimmed]
                 .filter { !$0.isEmpty }.joined(separator: "\n\n")
             update {
                 $0.unsentText = nil
                 $0.unsentAnswers = nil
-                $0.messages.append(BuilderMessage(role: .user, content: text))
+                $0.messages.append(BuilderMessage(role: .user, content: text, displayContent: display))
             }
         } else if !canRetry { return }
 
