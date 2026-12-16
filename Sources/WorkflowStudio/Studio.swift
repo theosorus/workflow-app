@@ -517,8 +517,11 @@ final class Studio {
     }
 
     func revealAgentSource(line: Int) {
+        let followsSelection = !agentDrafts.isEmpty && graph?.flattened.first(where: { $0.id == nodeID })?.line == line
         guard applyAgentDrafts() else { return }
-        editorLine = line
+        // A validated multi-line expression can move the selected agent before
+        // this tab is mounted. Follow its remapped ID in the accepted graph.
+        editorLine = followsSelection ? graph?.flattened.first(where: { $0.id == nodeID })?.line ?? line : line
         editorNavigation += 1
         tab = .code
     }
