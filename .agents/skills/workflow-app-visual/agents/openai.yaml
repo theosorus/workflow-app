@@ -1,0 +1,3 @@
+interface:
+  display_name: "Visuel de Dynamic Workflow"
+  short_description: "Capturer et vérifier les vues SwiftUI de l’app"

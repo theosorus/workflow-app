@@ -4,13 +4,10 @@ Source : notes de cadrage du 2026-12-15. Les points "plus tard" ne sont pas dans
 
 ## Configurer
 
-- Choisir les harnais disponibles (Claude Code, Codex, OpenCode) et, pour chacun, les modèles autorisés.
-- Connecter ses clés API.
-- Configurer des endpoints personnalisés, y compris locaux.
-- Régler finement les permissions, et voir pour chaque harnais ce qu'il ne sait pas appliquer.
-- Configurer des skills particuliers.
-- Gérer les outils exposés aux agents, notamment les serveurs MCP.
-- Fixer les budgets, au minimum un plafond total par workflow.
+- Enregistrer dans l’app les connexions, les clés API, les endpoints et les définitions de skills et de serveurs MCP.
+- Découvrir les modèles associés à une connexion. Cocher les modèles autorisés et choisir les harnais, leurs connexions et leurs valeurs par défaut pour chaque workflow.
+- Sélectionner les skills et les serveurs MCP utilisés par workflow. Régler ses permissions et voir dans Activité les écarts propres à chaque harnais.
+- Fixer les arguments et les budgets du workflow.
 
 ## Créer un workflow
 

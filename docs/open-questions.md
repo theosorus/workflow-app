@@ -13,7 +13,3 @@ Structure statique avant le run, trace réelle pendant et après (nombre d'agent
 ### QA4. Terminal d'un agent
 
 La première version utilise le flux structuré (A5). Reste à décider si certains harnais ont besoin d’un terminal interactif. Voir runtime Q18.
-
-### QA5. Formulaire de départ du builder
-
-Quelles cases à cocher pour préciser le besoin, en plus de "pose-moi des questions" ? À définir avec le skill du builder.

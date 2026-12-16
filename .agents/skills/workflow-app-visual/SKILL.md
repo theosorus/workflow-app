@@ -1,0 +1,36 @@
+---
+name: workflow-app-visual
+description: Capture et vérifie le rendu SwiftUI de Dynamic Workflow dans workflow-app. Utilise ce skill pour examiner l’app macOS, produire des captures, vérifier une modification d’interface ou comparer son rendu avant et après.
+---
+
+# Vérifier le visuel de Dynamic Workflow
+
+Depuis `workflow-app`, compile les sources de l’app et capture les vues réelles avec le helper du skill.
+
+```sh
+.agents/skills/workflow-app-visual/scripts/capture.sh --screens graph,builder,settings
+```
+
+Le helper affiche le chemin de chaque PNG. Ouvre les images obtenues pour examiner le contenu, le cadrage, la lisibilité et les contrôles touchés par la tâche. `--screens` accepte `graph`, `script`, `builder`, `settings`, `workflow`, `builder-models`, `launch`, `activity`, `history` ou `all`. Utilise uniquement les vues utiles au changement. `--size 940x570` vérifie la fenêtre à sa taille minimale. Les réglages gardent la taille de leur feuille native.
+
+Pour comparer avant et après, capture le même écran aux mêmes dimensions dans deux dossiers distincts avec `--output`. Par défaut chaque invocation crée un dossier sous `.build/visual/`.
+
+La capture fonctionne sur macOS avec les outils Swift et les dépendances déjà installées de `../workflow-runtime`. Si le sandbox de SwiftPM refuse de démarrer dans la session gérée, relance avec les options SwiftPM suivantes.
+
+```sh
+.agents/skills/workflow-app-visual/scripts/capture.sh --screens graph -- --manifest-cache none --disable-sandbox
+```
+
+Le helper utilise une fenêtre AppKit transparente avec `NSHostingView`. Cette méthode rend les vues défilantes et les contrôles natifs qui disparaissent dans `ImageRenderer`. Il charge l’exemple embarqué dans une bibliothèque temporaire et utilise le harnais de simulation pour le builder et les runs. Le réglage fournisseur de démonstration vit uniquement en mémoire. La capture utilise le rendu hors écran. Vérifie séparément une interaction ou le lancement depuis le Finder si la tâche en dépend.
+
+## Rejouer une itération dans le Builder
+
+```sh
+.agents/skills/workflow-app-visual/scripts/feedback.sh
+```
+
+Le test joue le parcours à 940 × 570 et 1200 × 780 points. Il actionne les boutons dans sa propre fenêtre AppKit en mesurant les contrôles SwiftUI via `feedbackTarget`, envoie une demande et clique sur une réponse de clarification. Il vérifie l’ouverture du Builder, la réception d’une proposition distincte, le fichier intact avant **Appliquer** et le JavaScript sauvegardé à la fin.
+
+Il ouvre aussi les réglages de deux workflows avec le même catalogue simulé. Il coche puis enregistre un modèle pour le premier, vérifie que la simulation reste active et que le second garde sa propre sélection. Le sélecteur de modèle du Builder est testé séparément avec ce catalogue, et le modèle est retrouvé en revenant à la conversation.
+
+La commande affiche le chemin de `feedback.json`, qui associe résultat attendu, résultat observé et PNG à chaque étape. Un échec donne un code de sortie non nul. Choisis une seule taille avec `--size 940x570`. La simulation et la bibliothèque temporaire sont les mêmes que pour les captures. Les options `--output` et `--` pour SwiftPM sont aussi disponibles.
