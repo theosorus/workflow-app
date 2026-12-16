@@ -140,7 +140,9 @@ func verifyWideGraph(runtime: RuntimeSettings, storage: URL, output: URL) async 
             throw StudioError("Structure inattendue du workflow de refonte.")
         }
         try await trace.record("ouverture", expecting: "Les deux panneaux laissent accès au graphe et aux déplacements", host: host) {
-            try await wait("les deux panneaux") { host.isEnabled("inspector.close") && host.isEnabled("graph.pan.left") }
+            try await wait("les deux panneaux") {
+                host.isEnabled("inspector.close") && (try? host.control("graph.pan.left")) != nil
+            }
             guard host.visibleCard(agents[0]), host.graphViewport.width > 400 else { throw StudioError("Graphe masqué.") }
             return "\(agents.count) agents et \(loops.count) boucles. Zone de lecture de \(Int(host.graphViewport.width)) pt."
         }

@@ -42,8 +42,8 @@ struct GraphPanning: View {
                 .accessibilityLabel("Déplacer le graphe vers les étapes à gauche")
                 .help("Afficher les étapes à gauche  ⌥⌘←")
                 .keyboardShortcut(.leftArrow, modifiers: [.option, .command])
-                .disabled(left == nil || origin.x >= inset - 1)
                 .feedbackTarget("graph.pan.left")
+                .disabled(left == nil || origin.x >= inset - 1)
                 Button { move(width / 2) } label: {
                     Group {
                         if let current {
@@ -57,16 +57,16 @@ struct GraphPanning: View {
                 .accessibilityLabel("Recentrer le graphe horizontalement")
                 .accessibilityValue(current.map { "\($0.title) sur \($0.count)" } ?? "")
                 .help((current.map { "\($0.title) sur \($0.count) · " } ?? "") + "Recentrer horizontalement")
-                .disabled(abs(visible.midX - width / 2) * zoom < 1)
                 .feedbackTarget("graph.pan.center")
+                .disabled(abs(visible.midX - width / 2) * zoom < 1)
                 Button { if let x = next(1) { move(x) } } label: {
                     Image(systemName: "chevron.right").frame(width: 26, height: 28)
                 }
                 .accessibilityLabel("Déplacer le graphe vers les étapes à droite")
                 .help("Afficher les étapes à droite  ⌥⌘→")
                 .keyboardShortcut(.rightArrow, modifiers: [.option, .command])
-                .disabled(right == nil || origin.x + width * zoom + inset <= viewport.width + 1)
                 .feedbackTarget("graph.pan.right")
+                .disabled(right == nil || origin.x + width * zoom + inset <= viewport.width + 1)
             }
             .buttonStyle(StudioPlainButton())
             .background(Palette.card, in: RoundedRectangle(cornerRadius: 8))
