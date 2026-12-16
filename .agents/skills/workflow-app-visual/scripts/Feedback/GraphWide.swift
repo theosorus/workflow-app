@@ -159,6 +159,34 @@ func verifyWideGraph(runtime: RuntimeSettings, storage: URL, output: URL) async 
             }
             return "L’agent de la sixième branche est centré, ses deux retours de boucle restent distincts."
         }
+        try await trace.record("zoom-clavier", expecting: "Les raccourcis suivent le zoom réel de la branche", host: host) {
+            let initial = host.graphCard(target).width
+            try host.window.key(24, "+", modifiers: [.command])
+            try await wait("le premier agrandissement") { host.graphCard(target).width > initial && host.centeredCard(target) }
+            let enlarged = host.graphCard(target).width
+            try host.window.key(24, "+", modifiers: [.command])
+            try await wait("le second agrandissement") { host.graphCard(target).width > enlarged && host.centeredCard(target) }
+            try host.window.key(123, "\u{f702}", modifiers: [.option, .command])
+            try await wait("le panier après deux zooms") {
+                abs(host.graphCard(previous).midX - host.graphViewport.midX) < 2
+            }
+            try host.window.key(124, "\u{f703}", modifiers: [.option, .command])
+            try await wait("le retour au paiement après deux zooms") { host.centeredCard(target) }
+            try host.window.key(27, "-", modifiers: [.command])
+            try await wait("la réduction") { abs(host.graphCard(target).width - enlarged) < 1 && host.centeredCard(target) }
+            try host.window.key(29, "0", modifiers: [.command])
+            try await wait("le retour au zoom initial") { abs(host.graphCard(target).width - initial) < 1 && host.centeredCard(target) }
+            return "Deux agrandissements, un aller-retour entre branches, une réduction et une remise à zéro conservent le cadrage."
+        }
+        try await trace.record("panneaux", expecting: "Fermer et rouvrir les panneaux conserve le cadrage", host: host) {
+            for panel in ["workflow.inspector", "sidebar.toggle", "workflow.inspector", "sidebar.toggle"] {
+                let old = host.graphViewport.width
+                try await host.click(panel)
+                try await wait("le nouveau cadrage du paiement") { old != host.graphViewport.width && host.centeredCard(target) }
+            }
+            guard studio.inspectorOpen, studio.sidebarExpanded == true else { throw StudioError("Un panneau est resté fermé.") }
+            return "L’agent de paiement reste centré avec un panneau, deux ou aucun."
+        }
         try await trace.record("voisines", expecting: "Clavier et souris changent de colonne sans modifier l’inspecteur", host: host) {
             let y = host.graphCard(previous).midY
             try host.window.key(123, "\u{f702}", modifiers: [.option, .command])

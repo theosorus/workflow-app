@@ -11,6 +11,7 @@ struct GraphPanning: View {
     @Binding var origin: CGPoint
     let toolbar: Bool
     let move: (CGFloat) -> Void
+    @State private var moves = 0
 
     private var visible: CGRect {
         CGRect(x: -origin.x / zoom, y: -origin.y / zoom,
@@ -36,7 +37,7 @@ struct GraphPanning: View {
             let right = next(1)
             let current = branch
             HStack(spacing: 0) {
-                Button { if let x = next(-1) { move(x) } } label: {
+                Button { moves -= 1 } label: {
                     Image(systemName: "chevron.left").frame(width: 26, height: 28)
                 }
                 .accessibilityLabel("Déplacer le graphe vers les étapes à gauche")
@@ -59,7 +60,7 @@ struct GraphPanning: View {
                 .help((current.map { "\($0.title) sur \($0.count) · " } ?? "") + "Recentrer horizontalement")
                 .feedbackTarget("graph.pan.center")
                 .disabled(abs(visible.midX - width / 2) * zoom < 1)
-                Button { if let x = next(1) { move(x) } } label: {
+                Button { moves += 1 } label: {
                     Image(systemName: "chevron.right").frame(width: 26, height: 28)
                 }
                 .accessibilityLabel("Déplacer le graphe vers les étapes à droite")
@@ -71,6 +72,10 @@ struct GraphPanning: View {
             .buttonStyle(StudioPlainButton())
             .background(Palette.card, in: RoundedRectangle(cornerRadius: 8))
             .fixedSize()
+            // Resolve keyboard gestures against the current row and zoom.
+            .onChange(of: moves) { previous, current in
+                if let x = next(current > previous ? 1 : -1) { move(x) }
+            }
         } else {
             let candidates = row.map(\.frame)
             let window = visible

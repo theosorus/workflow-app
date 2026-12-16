@@ -235,6 +235,7 @@ struct WorkflowCanvas: View {
     @FocusState private var focusedControl: Control?
     @AccessibilityFocusState private var accessibleControl: Control?
     @State private var focusRequest = 0
+    @State private var zoomSteps = 0
 
     private struct ZoomPoint {
         let position: CGPoint
@@ -530,7 +531,7 @@ struct WorkflowCanvas: View {
             .feedbackTarget("graph.fit")
             Divider().overlay(Palette.line).frame(height: 14).padding(.horizontal, 3)
             HStack(spacing: 0) {
-                Button { setZoom(zoom - 0.1, preserving: point(at: center, zoom: zoom)) } label: {
+                Button { zoomSteps -= 1 } label: {
                     Image(systemName: "minus").frame(width: 28, height: 28)
                 }
                 .keyboardShortcut("-", modifiers: .command)
@@ -550,7 +551,7 @@ struct WorkflowCanvas: View {
                 .accessibilityLabel("Rétablir le zoom de lecture")
                 .accessibilityValue("\(Int((zoom * 100).rounded())) pour cent")
                 .feedbackTarget("graph.zoom.reset")
-                Button { setZoom(zoom + 0.1, preserving: point(at: center, zoom: zoom)) } label: {
+                Button { zoomSteps += 1 } label: {
                     Image(systemName: "plus").frame(width: 28, height: 28)
                 }
                 .keyboardShortcut("+", modifiers: .command)
@@ -567,6 +568,11 @@ struct WorkflowCanvas: View {
         .lineLimit(1)
         .padding(.horizontal, 8)
         .frame(maxHeight: .infinity)
+        // AppKit can reuse the original shortcut action after a zoom or resize.
+        // Use this render’s scale and viewport when consuming the step instead.
+        .onChange(of: zoomSteps) { previous, current in
+            setZoom(zoom + 0.1 * CGFloat(current - previous), preserving: point(at: center, zoom: zoom))
+        }
     }
 
     private func diagram(_ layout: GraphLayout, zoom: CGFloat) -> some View {
