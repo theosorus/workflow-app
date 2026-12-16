@@ -3,9 +3,9 @@ set -euo pipefail
 
 usage() {
     cat <<'HELP'
-Usage : feedback.sh [--output DOSSIER] [--size LARGEURxHAUTEUR] [-- options SwiftPM]
-Rejoue l’itération du Builder, le choix de son modèle et l’isolation des politiques de workflow. Écrit un rapport JSON et des PNG.
-Par défaut : 940x570 et 1200x780 points, dans un nouveau dossier de .build/visual.
+feedback.sh [--suite all|builder|graph|execution|models] [--output DOSSIER] [--size LARGEURxHAUTEUR] [-- options SwiftPM]
+Rejoue les parcours de l’app dans une bibliothèque isolée. Écrit un rapport JSON et des PNG.
+Les tailles par défaut sont 940x570 et 1200x780 points.
 HELP
 }
 
@@ -13,6 +13,7 @@ script_dir="$(cd "$(dirname "$0")" && pwd)"
 project="$(cd "$script_dir/../../../.." && pwd)"
 scratch="$project/.build/visual"
 size="all"
+suite="all"
 output=""
 
 while [[ $# -gt 0 ]]; do
@@ -25,13 +26,14 @@ while [[ $# -gt 0 ]]; do
             shift
             break
             ;;
-        --size|--output)
+        --size|--output|--suite)
             if [[ $# -lt 2 || -z "$2" ]]; then
                 printf 'Valeur manquante pour %s\n' "$1" >&2
                 exit 2
             fi
             case "$1" in
                 --size) size="$2" ;;
+                --suite) suite="$2" ;;
                 --output) output="$2" ;;
             esac
             shift 2
@@ -62,4 +64,4 @@ trap 'rm -rf -- "$work"' EXIT
 source "$project/scripts/build-test-host.sh"
 build_test_host "$project" "$script_dir/Feedback.swift" "$work/WorkflowStudioFeedback" "$@"
 runtime="$project/../workflow-runtime/dist/cli.js"
-DW_VISUAL_RUNTIME="$runtime" "$work/WorkflowStudioFeedback" "$runtime" "$work" "$output" "$size" "$script_dir/catalog-fixture.js"
+DW_VISUAL_RUNTIME="$runtime" "$work/WorkflowStudioFeedback" "$runtime" "$work" "$output" "$size" "$script_dir/catalog-fixture.js" "$suite"

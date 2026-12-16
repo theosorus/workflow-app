@@ -240,3 +240,130 @@ func verifyLaunchRecovery(runtime: RuntimeSettings, storage: URL, output: URL) a
     }
     return trace.result(scenario: "workflow.correction")
 }
+
+enum LiveScenario: String, CaseIterable {
+    case failure = "echec-execution"
+    case stop = "arreter"
+}
+
+@MainActor
+func verifyLiveWorkflow(runtime: RuntimeSettings, storage: URL, output: URL,
+                                size: CGSize, action: LiveScenario) async -> FeedbackRun {
+    let resolution = "\(Int(size.width))x\(Int(size.height))"
+    let name = "\(action.rawValue)-\(resolution)"
+    let trace = FeedbackTrace(output: output, relativeOutput: name, size: resolution)
+    let studio = Studio(storage: storage.appendingPathComponent(name, isDirectory: true))
+    studio.configure(runtime)
+    do {
+        try trace.setup()
+        try await wait("l’analyse du fichier") { !studio.analyzing }
+        guard let file = studio.selectedFile else { throw StudioError("Workflow absent.") }
+        let alternateURL = studio.storage.appendingPathComponent("independant.js")
+        try Data(#"export const meta = {name:"Autre workflow",description:"Fichier indépendant"}; return "indépendant";"#.utf8)
+            .write(to: alternateURL)
+        let alternate = WorkflowFile(path: alternateURL.path, title: "Autre workflow")
+        studio.library.files.append(alternate)
+        let source: String
+        if action == .failure {
+            source = """
+            export const meta = { name: "Vérifier le projet", description: "Erreur du script après un appel d'agent" };
+            phase("Préparation");
+            const description = await agent("Décris le projet", {label:"Décrire le projet"});
+            if (!args?.valide) throw new Error("Choisis un dossier valide pour le projet.");
+            return description;
+            """
+        } else {
+            // Pause deterministically between two stages while the host changes documents.
+            // An explicit runtime deadline also bounds the simulation if the test host exits.
+            source = """
+            export const meta = { name: "Relire le projet", description: "Interruption après le premier appel" };
+            phase("Relecture");
+            await agent("Relis la première section", { label: "Relire la première section" });
+            phase("Attente");
+            if (!args?.continuer) await new Promise(() => {});
+            return "Relecture terminée";
+            """
+        }
+        studio.select(file)
+        studio.edit(source)
+        try await wait("l’analyse du workflow") { !studio.analyzing }
+        guard studio.graph != nil, studio.save() else { throw StudioError(studio.graphError ?? "Échec de l’enregistrement.") }
+        var options = LaunchOptions(directory: studio.storage.path)
+        options.timeoutMs = "15000"
+        try studio.rememberLaunch(options)
+        let host = FeedbackHost(content: ExecutionSurface(studio: studio), size: size)
+        defer { host.close() }
+        try await host.click("workflow.launch")
+        try await host.click("workflow.setup.submit")
+        if action == .failure {
+            try await trace.record("erreur-script", expecting: "Le bilan affiche le message du script sans résultat copiable", host: host) {
+                try await wait("l’échec du script") { studio.visibleRun != nil && !studio.running }
+                guard let run = studio.visibleRun, run.status == "failed",
+                      run.error?.contains("Choisis un dossier valide") == true, !host.isEnabled("run.copy-result") else {
+                    throw StudioError(studio.visibleRun?.error ?? "Une erreur requise n’a pas été affichée.")
+                }
+                return "Le bilan contient l’erreur attendue et une tentative."
+            }
+            try await trace.record("consulter-agent", expecting: "L’appel ayant précédé l’erreur reste accessible", host: host) {
+                guard let agent = studio.liveRun?.agents.first else { throw StudioError("L’appel est introuvable.") }
+                try await host.click("run.agent.\(agent.id)")
+                try await wait("le détail de l’agent") { studio.liveAgentID == agent.id }
+                return "L’agent terminé est accessible."
+            }
+        } else {
+            try await trace.record("ouvrir-activite", expecting: "Cliquer sur un agent pendant une exécution ouvre son détail", host: host) {
+                try await wait("les premiers appels") { studio.running && studio.visibleRun?.agents.isEmpty == false }
+                guard let agent = studio.liveRun?.agents.first else { throw StudioError("Le premier appel est introuvable.") }
+                try await host.click("run.agent.\(agent.id)")
+                try await wait("l’ouverture de l’agent") { studio.liveAgentID == agent.id }
+                guard studio.running else { throw StudioError("L’exécution a fini avant l’ouverture de l’agent.") }
+                return "Agent sélectionné avant la fin réelle du workflow."
+            }
+            try await trace.record("changer-fichier", expecting: "Un autre fichier ne reprend pas l’activité du premier", host: host) {
+                if !host.isEnabled("sidebar.file.\(alternate.id)") { try await host.click("sidebar.toggle") }
+                try await host.click("sidebar.file.\(alternate.id)")
+                try await wait("l’analyse de l’autre fichier") { studio.selectedFile?.id == alternate.id && !studio.analyzing }
+                guard studio.running, studio.visibleRun == nil, host.isEnabled("run.open"), host.isEnabled("run.stop") else {
+                    throw StudioError("Le workflow actif ou ses commandes n’ont pas suivi la navigation.")
+                }
+                return "Les commandes du workflow actif restent disponibles dans l’autre fichier."
+            }
+            try await trace.record("retrouver-activite", expecting: "En cours ramène au bon workflow et à son activité", host: host) {
+                try await host.click("run.open")
+                try await wait("le retour à l’exécution active") {
+                    studio.selectedFile?.id == file.id && studio.visibleRun != nil && !studio.analyzing && studio.tab == .run
+                }
+                guard studio.running else { throw StudioError("Exécution déjà terminée au retour à l’activité.") }
+                return "Retour à l’exécution du premier workflow."
+            }
+            try await trace.record("arreter", expecting: "La demande d’arrêt est acquittée par le runtime", host: host) {
+                try await host.click("run.stop")
+                try await wait("la fin de l’arrêt") { !studio.running && !studio.stopping }
+                guard let run = studio.visibleRun, run.status == "aborted",
+                      run.agents.count == 1 else {
+                    throw StudioError("État d’arrêt inattendu \(studio.visibleRun?.status ?? "absent") et \(studio.visibleRun?.agents.count ?? 0) appels.")
+                }
+                return "Arrêt confirmé après le premier appel."
+            }
+        }
+
+        try await trace.record("historique", expecting: "Le journal garde l’état final et la possibilité de reprise", host: host) {
+            guard let id = studio.visibleRun?.id else { throw StudioError("Journal absent.") }
+            try await host.click("navigation.history")
+            try await wait("le journal") { studio.inHistory && !studio.loadingHistory }
+            guard let run = studio.history.first, run.id == id, run.status == (action == .failure ? "failed" : "aborted") else {
+                throw StudioError(studio.historyError ?? "L’historique a un état différent de l’exécution.")
+            }
+            try await host.click("history.row.\(id)")
+            try await wait("la lecture du journal") { studio.inspection?.runId == id && host.isEnabled("history.resume") }
+            return "Le journal de l’exécution reste accessible et permet la reprise."
+        }
+    } catch {
+        if studio.running {
+            studio.stop()
+            try? await wait("la fin de l’exécution interrompue") { !studio.running }
+        }
+        trace.recordPreparationError(error)
+    }
+    return trace.result(scenario: "workflow.\(action.rawValue)")
+}

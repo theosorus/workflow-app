@@ -428,7 +428,9 @@ struct Feedback {
 
     private static func run() async throws -> Bool {
         let arguments = CommandLine.arguments
-        guard arguments.count == 6 else { throw StudioError("Lance le parcours avec feedback.sh.") }
+        guard arguments.count == 7 else { throw StudioError("Lance le parcours avec feedback.sh.") }
+        let suite = arguments[6]
+        func enabled(_ name: String) -> Bool { suite == "all" || suite == name }
         let runtime = RuntimeSettings(cli: arguments[1])
         let work = URL(fileURLWithPath: arguments[2], isDirectory: true)
         let output = URL(fileURLWithPath: arguments[3], isDirectory: true)
@@ -444,24 +446,38 @@ struct Feedback {
 
         _ = NSApplication.shared
         var runs: [FeedbackRun] = []
-        for size in sizes {
-            let scenario = IterationScenario(runtime: runtime, storage: work, output: output, size: size)
-            runs.append(await scenario.run())
-            runs.append(await verifyCreation(runtime: runtime, storage: work, output: output, size: size))
-            runs.append(await multiQuestions(runtime: runtime, storage: work, output: output, size: size))
-            runs.append(await resumeComposer(runtime: runtime, storage: work, output: output, size: size))
-            runs.append(await verifyGraph(runtime: runtime, storage: work, output: output, size: size))
-            runs.append(await recover(runtime: runtime, storage: work, output: output, size: size))
-        }
-        runs.append(await verifyGraphNavigation(runtime: runtime, storage: work, output: output))
         let fixture = RuntimeSettings(cli: arguments[5])
         for size in sizes {
-            runs.append(await verifyExecution(runtime: fixture, storage: work, output: output, size: size))
+            if enabled("builder") {
+                let scenario = IterationScenario(runtime: runtime, storage: work, output: output, size: size)
+                runs.append(await scenario.run())
+                runs.append(await verifyCreation(runtime: runtime, storage: work, output: output, size: size))
+                runs.append(await multiQuestions(runtime: runtime, storage: work, output: output, size: size))
+                runs.append(await resumeComposer(runtime: runtime, storage: work, output: output, size: size))
+                runs.append(await recover(runtime: runtime, storage: work, output: output, size: size))
+            }
+            if enabled("graph") {
+                runs.append(await verifyGraph(runtime: runtime, storage: work, output: output, size: size))
+            }
+            if enabled("execution") {
+                runs.append(await verifyExecution(runtime: fixture, storage: work, output: output, size: size))
+                for action in LiveScenario.allCases {
+                    runs.append(await verifyLiveWorkflow(runtime: runtime, storage: work, output: output, size: size, action: action))
+                }
+            }
         }
-        runs.append(await verifyLaunchRecovery(runtime: fixture, storage: work, output: output))
-        let policy = WorkflowPolicyScenario(runtime: fixture, storage: work, output: output)
-        runs.append(await policy.run())
-        runs.append(await verifyBuilderModel(runtime: fixture, storage: work, output: output))
+        if enabled("graph") {
+            runs.append(await verifyGraphNavigation(runtime: runtime, storage: work, output: output))
+        }
+        if enabled("execution") {
+            runs.append(await verifyLaunchRecovery(runtime: fixture, storage: work, output: output))
+        }
+        if enabled("models") {
+            let policy = WorkflowPolicyScenario(runtime: fixture, storage: work, output: output)
+            runs.append(await policy.run())
+            runs.append(await verifyBuilderModel(runtime: fixture, storage: work, output: output))
+        }
+        guard !runs.isEmpty else { throw StudioError("Groupe de scénarios inconnu. Consulte feedback.sh --help.") }
         let passed = runs.allSatisfy(\.passed)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
