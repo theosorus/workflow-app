@@ -15,16 +15,20 @@ enum ConnectionPane: String, CaseIterable {
 struct RuntimeSheet: View {
     let studio: Studio
     let initialHarness: Harness
+    let initialConnection: ConnectionSelection
     @Environment(\.dismiss) private var dismiss
     @State private var settings: RuntimeSettings
     @State private var profiles: HarnessProfiles
-    @State private var pane = ConnectionPane.profiles
+    @State private var pane: ConnectionPane
     @State private var issue: ProfileIssue?
     @State private var failure: String?
 
-    init(studio: Studio, initialHarness: Harness = .claude) {
+    init(studio: Studio, initialHarness: Harness = .claude,
+         initialConnection: ConnectionSelection = .automatic, initialShowRuntime: Bool = false) {
         self.studio = studio
         self.initialHarness = initialHarness
+        self.initialConnection = initialConnection
+        _pane = State(initialValue: initialShowRuntime ? .runtime : .profiles)
         _settings = State(initialValue: studio.library.settings)
         _profiles = State(initialValue: studio.profiles)
     }
@@ -34,7 +38,7 @@ struct RuntimeSheet: View {
             header
             Divider().overlay(Palette.line)
             ProfileSettingsView(profiles: $profiles, initialHarness: initialHarness,
-                                pane: $pane, settings: $settings, issue: $issue)
+                                initialConnection: initialConnection, pane: $pane, settings: $settings, issue: $issue)
             Divider().overlay(Palette.line)
             footer
         }

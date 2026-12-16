@@ -256,8 +256,8 @@ struct BuilderView: View {
                         .buttonStyle(StudioButton())
                         .feedbackTarget("builder.retry")
                 }
-                if studio.runtime.location == nil {
-                    Button("Configurer le runtime") { studio.settingsOpen = true }
+                if studio.runtime.pathIssue != nil {
+                    Button("Configurer le moteur") { studio.showConnections() }
                         .buttonStyle(StudioButton())
                 }
             }
@@ -887,7 +887,7 @@ struct BuilderModelChooser: View {
             Spacer(minLength: 0)
             Button {
                 dismiss()
-                studio.showConnections(for: selected)
+                studio.showConnections(for: selected, providerID: providerID)
             } label: {
                 Label("Connexions…", systemImage: "gearshape")
                     .font(.system(size: 12, weight: .medium))

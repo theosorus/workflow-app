@@ -183,13 +183,25 @@ final class Studio {
         area = returnArea == .workflow && selectedFile != nil ? .workflow : .library
     }
 
-    func showConnections(for harness: Harness? = nil) {
+    func showConnections(for harness: Harness? = nil, providerID: UUID? = nil) {
         settingsHarness = harness ?? (inBuilder ? builder.modelChoice.harness : selectedFile?.launch?.harness) ?? .claude
         if settingsHarness == .fake { settingsHarness = .claude }
+        if harness != nil {
+            settingsConnection = ConnectionSelection(providerID: providerID)
+        } else if inBuilder, builder.modelChoice.harness == settingsHarness {
+            settingsConnection = ConnectionSelection(providerID: builder.modelChoice.providerID)
+        } else if area == .workflow, let rule = selectedFile?.launch?.rules[settingsHarness] {
+            settingsConnection = ConnectionSelection(providerID: rule.providerID)
+        } else {
+            settingsConnection = .automatic
+        }
+        settingsShowsRuntime = harness == nil && runtime.pathIssue != nil
         settingsOpen = true
     }
 
     var settingsHarness: Harness = .claude
+    var settingsConnection: ConnectionSelection = .automatic
+    var settingsShowsRuntime = false
 
     func selectNode(_ id: String?) {
         nodeID = id

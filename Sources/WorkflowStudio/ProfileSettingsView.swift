@@ -10,6 +10,7 @@ struct ProfileSettingsView: View {
     @State private var editing: [Harness: UUID]
 
     init(profiles: Binding<HarnessProfiles>, initialHarness: Harness = .claude,
+         initialConnection: ConnectionSelection = .automatic,
          pane: Binding<ConnectionPane> = .constant(.profiles),
          settings: Binding<RuntimeSettings> = .constant(RuntimeSettings()),
          issue: Binding<ProfileIssue?> = .constant(nil)) {
@@ -17,10 +18,16 @@ struct ProfileSettingsView: View {
         _pane = pane
         _settings = settings
         _issue = issue
-        _selection = State(initialValue: initialHarness == .fake ? .claude : initialHarness)
+        let initial = initialHarness == .fake ? .claude : initialHarness
+        _selection = State(initialValue: initial)
         var editing: [Harness: UUID] = [:]
         for harness in HarnessProfiles.supported {
             editing[harness] = profiles.wrappedValue[harness].providers.first?.id
+        }
+        switch initialConnection {
+        case .automatic: break
+        case .local: editing.removeValue(forKey: initial)
+        case let .profile(id): editing[initial] = id
         }
         _editing = State(initialValue: editing)
     }
@@ -54,7 +61,7 @@ struct ProfileSettingsView: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 6) {
-            SectionCaption(text: "Harnais").padding(.horizontal, 8).padding(.bottom, 2)
+            SectionCaption(text: "Applications").padding(.horizontal, 8).padding(.bottom, 2)
             ForEach(HarnessProfiles.supported) { harness in
                 Button {
                     selection = harness
@@ -106,7 +113,7 @@ struct ProfileSettingsView: View {
         if pane == .profiles {
             let count = profile.providers.count
             if count == 0 { return "Session locale" }
-            return count == 1 ? "1 profil personnalisé" : "\(count) profils personnalisés"
+            return count == 1 ? "1 profil" : "\(count) profils"
         }
         let count = profile.skills.count + profile.mcpServers.count
         if count == 0 { return "Aucune ressource" }
@@ -197,21 +204,15 @@ private struct HarnessProfileSettings: View {
         let providers = profiles[harness].providers
         let selected = providers.first(where: { $0.id == editingProvider })
         HStack(spacing: 8) {
-            Picker("Profil", selection: Binding(get: { editingProvider }, set: { id in
-                editingProvider = id
-                issue = nil
-                removingProvider = false
-            })) {
-                Text("Session locale de \(harness.title)").tag(UUID?.none)
-                ForEach(providers) { provider in
-                    let fallback = provider.identifier.trimmed.isEmpty ? "Profil sans nom" : provider.identifier
-                    Text(provider.name.trimmed.isEmpty ? fallback : provider.name).tag(Optional(provider.id))
+            ConnectionPicker(profiles: profiles, harness: harness, providerID: Binding(
+                get: { editingProvider },
+                set: { id in
+                    editingProvider = id
+                    issue = nil
+                    removingProvider = false
                 }
-            }
-            .lineLimit(1).truncationMode(.middle)
-            .help(selected?.name ?? "Session locale de \(harness.title)")
+            ), editing: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .feedbackTarget("connections.profile")
             Button(action: addProvider) {
                 Label("Nouveau profil", systemImage: "plus")
             }
@@ -226,7 +227,7 @@ private struct HarnessProfileSettings: View {
         }
         if let selected, removingProvider {
             HStack(spacing: 8) {
-                Text("Les workflows qui utilisent ce profil devront changer de connexion.")
+                Text("Supprimer « \(profiles[harness].connectionTitles(for: harness)[selected.id] ?? selected.name) » ? Les workflows concernés devront changer de connexion.")
                     .font(.system(size: 12)).foregroundStyle(Palette.amber).fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("Garder") { removingProvider = false }
@@ -243,6 +244,11 @@ private struct HarnessProfileSettings: View {
         }
         if let selected, let index = providers.firstIndex(where: { $0.id == selected.id }) {
             providerFields(profile.providers[index])
+        } else if editingProvider != nil {
+            Label("Ce profil a été retiré. Choisis un profil disponible ou crée une nouvelle connexion.", systemImage: "exclamationmark.triangle.fill")
+                .font(.system(size: 13)).foregroundStyle(Palette.amber)
+                .fixedSize(horizontal: false, vertical: true)
+                .feedbackTarget("connections.profile.missing")
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 Label("Utiliser \(harness.title) sur ce Mac", systemImage: "laptopcomputer")
@@ -254,16 +260,16 @@ private struct HarnessProfileSettings: View {
             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
             .background(Palette.card, in: RoundedRectangle(cornerRadius: 10))
         }
-        ConnectionProbe(
-            runtime: RuntimeClient(settings: settings), mode: .catalog(harness, editingProvider, profiles),
-            configure: {
-                issue = nil
-                pane = .runtime
-            },
-            report: { issue = $0 }
-        )
-        if selected == nil {
-            Text("Choisis ensuite tes modèles dans le Builder ou les réglages du workflow.")
+        if selected != nil || editingProvider == nil {
+            ConnectionProbe(
+                runtime: RuntimeClient(settings: settings), mode: .catalog(harness, editingProvider, profiles),
+                configure: {
+                    issue = nil
+                    pane = .runtime
+                },
+                report: { issue = $0 }
+            )
+            Text("Pour utiliser cette connexion, choisis-la dans le Builder ou les réglages du workflow.")
                 .font(.system(size: 12)).foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }

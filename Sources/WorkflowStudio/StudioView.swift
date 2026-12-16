@@ -33,7 +33,8 @@ struct StudioView: View {
             revealSelectedFile()
         }
         .sheet(isPresented: $studio.settingsOpen) {
-            RuntimeSheet(studio: studio, initialHarness: studio.settingsHarness)
+            RuntimeSheet(studio: studio, initialHarness: studio.settingsHarness,
+                         initialConnection: studio.settingsConnection, initialShowRuntime: studio.settingsShowsRuntime)
         }
         .sheet(isPresented: $studio.runSetup) {
             if let file = studio.selectedFile {

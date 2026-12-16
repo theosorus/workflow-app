@@ -65,7 +65,10 @@ struct LaunchSheet: View {
         .font(.system(size: 13))
         .foregroundStyle(Palette.ink)
         .background(Palette.panel)
-        .sheet(isPresented: $connectionsOpen) { RuntimeSheet(studio: studio, initialHarness: selected) }
+        .sheet(isPresented: $connectionsOpen) {
+            RuntimeSheet(studio: studio, initialHarness: selected,
+                         initialConnection: ConnectionSelection(providerID: options.rules[selected]?.providerID))
+        }
         .onChange(of: options) { clearErrors() }
         .onChange(of: arguments) { clearErrors() }
         .onChange(of: studio.profiles.revision) { clearErrors() }
@@ -127,8 +130,8 @@ struct LaunchSheet: View {
         }
         if simulated { return "Les agents répondent avec des données fictives, sans appel à un fournisseur." }
         let providerID = options.rules[options.harness]?.providerID
-        let provider = studio.profiles[options.harness].providers.first { $0.id == providerID }
-        let connection = provider.map { $0.name.isEmpty ? $0.identifier : $0.name }
+        let titles = studio.profiles[options.harness].connectionTitles(for: options.harness)
+        let connection = providerID.flatMap { titles[$0] }
             ?? (providerID == nil ? "Session locale" : "Connexion retirée")
         return "Cette exécution peut consommer des crédits · \(connection)"
     }

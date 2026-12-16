@@ -12,6 +12,7 @@ struct ModelList: View {
 
     @State private var query = ""
     @State private var selectedOnly = false
+    @State private var cursor: String?
     @FocusState private var searching: Bool
 
     private var key: ModelCatalog.Key {
@@ -20,7 +21,8 @@ struct ModelList: View {
 
     var body: some View {
         let state = studio.modelCatalog.state(for: key)
-        let models = choices(state)
+        let missing = providerID.map { id in !studio.profiles[harness].providers.contains { $0.id == id } } ?? false
+        let models = missing ? [] : choices(state)
         let search = query.trimmed
         let canFilter = multiple && !selected.isEmpty && (models.count > 3 || selectedOnly)
         let checked = Set(selected)
@@ -29,6 +31,8 @@ struct ModelList: View {
             return search.isEmpty || model.title.localizedCaseInsensitiveContains(search) || model.id.localizedCaseInsensitiveContains(search)
         }
 
+        let candidate = current(in: filtered)
+
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Palette.muted)
@@ -36,7 +40,12 @@ struct ModelList: View {
                 TextField("Rechercher un modèle", text: $query)
                     .textFieldStyle(.plain)
                     .focused($searching)
+                    .onChange(of: query) { cursor = nil }
+                    .onSubmit { if let model = current(in: filtered) { choose(model) } }
+                    .onKeyPress(.downArrow) { move(1, from: candidate, in: filtered) }
+                    .onKeyPress(.upArrow) { move(-1, from: candidate, in: filtered) }
                     .accessibilityLabel("Rechercher un modèle")
+                    .accessibilityHint("Utilise les flèches puis Entrée pour choisir un modèle.")
                     .feedbackTarget(target("search"))
                 if !query.isEmpty {
                     StudioIconButton(icon: "xmark.circle.fill", label: "Effacer la recherche") { query = "" }
@@ -61,6 +70,7 @@ struct ModelList: View {
                         .feedbackTarget(target("refresh"))
                 }
             }
+            .disabled(missing)
             .font(.system(size: 13))
             .padding(.leading, 10)
             .background(Palette.background, in: RoundedRectangle(cornerRadius: 8))
@@ -70,17 +80,26 @@ struct ModelList: View {
                 }
             }
 
-            if let providerID, !studio.profiles[harness].providers.contains(where: { $0.id == providerID }) {
+            if missing {
                 Text("Choisis une connexion disponible pour accéder à ses modèles.")
                     .font(.system(size: 12)).foregroundStyle(Palette.amber)
+                    .feedbackTarget(target("missing"))
             } else if case let .failed(error)? = state {
                 HStack(spacing: 9) {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.amber)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Catalogue indisponible").font(.system(size: 12, weight: .semibold))
-                        Text(error).font(.system(size: 11)).foregroundStyle(Palette.muted)
-                            .lineLimit(2).help(error).textSelection(.enabled)
+                        let detail = Text(error).font(.system(size: 11)).foregroundStyle(Palette.muted)
+                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        ViewThatFits(in: .vertical) {
+                            detail
+                            ScrollView { detail.padding(.trailing, 8) }
+                                .scrollIndicatorsFlash(onAppear: true)
+                        }
+                        .frame(maxHeight: multiple ? 48 : 72, alignment: .topLeading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(error)
                     }
                     Spacer(minLength: 0)
                     Button("Réessayer") { refresh(reload: true) }
@@ -93,13 +112,26 @@ struct ModelList: View {
 
             if !filtered.isEmpty {
                 let listHeight = filtered.reduce(CGFloat.zero) { $0 + ($1.title == $1.id ? 36 : 49) }
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 4) {
-                        ForEach(filtered) { model in row(model) }
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 4) {
+                            ForEach(filtered) { model in
+                                row(model, focused: searching && candidate?.id == model.id)
+                            }
+                        }
+                        .padding(.trailing, 4)
                     }
-                    .padding(.trailing, 4)
+                    .id(search)
+                    .onChange(of: candidate?.id) {
+                        if let candidate { proxy.scrollTo(candidate.id) }
+                    }
+                    .onChange(of: state, initial: true) {
+                        if !multiple, case .loaded? = state, search.isEmpty, let id = selected.first {
+                            proxy.scrollTo(id, anchor: .center)
+                        }
+                    }
                 }
-                .id(search)
+                .id(key)
                 // The sheet reserves the remaining height. The Builder popover sizes itself to its short list.
                 .frame(height: multiple ? nil : min(listHeight, 240))
             } else if case .loaded? = state {
@@ -117,7 +149,7 @@ struct ModelList: View {
             }
             if multiple && filtered.isEmpty { Spacer(minLength: 0) }
         }
-        .task(id: key) { refresh() }
+        .task(id: key) { if !missing { refresh() } }
         .onChange(of: key) { resetFilters() }
         .onChange(of: selected.isEmpty) { if selected.isEmpty { selectedOnly = false } }
         .onChange(of: searchRequest) {
@@ -126,15 +158,32 @@ struct ModelList: View {
         }
     }
 
+    private func current(in models: [CatalogModel]) -> CatalogModel? {
+        models.first { $0.id == cursor } ?? (query.trimmed.isEmpty ? nil : models.first)
+    }
+
+    private func move(_ direction: Int, from model: CatalogModel?, in models: [CatalogModel]) -> KeyPress.Result {
+        guard !models.isEmpty else { return .ignored }
+        let index = models.firstIndex { $0.id == model?.id } ?? (direction > 0 ? -1 : models.count)
+        cursor = models[min(models.count - 1, max(0, index + direction))].id
+        return .handled
+    }
+
     private func resetFilters() {
+        cursor = nil
         query = ""
         selectedOnly = false
     }
 
-    private func row(_ model: CatalogModel) -> some View {
+    private func row(_ model: CatalogModel, focused: Bool) -> some View {
         let checked = selected.contains(model.id)
         let symbol = multiple ? (checked ? "checkmark.square.fill" : "square") : (checked ? "checkmark.circle.fill" : "circle")
-        return Button { choose(model) } label: {
+        return Button {
+            // A click commits the row. Return must not also toggle the search result.
+            searching = false
+            cursor = nil
+            choose(model)
+        } label: {
             HStack(spacing: 9) {
                 Image(systemName: symbol)
                     .font(.system(size: 14))
@@ -160,6 +209,11 @@ struct ModelList: View {
             .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
         }
         .buttonStyle(StudioPlainButton(selected: checked))
+        .overlay {
+            if focused {
+                RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.accent).allowsHitTesting(false)
+            }
+        }
         .feedbackTarget("\(multiple ? "workflow.model" : "builder.model.option").\(model.id)")
         .help(model.id)
         .accessibilityAddTraits(checked ? .isSelected : [])
@@ -183,25 +237,69 @@ struct ModelList: View {
     }
 }
 
+enum ConnectionSelection: Equatable {
+    case automatic
+    case local
+    case profile(UUID)
+
+    init(providerID: UUID?) {
+        self = providerID.map(Self.profile) ?? .local
+    }
+}
+
+extension HarnessProfile {
+    /// Keep the local session and profiles with identical display names distinct in native menus.
+    func connectionTitles(for harness: Harness) -> [UUID: String] {
+        let names = providers.map { provider in
+            let name = provider.name.trimmed
+            let identifier = provider.identifier.trimmed
+            return name.isEmpty ? (identifier.isEmpty ? "Profil sans nom" : identifier) : name
+        }
+        let groups = Dictionary(grouping: names, by: { $0.lowercased() })
+        var used = Set(["Session locale de \(harness.title)", "Connexion retirée"].map { $0.lowercased() })
+        var titles: [UUID: String] = [:]
+        for (provider, name) in zip(providers, names) {
+            var title = name
+            if groups[name.lowercased()]?.count != 1 || used.contains(name.lowercased()) {
+                let identifier = provider.identifier.trimmed
+                let host = URLComponents(string: provider.baseURL.trimmed)?.host
+                let detail = !identifier.isEmpty && identifier != name ? identifier : host ?? "Profil"
+                title = "\(name) · \(detail)"
+            }
+            let base = title
+            var index = 1
+            while !used.insert(title.lowercased()).inserted {
+                index += 1
+                title = "\(base) \(index)"
+            }
+            titles[provider.id] = title
+        }
+        return titles
+    }
+}
+
 struct ConnectionPicker: View {
     let profiles: HarnessProfiles
     let harness: Harness
     @Binding var providerID: UUID?
+    var editing = false
 
     var body: some View {
-        let providers = profiles[harness].providers
-        Picker("Connexion", selection: $providerID) {
-            Text("Session locale de \(harness.title)").tag(UUID?.none)
-            ForEach(providers) { provider in
-                Text(provider.name.isEmpty ? provider.identifier : provider.name).tag(Optional(provider.id))
+        let profile = profiles[harness]
+        let titles = profile.connectionTitles(for: harness)
+        let session = "Session locale de \(harness.title)"
+        Picker(editing ? "Profil" : "Connexion", selection: $providerID) {
+            Text(session).tag(UUID?.none)
+            ForEach(profile.providers) { provider in
+                Text(titles[provider.id] ?? provider.name).tag(Optional(provider.id))
             }
-            if let providerID, !providers.contains(where: { $0.id == providerID }) {
+            if let providerID, titles[providerID] == nil {
                 Text("Connexion retirée").tag(Optional(providerID))
             }
         }
         .lineLimit(1)
         .truncationMode(.middle)
-        .help(providers.first(where: { $0.id == providerID })?.name ?? "Connexion de \(harness.title)")
-        .feedbackTarget("connection.\(harness.rawValue)")
+        .help(providerID.map { titles[$0] ?? "Connexion retirée" } ?? session)
+        .feedbackTarget(editing ? "connections.profile" : "connection.\(harness.rawValue)")
     }
 }
