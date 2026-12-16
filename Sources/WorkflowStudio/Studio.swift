@@ -46,14 +46,22 @@ final class Studio {
     var library = Library(files: [], selected: nil, settings: RuntimeSettings())
     var runtime: RuntimeClient { RuntimeClient(settings: library.settings) }
     var selectedFile: WorkflowFile? { library.files.first { $0.id == library.selected } }
-    var dirty: Bool { !agentDrafts.isEmpty || Data(source.utf8) != savedData }
+    var dirty: Bool { !agentDrafts.isEmpty || sourceChanged }
     private(set) var agentDrafts: [String: AgentDraft] = [:]
     private let draftReview = AgentDraftReview()
     var validatingAgentDrafts: Bool { draftReview.checking }
     var agentDraftError: String? { draftReview.error }
     var agentDraftErrorID: String? { draftReview.errorID }
-    var source = ""
-    private var savedData = Data()
+    private(set) var source = "" { didSet { updateSourceState() } }
+    @ObservationIgnored private var savedData = Data() { didSet { updateSourceState() } }
+    private var sourceChanged = false
+
+    // Avoid encoding the document each time a button or the sidebar redraws.
+    // Canonically equivalent Unicode strings can have different source offsets.
+    private func updateSourceState() {
+        sourceChanged = source.utf8.count != savedData.count || Data(source.utf8) != savedData
+    }
+
     private let fileObserver = ScriptFileObserver()
     private(set) var fileIssue: ScriptFileIssue?
     private(set) var documentRevision = 0

@@ -489,6 +489,19 @@ struct Smoke {
                   "Le passage au code n’a pas récupéré la modification.")
         try await wait("validation de la dernière modification") { !studio.analyzing }
         try await checkAgentExpressions(studio, file: file)
+        let original = studio.source
+        let decomposed = original.decomposedStringWithCanonicalMapping
+        try check(original == decomposed && !original.utf8.elementsEqual(decomposed.utf8),
+                  "Le test de normalisation exige un caractère accentué.")
+        studio.edit(decomposed)
+        try check(studio.dirty, "Les octets du script ont changé malgré une apparence identique.")
+        studio.edit(original)
+        try check(!studio.dirty, "Rétablir les octets d’origine doit annuler l’état modifié.")
+        studio.edit(decomposed)
+        try check(studio.save() && !studio.dirty, "Le nouveau codage doit être enregistré tel quel.")
+        let disk = try Data(contentsOf: file.url)
+        try check(disk.elementsEqual(decomposed.utf8), "Les accents ont changé lors de l’enregistrement.")
+        try await wait("la dernière analyse Unicode") { !studio.analyzing }
     }
 
     private static func checkAgentExpressions(_ studio: Studio, file: WorkflowFile) async throws {
