@@ -58,7 +58,7 @@ private func wideGraphSource() -> String {
 }
 
 @MainActor
-private extension FeedbackHost {
+extension FeedbackHost {
     var graphViewport: CGRect { (try? control("graph.viewport").frame) ?? .zero }
 
     func graphCard(_ node: GraphNode) -> CGRect {

@@ -35,6 +35,30 @@ func verifyProject(runtime: RuntimeSettings, storage: URL, output: URL, size: CG
                   studio.liveRun == nil else { throw StudioError(studio.graphError ?? "La structure statique de l’audit est incorrecte.") }
             return "Un seul appel dans la branche répétée, puis une contre-revue conditionnelle."
         }
+        try await trace.record("consigne", expecting: "La contre-revue présente les instructions sans exécuter le script", host: host) {
+            guard let review = studio.graph?.flattened.first(where: { $0.kind == .agent && $0.title == "Contre-revue" }),
+                  let parts = review.agent?.promptPreview, review.agent?.prompt?.text == nil else {
+                throw StudioError("Les lignes de la consigne calculée ne sont pas accessibles.")
+            }
+            try await host.searchSteps("Contre-revue", expected: review, usingKeyboard: false)
+            try await host.click("graph.index." + review.id)
+            try await wait("l’aperçu de la contre-revue") { studio.nodeID == review.id && host.isEnabled("agent.prompt.preview") }
+            let text = parts.map { part in
+                switch part {
+                case .text(let value): value
+                case .expression(let span): "‹" + span.contents(in: studio.source) + "›"
+                }
+            }.joined()
+            guard text.hasPrefix("‹context›\nVérifie les constats"), text.hasSuffix("‹JSON.stringify(findings)›"),
+                  !studio.dirty, studio.liveRun == nil else { throw StudioError("Une ligne ou une expression a disparu de la consigne.") }
+            return "La consigne conserve le contexte et les constats sous forme d’expressions."
+        }
+        try await trace.record("expression", expecting: "L’expression JavaScript reste accessible sur place", host: host) {
+            try await host.click("agent.prompt.toggle")
+            try await wait("l’expression de la contre-revue") { host.isEnabled("agent.prompt.expression") }
+            guard !studio.dirty, Data(studio.source.utf8) == bytes else { throw StudioError("Le code a changé.") }
+            return "Le tableau de lignes et son séparateur restent intacts."
+        }
         try await trace.record("arguments", expecting: "Les paramètres structurés restent accessibles en JSON", host: host) {
             try await host.click("workflow.launch")
             try await wait("la saisie JSON") { host.isEnabled("workflow.setup.args") }
