@@ -4,7 +4,7 @@ import SwiftUI
 @testable import WorkflowStudio
 #endif
 
-private struct FeedbackStep: Encodable {
+struct FeedbackStep: Encodable {
     let id: String
     let expected: String
     let observed: String
@@ -12,7 +12,7 @@ private struct FeedbackStep: Encodable {
     let screenshot: String?
 }
 
-private struct FeedbackRun: Encodable {
+struct FeedbackRun: Encodable {
     let scenario: String
     let size: String
     let passed: Bool
@@ -32,9 +32,9 @@ private final class FeedbackFrames {
 }
 
 @MainActor
-private final class FeedbackHost {
-    private let view: NSHostingView<AnyView>
-    private let window: NSWindow
+final class FeedbackHost {
+    let view: NSHostingView<AnyView>
+    let window: NSWindow
     private let frames = FeedbackFrames()
     private let bounds: CGRect
     private var eventNumber = 0
@@ -109,7 +109,7 @@ private final class FeedbackHost {
         frames.controls[identifier] == nil && (try? control(identifier)) == nil
     }
 
-    private func control(_ identifier: String) throws -> FeedbackControl {
+    func control(_ identifier: String) throws -> FeedbackControl {
         guard let candidates = frames.controls[identifier], candidates.count == 1, let control = candidates.first else {
             let count = frames.controls[identifier]?.count ?? 0
             throw StudioError("Le contrôle \(identifier) est attendu une fois, \(count) trouvé.")
@@ -133,7 +133,7 @@ private final class FeedbackHost {
 }
 
 @MainActor
-private func wait(_ operation: String, until condition: () -> Bool) async throws {
+func wait(_ operation: String, until condition: () -> Bool) async throws {
     let clock = ContinuousClock()
     let deadline = clock.now.advanced(by: .seconds(8))
     while !condition() && clock.now < deadline {
@@ -143,7 +143,7 @@ private func wait(_ operation: String, until condition: () -> Bool) async throws
 }
 
 @MainActor
-private final class FeedbackTrace {
+final class FeedbackTrace {
     let output: URL
     private let relativeOutput: String
     private let size: String
@@ -285,6 +285,11 @@ private final class IterationScenario {
         try await step("ouvrir-exemple", expecting: "L’exemple affiche son graphe dans la bibliothèque") {
             try await wait("l’analyse du graphe") { !self.studio.analyzing }
             guard let title = studio.graph?.meta.name else { throw StudioError(studio.graphError ?? "Graphe absent.") }
+            guard let sample = studio.selectedFile, studio.area == .library else {
+                throw StudioError("La première ouverture doit afficher la bibliothèque.")
+            }
+            try await host.click("library.file.\(sample.id)")
+            try await wait("le document de référence") { self.studio.area == .workflow && self.host.isEnabled("workflow.iterate") }
             return "Graphe affiché pour « \(title) »."
         }
         return studio.source
@@ -442,6 +447,10 @@ struct Feedback {
         for size in sizes {
             let scenario = IterationScenario(runtime: runtime, storage: work, output: output, size: size)
             runs.append(await scenario.run())
+            runs.append(await verifyCreation(runtime: runtime, storage: work, output: output, size: size))
+            runs.append(await multiQuestions(runtime: runtime, storage: work, output: output, size: size))
+            runs.append(await resumeComposer(runtime: runtime, storage: work, output: output, size: size))
+            runs.append(await recover(runtime: runtime, storage: work, output: output, size: size))
         }
         let fixture = RuntimeSettings(cli: arguments[5])
         let policy = WorkflowPolicyScenario(runtime: fixture, storage: work, output: output)

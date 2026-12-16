@@ -8,6 +8,7 @@ import SwiftUI
 @MainActor
 struct Capture {
     enum Screen: String, CaseIterable {
+        case library, empty, search, welcome, invalid, inspectorClosed = "inspector-closed"
         case graph, script, builder, settings, workflow, launch, builderModels = "builder-models", activity, history
     }
 
@@ -60,6 +61,8 @@ struct Capture {
             guard studio.graph != nil else { throw StudioError(studio.graphError ?? "Graphe de l’exemple absent.") }
             let destination = output.appendingPathComponent(screen.rawValue + ".png")
             switch screen {
+            case .search:
+                try await export(StudioSearch(studio: studio), size: CGSize(width: 570, height: 400), to: destination)
             case .settings:
                 configureExampleProvider(studio)
                 try await export(RuntimeSheet(studio: studio), size: CGSize(width: 760, height: 620), to: destination)
@@ -95,7 +98,17 @@ struct Capture {
     }
 
     private static func prepare(_ screen: Screen, in studio: Studio) async throws {
+        if let file = studio.selectedFile { studio.select(file) }
         switch screen {
+        case .empty:
+            if let example = studio.selectedFile { studio.removeFromLibrary(example) }
+        case .library: studio.showLibrary()
+        case .welcome: studio.newBuilder()
+        case .invalid:
+            studio.edit(studio.source + "\nconst invalid = ;")
+            try await wait("le diagnostic de syntaxe") { !studio.analyzing }
+        case .inspectorClosed: studio.inspectorOpen = false
+        case .search: break
         case .graph, .settings, .workflow, .launch, .builderModels:
             break
         case .script:

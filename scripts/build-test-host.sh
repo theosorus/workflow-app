@@ -5,6 +5,10 @@ build_test_host() {
     local scratch="$project/.build" runtime="$project/../workflow-runtime"
     local bin file object_list
     local sources=()
+    local entries=("$entry")
+    for file in "${entry%.swift}/"*.swift; do
+        if [[ -f "$file" ]]; then entries+=("$file"); fi
+    done
 
     if [[ ! -d "$runtime/node_modules" ]]; then
         printf 'Installe les dépendances du runtime avec npm ci dans %s.\n' "$runtime" >&2
@@ -26,7 +30,7 @@ build_test_host() {
             fi
         done < "$object_list"
         if swiftc -parse-as-library -D STUDIO_TEST_HOST -I "$bin/Modules" \
-                -o "$executable" "$entry" "${sources[@]}"; then
+                -o "$executable" "${entries[@]}" "${sources[@]}"; then
             return
         fi
         printf 'Compilation directe du pilote et des sources Swift.\n' >&2
@@ -38,6 +42,6 @@ build_test_host() {
             sources+=("$file")
         fi
     done
-    swiftc -parse-as-library -o "$executable" "$entry" "${sources[@]}" \
+    swiftc -parse-as-library -o "$executable" "${entries[@]}" "${sources[@]}" \
         "$bin/WorkflowStudio.build/DerivedSources/resource_bundle_accessor.swift"
 }
