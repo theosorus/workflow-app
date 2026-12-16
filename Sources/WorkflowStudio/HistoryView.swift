@@ -61,8 +61,9 @@ struct HistoryView: View {
                             Button { studio.loadHistory(more: true) } label: {
                                 Label("Charger la suite", systemImage: "arrow.down")
                             }
-                            .buttonStyle(StudioButton()).disabled(browser.loading)
+                            .buttonStyle(StudioButton())
                             .feedbackTarget("history.more")
+                            .disabled(browser.loading)
                             .help("Afficher les exécutions précédentes")
                             .padding(.leading, 8)
                         }
@@ -144,7 +145,7 @@ struct HistoryView: View {
                 if searchingArchive || browser.loading {
                     ProgressView().controlSize(.small)
                         .accessibilityLabel(searchingArchive ? "Recherche dans les journaux précédents" : "Actualisation")
-                } else {
+                } else if browser.error == nil {
                     Text("\(items.count)\(browser.hasMore ? "+" : "") \(items.count == 1 ? "résultat" : "résultats")")
                         .font(.system(size: 11)).foregroundStyle(Palette.muted)
                 }
@@ -157,7 +158,9 @@ struct HistoryView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
-                    if items.isEmpty && !browser.loading && !searchingArchive {
+                    if browser.error != nil {
+                        Text("Liste indisponible.").font(.system(size: 12)).foregroundStyle(Palette.muted).padding(7)
+                    } else if items.isEmpty && !browser.loading && !searchingArchive {
                         Text(studio.history.isEmpty ? "Aucune exécution disponible." : "Aucun résultat pour ces critères.")
                             .font(.system(size: 12)).foregroundStyle(Palette.muted).padding(7)
                     }
@@ -261,7 +264,13 @@ struct HistoryView: View {
         if let error = browser.error {
             VStack {
                 EmptyPanel(icon: "exclamationmark.triangle", title: "Accès à l’historique impossible", message: error)
-                Button("Vérifier les connexions") { studio.showConnections() }.buttonStyle(StudioButton())
+                HStack {
+                    if browser.issue?.needsRuntimeSetup == true {
+                        RuntimeSetupButton(studio: studio, target: "history.runtime")
+                    }
+                    Button("Réessayer") { studio.loadHistory() }
+                        .buttonStyle(StudioButton()).feedbackTarget("history.retry")
+                }
             }
         } else if browser.loading && studio.history.isEmpty {
             ProgressView("Lecture des journaux…")
@@ -298,8 +307,13 @@ struct HistoryView: View {
                             .font(.system(size: 12)).frame(maxWidth: 390).padding(.bottom, 10)
                             .feedbackTarget("history.diagnostic")
                         }
-                        Button("Réessayer") { studio.loadHistory(focusing: run.id) }
-                            .buttonStyle(StudioButton()).feedbackTarget("history.retry")
+                        HStack {
+                            if browser.inspectionIssue?.needsRuntimeSetup == true {
+                                RuntimeSetupButton(studio: studio, target: "history.inspection.runtime")
+                            }
+                            Button("Réessayer") { studio.loadHistory(focusing: run.id) }
+                                .buttonStyle(StudioButton()).feedbackTarget("history.retry")
+                        }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .id(run.id)
@@ -345,8 +359,8 @@ struct HistoryView: View {
                     .accessibilityLabel("Ouvrir le workflow")
                 Button { studio.showResume(run) } label: { Label("Reprendre", systemImage: "arrow.clockwise") }
                     .buttonStyle(StudioButton(prominent: true)).fixedSize()
-                    .disabled(studio.running || browser.inspection == nil || browser.loading)
                     .feedbackTarget("history.resume")
+                    .disabled(studio.running || browser.inspection == nil || browser.loading)
                     .help("Vérifier les paramètres, puis reprendre cette exécution")
             }
         }

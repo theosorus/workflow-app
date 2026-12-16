@@ -232,7 +232,12 @@ struct RunView: View {
                     Button(action: studio.showWorkflowSettings) { Label("Choisir un modèle", systemImage: "cpu") }
                         .buttonStyle(StudioButton()).feedbackTarget("run.choose-model")
                 }
-                if run.status == "failed" || run.status == "partial" {
+                if run.recovery == .runtime {
+                    RuntimeSetupButton(studio: studio, target: "run.runtime")
+                } else if run.recovery == .settings {
+                    Button("Vérifier le lancement", action: studio.prepareLaunch)
+                        .buttonStyle(StudioButton(prominent: true)).feedbackTarget("run.settings")
+                } else if run.recovery == nil && (run.status == "failed" || run.status == "partial") {
                     Button {
                         if let line = studio.runErrorLine { studio.revealAgentSource(line: line) }
                         else { studio.showTab(.code) }
@@ -242,9 +247,9 @@ struct RunView: View {
                     }
                     .buttonStyle(StudioButton(prominent: studio.runErrorLine != nil)).feedbackTarget("run.script")
                 }
-                if run.id != nil {
-                    Button { studio.loadHistory(focusing: run.id) } label: { Label("Voir dans l’historique", systemImage: "clock") }
-                        .buttonStyle(StudioButton()).feedbackTarget("run.history")
+                if let id = run.journalID {
+                    Button { studio.loadHistory(focusing: id) } label: { Label("Voir dans l’historique", systemImage: "clock") }
+                        .buttonStyle(StudioButton(prominent: run.recovery == .history)).feedbackTarget("run.history")
                 }
             }
         }

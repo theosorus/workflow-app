@@ -65,6 +65,7 @@ final class Studio {
     var graph: WorkflowGraph?
     var graphError: String?
     var graphErrorLine: Int?
+    private(set) var graphNeedsRuntimeSetup = false
     var analyzing = false
     var revision = 0
     var nodeID: String?
@@ -182,7 +183,7 @@ final class Studio {
         area = returnArea == .workflow && selectedFile != nil ? .workflow : .library
     }
 
-    func showConnections(for harness: Harness? = nil, providerID: UUID? = nil) {
+    func showConnections(for harness: Harness? = nil, providerID: UUID? = nil, showRuntime: Bool = false) {
         settingsHarness = harness ?? (inBuilder ? builder.modelChoice.harness : selectedFile?.launch?.harness) ?? .claude
         if settingsHarness == .fake { settingsHarness = .claude }
         if harness != nil {
@@ -194,7 +195,7 @@ final class Studio {
         } else {
             settingsConnection = .automatic
         }
-        settingsShowsRuntime = harness == nil && runtime.pathIssue != nil
+        settingsShowsRuntime = showRuntime || (harness == nil && runtime.pathIssue != nil)
         settingsOpen = true
     }
 
@@ -440,7 +441,7 @@ final class Studio {
                 return "Harnais autorisé pour l’exécution de ce workflow \(harness.rawValue). Modèles autorisés \(rule.models.joined(separator: ", ")). Skills sélectionnables \(names). Serveurs MCP sélectionnables \(servers)."
             }
             builder.send(runtime: runtime, environment: environment, authorization: authorization, context: context, retry: retry)
-        } catch { builder.error = error.localizedDescription }
+        } catch { builder.issue = StudioError(cause: error) }
     }
 
     func applyBuilderDraft(createNew: Bool) {
@@ -732,6 +733,7 @@ final class Studio {
         analyzing = true
         graphError = nil
         graphErrorLine = nil
+        graphNeedsRuntimeSetup = false
         analysisTask = Task {
             do {
                 if !immediate { try await Task.sleep(for: .milliseconds(380)) }
@@ -749,8 +751,10 @@ final class Studio {
             } catch {
                 guard !Task.isCancelled else { return }
                 graph = nil
-                graphError = error.localizedDescription
-                graphErrorLine = (error as? StudioError)?.line
+                let issue = StudioError(cause: error)
+                graphError = issue.message
+                graphErrorLine = issue.line
+                graphNeedsRuntimeSetup = issue.needsRuntimeSetup
                 if pendingLaunch?.path == file.path {
                     pendingLaunch = nil
                     area = .workflow

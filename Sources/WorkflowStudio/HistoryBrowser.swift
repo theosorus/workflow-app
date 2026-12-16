@@ -8,8 +8,10 @@ final class HistoryBrowser {
     private(set) var selection: HistoryRun?
     private(set) var inspection: RunInspection?
     private(set) var receipt: RunReceipt?
-    private(set) var error: String?
-    private(set) var inspectionError: String?
+    private(set) var issue: StudioError?
+    private(set) var inspectionIssue: StudioError?
+    var error: String? { issue?.message }
+    var inspectionError: String? { inspectionIssue?.message }
     private(set) var receiptError: String?
     private(set) var loading = false
     private(set) var inspecting = false
@@ -34,7 +36,7 @@ final class HistoryBrowser {
             inspecting = false
         }
         loading = true
-        error = nil
+        issue = nil
         let count = search ? max(160, 2 * limit) : limit + (more ? 40 : 0)
         historyTask = Task {
             defer { if !Task.isCancelled { loading = false } }
@@ -56,7 +58,7 @@ final class HistoryBrowser {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                self.error = error.localizedDescription
+                issue = StudioError(cause: error)
                 runs = []
                 hasMore = false
                 inspect(nil, runtime: runtime, storage: storage, journal: journal)
@@ -69,7 +71,7 @@ final class HistoryBrowser {
         selection = run
         inspection = nil
         receipt = nil
-        inspectionError = run?.error
+        inspectionIssue = run?.error.map { StudioError($0) }
         receiptError = nil
         inspecting = false
         guard let run, run.error == nil else { return }
@@ -90,7 +92,7 @@ final class HistoryBrowser {
                 inspection = snapshot
                 receipt = saved
             } catch {
-                if !Task.isCancelled { inspectionError = error.localizedDescription }
+                if !Task.isCancelled { inspectionIssue = StudioError(cause: error) }
             }
         }
     }

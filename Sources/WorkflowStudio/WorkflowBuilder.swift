@@ -153,8 +153,10 @@ final class WorkflowBuilder {
         }
     }
     var selectedAnswers: [Int: String] { conversation.unsentAnswers ?? [:] }
-    var error: String?
-    var graphError: String?
+    var issue: StudioError?
+    private(set) var graphIssue: StudioError?
+    var error: String? { issue?.message }
+    var graphError: String? { graphIssue?.message }
     var graph: WorkflowGraph?
     var analyzing = false
     var busy: Bool { requestTask != nil }
@@ -172,7 +174,7 @@ final class WorkflowBuilder {
             if !loaded.conversations.contains(where: { $0.id == loaded.selected }) { loaded.selected = first.id }
             archive = loaded
         } catch {
-            self.error = error.localizedDescription
+            issue = StudioError(cause: error)
         }
     }
 
@@ -213,7 +215,7 @@ final class WorkflowBuilder {
     func select(_ id: UUID, runtime: RuntimeClient) {
         guard !busy, archive.conversations.contains(where: { $0.id == id }) else { return }
         archive.selected = id
-        error = nil
+        issue = nil
         graph = nil
         persist()
         analyze(runtime: runtime)
@@ -257,7 +259,7 @@ final class WorkflowBuilder {
             }
         } else if !canRetry { return }
 
-        error = nil
+        issue = nil
         let conversation = self.conversation
         let request = BuilderRequest(
             messages: conversation.messages.map { .init(role: $0.role, content: $0.requestContent) },
@@ -277,7 +279,6 @@ final class WorkflowBuilder {
                     try await runtime.json(BuilderReply.self, ["builder", "--request", "@\(file.path)"] + arguments, environment: environment)
                 }
                 try Task.checkCancellation()
-                guard reply.version == 1 else { throw StudioError("La réponse du builder demande une mise à jour de l’application.") }
                 let diagnostics = (reply.issues ?? []).map { issue in
                     issue.line.map { "Ligne \($0) · \(issue.message)" } ?? issue.message
                 }
@@ -297,9 +298,9 @@ final class WorkflowBuilder {
                     analyze(runtime: runtime)
                 }
             } catch is CancellationError {
-                self.error = "Réponse interrompue."
+                issue = StudioError("Réponse interrompue.")
             } catch {
-                self.error = error.localizedDescription
+                issue = StudioError(cause: error)
             }
         }
     }
@@ -308,7 +309,7 @@ final class WorkflowBuilder {
 
     func analyze(runtime: RuntimeClient) {
         analysisTask?.cancel()
-        graphError = nil
+        graphIssue = nil
         guard let draft = conversation.draft else { analyzing = false; return }
         let author = conversation.hasProposal ? conversation.proposalAuthor : nil
         analyzing = true
@@ -332,7 +333,7 @@ final class WorkflowBuilder {
             } catch {
                 guard !Task.isCancelled else { return }
                 graph = nil
-                graphError = error.localizedDescription
+                graphIssue = StudioError(cause: error)
                 analyzing = false
             }
         }
@@ -360,7 +361,7 @@ final class WorkflowBuilder {
         do {
             try file.save(archive)
         } catch {
-            self.error = "Impossible d’enregistrer l’historique du builder. \(error.localizedDescription)"
+            issue = StudioError("Impossible d’enregistrer l’historique du builder. \(error.localizedDescription)")
         }
     }
 }

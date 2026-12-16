@@ -256,9 +256,8 @@ struct BuilderView: View {
                         .buttonStyle(StudioButton())
                         .feedbackTarget("builder.retry")
                 }
-                if studio.runtime.pathIssue != nil {
-                    Button("Configurer le moteur") { studio.showConnections() }
-                        .buttonStyle(StudioButton())
+                if builder.issue?.needsRuntimeSetup == true || studio.runtime.pathIssue != nil {
+                    RuntimeSetupButton(studio: studio, target: "builder.runtime")
                 }
             }
         }
@@ -626,6 +625,9 @@ private struct BuilderPreview: View {
                 ScrollView {
                     EmptyPanel(icon: "exclamationmark.circle", title: "Aperçu indisponible",
                                message: builder.graphError ?? "Analyse le script pour afficher le graphe.")
+                    if builder.graphIssue?.needsRuntimeSetup == true {
+                        RuntimeSetupButton(studio: studio, target: "builder.preview.runtime")
+                    }
                     Button("Relancer l’analyse") { builder.analyze(runtime: studio.runtime) }
                         .buttonStyle(StudioButton())
                         .feedbackTarget("builder.analyze")

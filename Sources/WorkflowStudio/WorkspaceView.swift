@@ -38,9 +38,9 @@ struct WorkspaceView: View {
                         Text(tab.rawValue)
                         if tab == .run && studio.visibleRun?.status == "running" {
                             Circle().fill(Palette.mint).frame(width: 6, height: 6)
-                        } else if tab == .code && studio.graphError != nil {
+                        } else if studio.graphError != nil && tab == (studio.graphNeedsRuntimeSetup ? .graph : .code) {
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.amber)
-                                .accessibilityLabel("Erreur de script")
+                                .accessibilityLabel(studio.graphNeedsRuntimeSetup ? "Moteur indisponible" : "Erreur de script")
                         }
                     }
                     .font(.system(size: 13, weight: active ? .semibold : .medium))
@@ -112,9 +112,8 @@ struct WorkspaceView: View {
 
     private var recovery: some View {
         HStack {
-            if studio.runtime.pathIssue != nil {
-                Button("Configurer le moteur") { studio.showConnections() }
-                    .buttonStyle(StudioButton(prominent: true))
+            if studio.graphNeedsRuntimeSetup {
+                RuntimeSetupButton(studio: studio, target: "workflow.runtime")
             } else {
                 Button {
                     if let line = studio.graphErrorLine { studio.revealAgentSource(line: line) }
@@ -132,12 +131,13 @@ struct WorkspaceView: View {
 
     private var code: some View {
         let documentID = studio.documentID
-        let line = studio.graphErrorLine ?? studio.runErrorLine
+        let line = studio.graphError == nil ? studio.runErrorLine : studio.graphErrorLine
         let failure = studio.graphError ?? (studio.runErrorLine != nil ? studio.visibleRun?.error : nil)
         return VStack(spacing: 0) {
             if let error = failure {
                 HStack(spacing: 9) {
-                    Image(systemName: "exclamationmark.triangle").accessibilityLabel("Erreur du script")
+                    Image(systemName: "exclamationmark.triangle")
+                        .accessibilityLabel(studio.graphNeedsRuntimeSetup ? "Moteur indisponible" : "Erreur du script")
                     ViewThatFits(in: .horizontal) {
                         if !error.contains("\n") { Text(error).fixedSize() }
                         ScrollView {
@@ -147,7 +147,9 @@ struct WorkspaceView: View {
                     .font(.system(size: 12, design: .monospaced))
                     .textSelection(.enabled)
                     Spacer(minLength: 0)
-                    if let line {
+                    if studio.graphNeedsRuntimeSetup {
+                        RuntimeSetupButton(studio: studio, target: "script.runtime")
+                    } else if let line {
                         Button("Ligne \(line)") { studio.revealAgentSource(line: line) }
                             .buttonStyle(StudioButton())
                             .feedbackTarget("script.error")

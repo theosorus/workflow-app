@@ -12,6 +12,17 @@ enum ConnectionPane: String, CaseIterable {
     }
 }
 
+struct RuntimeSetupButton: View {
+    let studio: Studio
+    let target: String
+
+    var body: some View {
+        Button("Configurer le moteur") { studio.showConnections(showRuntime: true) }
+            .buttonStyle(StudioButton(prominent: true))
+            .feedbackTarget(target)
+    }
+}
+
 struct RuntimeSheet: View {
     let studio: Studio
     let initialHarness: Harness
