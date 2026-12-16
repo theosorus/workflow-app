@@ -27,7 +27,7 @@ struct StudioView: View {
         .sheet(isPresented: $studio.settingsOpen) {
             RuntimeSheet(studio: studio, initialHarness: studio.settingsHarness)
         }
-        .sheet(isPresented: $studio.runSetup, onDismiss: { studio.resumeRun = nil }) {
+        .sheet(isPresented: $studio.runSetup) {
             if let file = studio.selectedFile {
                 LaunchSheet(studio: studio, file: file, resume: studio.resumeRun)
             }

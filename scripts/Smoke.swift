@@ -140,6 +140,23 @@ struct Smoke {
         studio.inspect(entry)
         try await wait("lecture du journal") { studio.inspection != nil || studio.historyError != nil }
         try check(studio.inspection?.replayEntries.count == 5, studio.historyError ?? "Le journal est incomplet.")
+        studio.edit(saved + "\nconst nonValide = ;")
+        try await wait("erreur avant reprise") { !studio.analyzing }
+        studio.showResume(entry)
+        try check(studio.graphError != nil && studio.area == .workflow && studio.tab == .graph
+                  && !studio.runSetup && studio.resumeRun == nil, "Une reprise survit au rejet du script.")
+        studio.edit(saved)
+        studio.showResume(entry)
+        studio.showLibrary()
+        try await wait("abandon de la reprise") { !studio.analyzing }
+        try check(!studio.runSetup && studio.resumeRun == nil, "Une reprise s’est ouverte après un changement de page.")
+        studio.select(file)
+        studio.showResume(entry)
+        try check(studio.runSetup && studio.resumeRun?.id == entry.id, "La reprise est absente du formulaire.")
+        studio.runSetup = false
+        studio.prepareLaunch()
+        try check(studio.runSetup && studio.resumeRun == nil, "Une reprise annulée a remplacé un nouveau lancement.")
+        studio.runSetup = false
         studio.showResume(entry)
         try studio.launch(options)
         try await wait("reprise de la simulation") { !studio.running }

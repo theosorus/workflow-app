@@ -137,7 +137,9 @@ final class Studio {
     var nodeID: String?
     var nodeNavigation = 0
     var tab: Tab = .graph
-    private(set) var area: Area = .library
+    private(set) var area: Area = .library {
+        didSet { if oldValue != area { pendingLaunch = nil } }
+    }
     private(set) var returnArea: Area = .library
     var inHistory: Bool { area == .history }
     var inBuilder: Bool { area == .builder }
@@ -145,10 +147,16 @@ final class Studio {
     var inspectorOpen = true
     var searchOpen = false
     var notice: String?
-    var runSetup = false
-    private var pendingLaunchPath: String?
+    var runSetup = false {
+        didSet { if !runSetup { resumeRun = nil } }
+    }
+    private struct LaunchRequest {
+        let path: String
+        let resume: HistoryRun?
+    }
+    private var pendingLaunch: LaunchRequest?
     var workflowSettingsOpen = false
-    var resumeRun: HistoryRun?
+    private(set) var resumeRun: HistoryRun?
     var settingsOpen = false
     var history: [HistoryRun] = []
     var historySelection: HistoryRun?
@@ -269,7 +277,8 @@ final class Studio {
             graph = nil
             graphError = nil
             graphErrorLine = nil
-            pendingLaunchPath = nil
+            pendingLaunch = nil
+            runSetup = false
             analyzing = false
             nodeID = nil
             let previousArea = area
@@ -292,7 +301,8 @@ final class Studio {
             nodeID = nil
             graphError = nil
             graphErrorLine = nil
-            pendingLaunchPath = nil
+            pendingLaunch = nil
+            runSetup = false
             tab = .graph
             editorLine = nil
             area = .workflow
@@ -490,10 +500,22 @@ final class Studio {
     }
 
     func prepareLaunch() {
-        guard !running, let file = selectedFile, graphError == nil, applyAgentDrafts() else { return }
+        prepareLaunch(resuming: nil)
+    }
+
+    private func prepareLaunch(resuming run: HistoryRun?) {
+        guard !running, !runSetup, let file = selectedFile else { return }
+        pendingLaunch = nil
+        guard graphError == nil else {
+            area = .workflow
+            tab = .graph
+            return
+        }
+        guard applyAgentDrafts() else { return }
         if analyzing {
-            pendingLaunchPath = file.path
+            pendingLaunch = LaunchRequest(path: file.path, resume: run)
         } else if graph != nil {
+            resumeRun = run
             runSetup = true
         }
     }
@@ -563,6 +585,7 @@ final class Studio {
 
     func edit(_ source: String) {
         guard agentDrafts.isEmpty else { return }
+        pendingLaunch = nil
         self.source = source
         analyze()
     }
@@ -631,8 +654,9 @@ final class Studio {
                 }
                 revision += 1
                 analyzing = false
-                if pendingLaunchPath == file.path {
-                    pendingLaunchPath = nil
+                if let request = pendingLaunch, request.path == file.path {
+                    pendingLaunch = nil
+                    resumeRun = request.resume
                     runSetup = true
                 }
             } catch {
@@ -640,9 +664,9 @@ final class Studio {
                 graph = nil
                 graphError = error.localizedDescription
                 graphErrorLine = (error as? StudioError)?.line
-                if pendingLaunchPath == file.path {
-                    pendingLaunchPath = nil
-                    resumeRun = nil
+                if pendingLaunch?.path == file.path {
+                    pendingLaunch = nil
+                    area = .workflow
                     tab = .graph
                 }
                 analyzing = false
@@ -664,8 +688,7 @@ final class Studio {
             open(file)
         }
         guard selectedFile?.path == setup.path else { return }
-        resumeRun = run
-        prepareLaunch()
+        prepareLaunch(resuming: run)
     }
 
     func canResume(_ run: HistoryRun) -> Bool {
@@ -680,9 +703,13 @@ final class Studio {
         var options = savedOptions
         if simulateOnly && resumeRun == nil { options.harness = .fake }
         if let issue = options.validationIssue(profiles: profiles) { throw issue }
-        if let resumeRun, let recorded = library.previousRuns?[resumeRun.id],
-           (recorded.options.harness == .fake) != (options.harness == .fake) {
-            throw StudioError("La reprise utilise le mode d’origine. Lance un nouveau run pour changer de mode.")
+        if let resumeRun {
+            guard let recorded = library.previousRuns?[resumeRun.id], recorded.path == file.path else {
+                throw StudioError("La reprise doit utiliser le workflow d’origine. Rouvre-le depuis l’historique.")
+            }
+            if (recorded.options.harness == .fake) != (options.harness == .fake) || simulateOnly {
+                throw StudioError("La reprise utilise le mode d’origine. Lance une nouvelle exécution pour changer de mode.")
+            }
         }
         let simulate = resumeRun.map { $0.simulated == true || library.previousRuns?[$0.id]?.simulated == true }
         let arguments = try options.command(for: file.url, journal: journal,
@@ -701,7 +728,6 @@ final class Studio {
         area = .workflow
         tab = .run
         runSetup = false
-        resumeRun = nil
         Task {
             for await record in job.records {
                 switch record {
