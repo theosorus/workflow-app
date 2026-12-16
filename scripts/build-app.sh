@@ -19,7 +19,11 @@ bin="$(swift build --package-path "$project" --scratch-path "$scratch" -c releas
 mkdir -p "$output/Contents/MacOS" "$output/Contents/Resources"
 cp "$bin/WorkflowStudio" "$output/Contents/MacOS/"
 cp "$project/Sources/WorkflowStudio/Resources/"*.js "$output/Contents/Resources/"
-swift "$project/scripts/AppIcon.swift" "$output/Contents/Resources/AppIcon.icns"
+icon_work="$(mktemp -d "$scratch/icon.XXXXXX")"
+trap 'rm -rf -- "$icon_work"' EXIT
+swiftc -parse-as-library "$project/Sources/WorkflowStudio/StudioMark.swift" "$project/scripts/AppIcon.swift" -o "$icon_work/generate"
+"$icon_work/generate" "$icon_work/AppIcon.iconset"
+iconutil -c icns -o "$output/Contents/Resources/AppIcon.icns" "$icon_work/AppIcon.iconset"
 
 cat > "$output/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

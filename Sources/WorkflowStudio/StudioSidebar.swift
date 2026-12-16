@@ -1,26 +1,10 @@
 import SwiftUI
 
-/// A pair of paths meeting at a common output. The silhouette is repeated
-/// on the library illustration and in the application icon.
 struct FlowMark: View {
     var body: some View {
         Canvas { context, size in
-            let scale = min(size.width, size.height) / 32
-            context.scaleBy(x: scale, y: scale)
-            let tile = RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .path(in: CGRect(x: 0, y: 0, width: 32, height: 32))
-            context.fill(tile, with: .linearGradient(Gradient(colors: [Palette.accent, Palette.sky]),
-                                                        startPoint: .zero, endPoint: CGPoint(x: 32, y: 32)))
-            let style = StrokeStyle(lineWidth: 3.1, lineCap: .round, lineJoin: .round)
-            var path = Path()
-            path.move(to: CGPoint(x: 8, y: 9))
-            path.addCurve(to: CGPoint(x: 24, y: 22), control1: CGPoint(x: 18, y: 9), control2: CGPoint(x: 14, y: 22))
-            path.move(to: CGPoint(x: 8, y: 22))
-            path.addCurve(to: CGPoint(x: 24, y: 9), control1: CGPoint(x: 18, y: 22), control2: CGPoint(x: 14, y: 9))
-            context.stroke(path, with: .color(Palette.background), style: style)
-            for p in [CGPoint(x: 8, y: 9), CGPoint(x: 8, y: 22), CGPoint(x: 24, y: 9), CGPoint(x: 24, y: 22)] {
-                context.fill(Path(ellipseIn: CGRect(x: p.x - 2.65, y: p.y - 2.65, width: 5.3, height: 5.3)),
-                             with: .color(Palette.background))
+            context.withCGContext { canvas in
+                StudioMark.paint(in: canvas, square: CGRect(origin: .zero, size: size))
             }
         }
         .accessibilityHidden(true)
