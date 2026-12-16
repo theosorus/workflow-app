@@ -10,9 +10,7 @@ struct WorkspaceView: View {
             switch studio.tab {
             case .graph: graph
             case .code: code
-            case .run: RunView(run: studio.visibleRun, selection: Binding(
-                get: { studio.liveAgentID }, set: { studio.liveAgentID = $0 }
-            ))
+            case .run: RunView(studio: studio)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

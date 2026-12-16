@@ -67,8 +67,12 @@ func verifyExecution(runtime: RuntimeSettings, storage: URL, output: URL, size: 
         }
         // The inline settings view does not have SwiftUI's native sheet dismissal binding.
         studio.workflowSettingsOpen = false
-        let host = FeedbackHost(content: ExecutionSurface(studio: studio), size: size)
-        defer { host.close() }
+        let pasteboard = NSPasteboard.withUniqueName()
+        let host = FeedbackHost(content: ExecutionSurface(studio: studio).environment(\.resultPasteboard, pasteboard.name.rawValue), size: size)
+        defer {
+            host.close()
+            pasteboard.releaseGlobally()
+        }
         try await trace.record("ouvrir-lancement", expecting: "Une simulation ponctuelle est proposée pour le profil Codex", host: host) {
             try await host.click("workflow.launch")
             try await wait("les deux actions de lancement") {
@@ -89,7 +93,11 @@ func verifyExecution(runtime: RuntimeSettings, storage: URL, output: URL, size: 
                 throw StudioError(studio.visibleRun?.error ?? "Les agents, le résultat ou le profil du workflow diffèrent.")
             }
             try await wait("l’action de copie du résultat") { host.isEnabled("run.copy-result") }
-            return "Les quatre appels sont simulés. Bilan et copie disponibles. Le profil Codex reste actif."
+            try await host.click("run.copy-result")
+            try await wait("la copie du bilan dans le presse-papiers privé") {
+                pasteboard.string(forType: .string) == run.result
+            }
+            return "Le résultat des quatre appels simulés est copié. Le profil Codex reste actif."
         }
         guard let runID = studio.visibleRun?.id, let agent = studio.visibleRun?.agents.first else {
             throw StudioError("La simulation n’a pas d’identifiant ou d’agent.")
@@ -99,7 +107,13 @@ func verifyExecution(runtime: RuntimeSettings, storage: URL, output: URL, size: 
             try await wait("l’activité de l’agent") {
                 studio.liveAgentID == agent.id && !host.isEnabled("run.copy-result")
             }
-            return "L’activité de « \(agent.call.label) » est sélectionnée."
+            try await wait("la réponse de l’agent") { host.isEnabled("run.copy-agent") }
+            try await host.click("run.copy-agent")
+            try await wait("la copie de la bonne réponse") {
+                guard let response = studio.liveRun?.agent(agent.id)?.result else { return false }
+                return response != studio.liveRun?.result && pasteboard.string(forType: .string) == response
+            }
+            return "La réponse de « \(agent.call.label) » est affichée et copiée."
         }
         try await trace.record("retour-bilan", expecting: "Le bilan réaffiche le résultat de la simulation", host: host) {
             try await host.click("run.summary")

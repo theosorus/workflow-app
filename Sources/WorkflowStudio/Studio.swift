@@ -727,7 +727,7 @@ final class Studio {
         runJob.stop()
     }
 
-    func loadHistory() {
+    func loadHistory(focusing id: String? = nil) {
         navigate(to: .history)
         loadingHistory = true
         historyError = nil
@@ -735,6 +735,7 @@ final class Studio {
             do {
                 let response = try await runtime.json(RunHistory.self, ["runs", "--journal-dir", journal.path, "--limit", "40"])
                 history = response.runs
+                if let id, let run = history.first(where: { $0.id == id }) { inspect(run) }
             } catch { historyError = error.localizedDescription }
             loadingHistory = false
         }

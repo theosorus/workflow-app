@@ -1,0 +1,151 @@
+import AppKit
+import SwiftUI
+
+struct StatusMark: View {
+    let status: String
+
+    private var style: (text: String, icon: String, color: Color) {
+        switch status {
+        case "running": ("En cours", "waveform", Palette.sky)
+        case "completed", "ok": ("Terminé", "checkmark.circle.fill", Palette.mint)
+        case "cached": ("Réutilisé", "arrow.counterclockwise.circle.fill", Palette.sky)
+        case "aborted": ("Arrêté", "stop.circle", Palette.amber)
+        case "skipped": ("Ignoré", "forward.end.circle", Palette.muted)
+        case "partial": ("Résultat partiel", "exclamationmark.circle", Palette.amber)
+        case "incomplete", "unfinished": ("Incomplet", "clock.badge.exclamationmark", Palette.amber)
+        case "unconfirmed": ("Arrêt non confirmé", "exclamationmark.triangle", Palette.amber)
+        case "corrupt": ("Journal endommagé", "exclamationmark.triangle", Palette.rose)
+        case "unreadable": ("Illisible", "exclamationmark.triangle", Palette.rose)
+        default: ("Échec", "xmark.circle.fill", Palette.rose)
+        }
+    }
+
+    var body: some View {
+        Label(style.text, systemImage: style.icon)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(style.color)
+            .lineLimit(1)
+            .accessibilityElement(children: .combine)
+    }
+}
+
+struct RunNotice: View {
+    let message: String
+    var icon = "exclamationmark.triangle"
+    var tint = Palette.amber
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: icon)
+            Text(message).lineSpacing(2).textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(tint)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12).background(tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
+    }
+}
+
+struct RunMetric: View {
+    let name: String
+    let value: String
+    var icon: String? = nil
+    var tint = Palette.muted
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let icon { Image(systemName: icon).foregroundStyle(tint).accessibilityHidden(true) }
+            Text(name).foregroundStyle(Palette.muted)
+            Text(value).monospacedDigit().fontWeight(.semibold).foregroundStyle(Palette.ink)
+        }
+        .font(.system(size: 12))
+        .accessibilityElement(children: .combine)
+        .fixedSize()
+    }
+}
+
+func runDuration(_ milliseconds: Double) -> String {
+    let ms = max(0, milliseconds)
+    if ms < 1_000 { return "\(Int(ms)) ms" }
+    if ms < 60_000 { return (ms / 1_000).formatted(.number.precision(.fractionLength(1))) + " s" }
+    let seconds = Int(ms / 1_000)
+    if seconds < 3_600 { return "\(seconds / 60) min \(seconds % 60) s" }
+    return "\(seconds / 3_600) h \((seconds % 3_600) / 60) min"
+}
+
+private struct ResultPasteboardKey: EnvironmentKey {
+    static let defaultValue: String? = nil
+}
+
+extension EnvironmentValues {
+    // A dedicated pasteboard lets the interaction tests exercise Copy without touching the user's clipboard.
+    var resultPasteboard: String? {
+        get { self[ResultPasteboardKey.self] }
+        set { self[ResultPasteboardKey.self] = newValue }
+    }
+}
+
+struct ResultCard: View {
+    let title: String
+    let value: String
+    let target: String
+    var accent = Palette.mint
+    @Environment(\.resultPasteboard) private var pasteboard
+    @State private var expanded = false
+    @State private var copied: Bool?
+    private let previewSize = 6_000
+
+    var body: some View {
+        let shortened = !expanded && value.utf8.count > previewSize
+        let preview = shortened ? String(value.prefix(previewSize)) : value
+        let canExpand = expanded || preview.utf8.count < value.utf8.count
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 9) {
+                Image(systemName: "text.alignleft").foregroundStyle(accent).accessibilityHidden(true)
+                Text(title).font(.system(size: 15, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                Button(action: copy) {
+                    Label(copied == true ? "Copié" : "Copier",
+                          systemImage: copied == true ? "checkmark" : "doc.on.doc")
+                }
+                .buttonStyle(StudioButton())
+                .feedbackTarget(target)
+                .accessibilityLabel(copied == true ? "Copié" : "Copier le contenu de « \(title) »")
+                .help("Copier le texte intégral")
+                .disabled(value.isEmpty)
+            }
+            if copied == false {
+                RunNotice(message: "Impossible de copier le texte. Sélectionne-le pour le copier manuellement.")
+            }
+            if value.isEmpty {
+                Text("Le texte renvoyé est vide.").font(.system(size: 13)).foregroundStyle(Palette.muted)
+            } else {
+                MonospaceBlock(text: preview)
+            }
+            if canExpand {
+                Button(expanded ? "Réduire" : "Afficher tout le texte") { expanded.toggle() }
+                    .buttonStyle(StudioButton())
+                    .feedbackTarget(target + ".expand")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(15)
+        .background(Palette.panel, in: RoundedRectangle(cornerRadius: 12))
+        .task(id: copied) {
+            guard copied == true else { return }
+            do {
+                try await Task.sleep(for: .seconds(2))
+                copied = nil
+            } catch {}
+        }
+        .onChange(of: value) { copied = nil; expanded = false }
+    }
+
+    private func copy() {
+        let board = pasteboard.map { NSPasteboard(name: .init($0)) } ?? .general
+        board.clearContents()
+        copied = board.setString(value, forType: .string)
+    }
+}
