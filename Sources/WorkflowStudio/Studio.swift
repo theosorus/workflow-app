@@ -35,6 +35,7 @@ final class Studio {
     }
 
     let storage: URL
+    private let libraryArchive: StudioArchive<Library>
     let builder: WorkflowBuilder
     let modelCatalog = ModelCatalog()
     var profiles = HarnessProfiles()
@@ -102,15 +103,16 @@ final class Studio {
         let custom = ProcessInfo.processInfo.environment["WORKFLOW_STUDIO_HOME"].map { URL(fileURLWithPath: $0) }
         self.storage = storage ?? custom ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Dynamic Workflow", isDirectory: true)
+        libraryArchive = StudioArchive(directory: self.storage, filename: "Library.json")
         builder = WorkflowBuilder(storage: self.storage)
         do { profiles = try HarnessProfiles.load(from: self.storage) }
         catch { notice = error.localizedDescription }
         do {
             try FileManager.default.createDirectory(at: self.storage, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
-            let firstVisit = !FileManager.default.fileExists(atPath: libraryURL.path)
-            if !firstVisit {
-                library = try JSONDecoder().decode(Library.self, from: Data(contentsOf: libraryURL))
+            let saved = try libraryArchive.load()
+            if let saved {
+                library = saved
             } else {
                 let path = self.storage.appendingPathComponent("prise-en-main.js")
                 if !FileManager.default.fileExists(atPath: path.path),
@@ -130,19 +132,15 @@ final class Studio {
                 library.selected = nil
                 open(selectedFile)
             }
-            if firstVisit { showLibrary() }
+            if saved == nil { showLibrary() }
         } catch {
             notice = error.localizedDescription
         }
     }
 
-    private var libraryURL: URL { storage.appendingPathComponent("Library.json") }
-
     private func persist() {
-        do {
-            try JSONEncoder().encode(library).write(to: libraryURL, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: libraryURL.path)
-        } catch { notice = error.localizedDescription }
+        do { try libraryArchive.save(library) }
+        catch { notice = error.localizedDescription }
     }
 
     func showLibrary() {

@@ -13,6 +13,7 @@ struct Smoke {
             try checkUTF16()
             try checkLaunchValidation()
             try checkRunState()
+            try checkArchiveRecovery()
             try await checkWorkflow(runtime)
             print("Flux NDJSON, connexions, catalogue, politiques par workflow, inspecteur, builder, simulation et reprise vérifiés.")
         } catch {
@@ -85,6 +86,36 @@ struct Smoke {
         try check(options.validationIssue(profiles: profiles)?.field == .connection(.codex)
                   && options.validationIssue(profiles: profiles, simulateOnly: true) == nil,
                   "Une connexion absente doit bloquer uniquement le lancement réel.")
+    }
+
+    private static func checkArchiveRecovery() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let recovery = root.appendingPathComponent("Recovery")
+        for name in ["Builder", "Library"] {
+            try Data("{\(name)".utf8).write(to: root.appendingPathComponent(name + ".json"))
+        }
+        let studio = Studio(storage: root)
+        try check(studio.notice != nil && studio.builder.error != nil &&
+                  !FileManager.default.fileExists(atPath: recovery.path),
+                  "Des archives illisibles ont été modifiées dès l’ouverture.")
+        studio.configure(RuntimeSettings())
+        studio.builder.input = "Nouvelle demande après récupération."
+        studio.builder.flushInput()
+        let files = try FileManager.default.contentsOfDirectory(at: recovery, includingPropertiesForKeys: nil)
+        let originals = try files.map { try String(contentsOf: $0, encoding: .utf8) }
+        try check(Set(originals) == ["{Builder", "{Library"],
+                  "Une nouvelle saisie a écrasé une archive sans copie de récupération.")
+        let reopened = Studio(storage: root)
+        try check(reopened.builder.input == studio.builder.input && reopened.notice == nil,
+                  "Le nouveau contenu n’est pas relisible.")
+        let first = BuilderConversation(unsentText: "Brouillon conservé")
+        let archive = WorkflowBuilder.Archive(conversations: [first], selected: UUID())
+        try LocalStorage.write(archive, to: root.appendingPathComponent("Builder.json"))
+        let repaired = WorkflowBuilder(storage: root)
+        try check(repaired.selectedID == first.id && repaired.input == first.unsentText,
+                  "Une sélection manquante masque toute la conversation.")
     }
 
     private static func checkRunState() throws {

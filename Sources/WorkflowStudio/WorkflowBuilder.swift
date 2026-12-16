@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import Observation
 
@@ -128,7 +127,7 @@ struct BuilderConversation: Codable, Identifiable {
     }
 
     static func digest(_ source: String) -> String {
-        SHA256.hash(data: Data(source.utf8)).map { String(format: "%02x", $0) }.joined()
+        LocalStorage.digest(source)
     }
 }
 
@@ -140,7 +139,7 @@ final class WorkflowBuilder {
         var selected: UUID
     }
 
-    private let archiveURL: URL
+    private let file: StudioArchive<Archive>
     private var archive: Archive
     var input: String {
         get { conversation.unsentText ?? "" }
@@ -161,15 +160,15 @@ final class WorkflowBuilder {
     @ObservationIgnored private var persistTask: Task<Void, Never>?
 
     init(storage: URL) {
-        archiveURL = storage.appendingPathComponent("Builder.json")
+        file = StudioArchive(directory: storage, filename: "Builder.json")
         let initial = BuilderConversation()
         archive = Archive(conversations: [initial], selected: initial.id)
-        guard FileManager.default.fileExists(atPath: archiveURL.path) else { return }
         do {
-            let loaded = try JSONDecoder().decode(Archive.self, from: Data(contentsOf: archiveURL))
-            if loaded.conversations.contains(where: { $0.id == loaded.selected }) { archive = loaded }
+            guard var loaded = try file.load(), let first = loaded.conversations.first else { return }
+            if !loaded.conversations.contains(where: { $0.id == loaded.selected }) { loaded.selected = first.id }
+            archive = loaded
         } catch {
-            self.error = "L’historique du builder est illisible. \(error.localizedDescription)"
+            self.error = error.localizedDescription
         }
     }
 
@@ -352,8 +351,7 @@ final class WorkflowBuilder {
         persistTask?.cancel()
         persistTask = nil
         do {
-            try JSONEncoder().encode(archive).write(to: archiveURL, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archiveURL.path)
+            try file.save(archive)
         } catch {
             self.error = "Impossible d’enregistrer l’historique du builder. \(error.localizedDescription)"
         }
