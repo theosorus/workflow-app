@@ -14,6 +14,7 @@ struct Smoke {
             try checkLaunchValidation()
             try checkArguments()
             try checkResultOutline()
+            try checkAgentReport()
             try checkRunState()
             try checkArchiveRecovery()
             try await checkWorkflow(runtime)
@@ -176,6 +177,27 @@ struct Smoke {
         let legacy = #"{"runID":"id","executionID":"e","status":"completed","result":"{}","warnings":[],"permissions":[],"input":0,"output":0}"#
         let receipt = try JSONDecoder().decode(RunReceipt.self, from: Data(legacy.utf8))
         try check(receipt.structuredResult == nil && receipt.result == "{}", "Un ancien bilan n’est plus lisible.")
+    }
+
+    private static func checkAgentReport() throws {
+        let markdown = "# Bilan\n\n1. Première étape\n   - **Point** à revoir\n\n> À confirmer\n\n~~~sh\ndw check exemple.js\n~~~"
+        guard case .report(let report) = ResultPreview(markdown, structured: false),
+              let first = report.blocks.first, case .heading(1) = first.style,
+              let last = report.blocks.last, case .code = last.style else {
+            throw StudioError("Le titre et le code doivent rester distincts dans le bilan.")
+        }
+        try check(report.blocks.contains { $0.marker == "1." && $0.depth == 1 }
+                  && report.blocks.contains { $0.marker == "•" && $0.depth == 2 }
+                  && report.blocks.contains(where: \.quote)
+                  && String(last.contents.characters).contains("dw check exemple.js"),
+                  "Liste imbriquée, citation ou commande manquante dans le rapport.")
+        for raw in ["Texte sans structure", "# Test\n\n[voir](page.html)", "# Test\n\n![capture](image.png)",
+                    "# Test\n\n<table>erreur</table>", "# Test\n\n| état |\n| --- |\n| ok |",
+                    String(repeating: "- ligne\n", count: ResultPreview.rowLimit + 1),
+                    "# Titre\n\n" + String(repeating: "é", count: ResultPreview.byteLimit / 2)] {
+            try check(ResultPreview(raw, structured: false) == nil, "Le rapport doit afficher le texte intégral sans conversion.")
+        }
+        try check(ResultPreview(markdown, structured: true) == nil, "Un JSON incomplet ne doit pas être lu en Markdown.")
     }
 
     private static func checkRunState() throws {

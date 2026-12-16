@@ -15,12 +15,12 @@ struct ResultOutline {
     let rows: [Row]
 
     init?(value: String, structured: Bool) {
-        guard structured, value.utf8.count <= 6_000,
+        guard structured, value.utf8.count <= ResultPreview.byteLimit,
               let root = try? JSONDecoder().decode(JSONValue.self, from: Data(value.utf8)),
               root.isContainer else { return nil }
         var list: [Row] = []
         func append(_ item: JSONValue, key: String, parents: [Int]) -> Bool {
-            guard parents.count < 5, list.count < 80 else { return false }
+            guard parents.count < 5, list.count < ResultPreview.rowLimit else { return false }
             let id = list.count
             func row(_ text: String, group: Bool = false, secondary: Bool = false) {
                 list.append(Row(id: id, parents: parents, key: key, text: text, group: group, secondary: secondary))

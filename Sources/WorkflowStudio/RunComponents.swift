@@ -86,6 +86,26 @@ extension EnvironmentValues {
     }
 }
 
+/// Only offer a formatted view when the complete result fits on screen in a
+/// reasonable number of rows. Copy and export always use the original string.
+enum ResultPreview {
+    static let byteLimit = 6_000
+    static let rowLimit = 80
+
+    case fields(ResultOutline)
+    case report(AgentReport)
+
+    init?(_ value: String, structured: Bool) {
+        if structured {
+            guard let outline = ResultOutline(value: value, structured: true) else { return nil }
+            self = .fields(outline)
+        } else {
+            guard let report = AgentReport(value) else { return nil }
+            self = .report(report)
+        }
+    }
+}
+
 struct ResultCard: View {
     let title: String
     let value: String
@@ -95,13 +115,12 @@ struct ResultCard: View {
     @Environment(\.resultPasteboard) private var pasteboard
     @State private var expanded = false
     @State private var copied: Bool?
-    @State private var showJSON = false
-    @State private var outline: ResultOutline?
-    private let previewSize = 6_000
+    @State private var showSource = false
+    @State private var formatted: ResultPreview?
 
     var body: some View {
-        let shortened = !expanded && value.utf8.count > previewSize
-        let preview = shortened ? String(value.prefix(previewSize)) : value
+        let shortened = !expanded && value.utf8.count > ResultPreview.byteLimit
+        let preview = shortened ? String(value.prefix(ResultPreview.byteLimit)) : value
         let canExpand = expanded || preview.utf8.count < value.utf8.count
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 9) {
@@ -109,12 +128,13 @@ struct ResultCard: View {
                 Text(title).font(.system(size: 15, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
-                if outline != nil {
-                    Button { showJSON.toggle() } label: {
-                        Label(showJSON ? "Lecture" : "JSON", systemImage: showJSON ? "list.bullet" : "curlybraces")
+                if formatted != nil {
+                    Button { showSource.toggle() } label: {
+                        Label(showSource ? "Lecture" : structured ? "JSON" : "Source",
+                              systemImage: showSource ? "list.bullet" : structured ? "curlybraces" : "text.alignleft")
                     }
                     .buttonStyle(StudioButton())
-                    .help(showJSON ? "Lire le résultat par champ" : "Afficher le JSON complet")
+                    .help(showSource ? "Lire le résultat mis en forme" : "Afficher le texte original")
                     .feedbackTarget(target + ".toggle")
                 }
                 Button(action: copy) {
@@ -132,8 +152,14 @@ struct ResultCard: View {
             }
             if value.isEmpty {
                 Text("Le texte renvoyé est vide.").font(.system(size: 13)).foregroundStyle(Palette.muted)
-            } else if let outline, !showJSON {
-                ResultTree(outline: outline, target: target)
+            } else if let formatted, !showSource {
+                switch formatted {
+                case .fields(let outline):
+                    ResultTree(outline: outline, target: target)
+                case .report(let report):
+                    AgentReportView(report: report)
+                        .background { Color.clear.feedbackTarget(target + ".report").accessibilityHidden(true) }
+                }
             } else {
                 MonospaceBlock(text: preview)
                     .feedbackTarget(target + ".text")
@@ -159,10 +185,10 @@ struct ResultCard: View {
     }
 
     private func resetPreview() {
-        outline = ResultOutline(value: value, structured: structured)
+        formatted = ResultPreview(value, structured: structured)
         copied = nil
         expanded = false
-        showJSON = false
+        showSource = false
     }
 
     private func copy() {
