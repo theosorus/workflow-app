@@ -6,21 +6,8 @@ import SwiftUI
 
 @MainActor
 private extension FeedbackHost {
-    func descendant<T: NSView>(_ target: T.Type) -> T? {
-        func find(_ root: NSView) -> T? {
-            if let found = root as? T { return found }
-            return root.subviews.lazy.compactMap(find).first
-        }
-        return find(view)
-    }
-
     func pickCodex() async throws {
-        try await wait("le sélecteur de harnais") { self.descendant(NSSegmentedControl.self) != nil }
-        guard let selector = descendant(NSSegmentedControl.self),
-              let choice = (0..<selector.segmentCount).first(where: { selector.label(forSegment: $0) == "Codex" }),
-              let action = selector.action else { throw StudioError("Segment Codex absent.") }
-        selector.selectedSegment = choice
-        guard selector.sendAction(action, to: selector.target) else { throw StudioError("Le segment Codex n’accepte pas la sélection.") }
+        try await click("builder.model.harness.codex")
         try await wait("les connexions de Codex") { self.isEnabled("connection.codex") }
         try choose("Mon profil Codex", inMenuContaining: "Session locale de Codex")
     }
