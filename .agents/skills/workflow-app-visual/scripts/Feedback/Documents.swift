@@ -85,6 +85,41 @@ func verifyDocuments(runtime: RuntimeSettings, storage: URL, output: URL, size: 
             }
             return "Le nouveau script contient le brouillon. L’original externe est intact."
         }
+        let first = root.appendingPathComponent("synthèse du projet 🌱.mjs")
+        let second = root.appendingPathComponent("analyse.cjs")
+        let alias = root.appendingPathComponent("même fichier.js")
+        try Data(initial.utf8).write(to: first)
+        try Data(changed.utf8).write(to: second)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: first)
+        let count = studio.library.files.count
+        try await trace.record("lot", expecting: "Un lot de fichiers locaux s’ouvre sans créer de doublon ni lancer d’agent", host: host) {
+            guard studio.openScripts([first, alias, second, first]) else { throw StudioError(studio.notice ?? "Lot refusé.") }
+            try await wait("l’analyse du premier fichier du lot") { studio.canLaunch }
+            guard studio.selectedFile?.path == first.resolvingSymlinksInPath().path,
+                  studio.library.files.count == count + 2, studio.liveRun == nil, studio.source == initial else {
+                throw StudioError("Sélection, contenu ou nombre de fichiers incorrect.")
+            }
+            return "Deux fichiers distincts ajoutés, le premier s’ouvre sur son graphe."
+        }
+        try await trace.record("meme-fichier", expecting: "Rouvrir le script courant conserve les brouillons de l’inspecteur", host: host) {
+            guard let id = studio.nodeID else { throw StudioError("Agent absent.") }
+            let prompt = "Brouillon à conserver"
+            studio.changeAgent(id) { $0.prompt = prompt }
+            let identity = studio.documentID
+            guard studio.openScripts([alias]), studio.documentID == identity, studio.agentDrafts[id]?.prompt == prompt,
+                  studio.dirty, studio.library.files.count == count + 2 else { throw StudioError("Le brouillon a disparu.") }
+            return "Le chemin direct et le lien symbolique désignent le même document."
+        }
+        try await trace.record("refus", expecting: "Une adresse distante, un dossier et un fichier illisible restent hors de la bibliothèque", host: host) {
+            let folder = root.appendingPathComponent("répertoire.js", isDirectory: true)
+            let binary = root.appendingPathComponent("illisible.js")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data([0xff, 0x81]).write(to: binary)
+            let batch = ScriptImport([URL(string: "https://example.invalid/site.js")!, folder, binary])
+            guard batch.files.isEmpty, batch.warning != nil, batch.initialDocument == nil,
+                  studio.dirty, studio.library.files.count == count + 2 else { throw StudioError("Un élément invalide a été ajouté.") }
+            return "Les trois entrées sont refusées avant tout changement de document."
+        }
     } catch { trace.recordPreparationError(error) }
     return trace.result(scenario: "workflow.fichiers")
 }

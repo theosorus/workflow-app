@@ -10,6 +10,7 @@ struct WorkflowStudioApp: App {
         Window("Dynamic Workflow", id: "workspace") {
             StudioView(studio: studio)
                 .frame(minWidth: 940, minHeight: 570)
+                .modifier(IncomingScripts(studio: studio))
                 .onAppear { delegate.studio = studio }
         }
         .windowStyle(.hiddenTitleBar)

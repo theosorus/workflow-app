@@ -253,9 +253,9 @@ final class Studio {
         persist()
     }
 
-    private func open(_ file: WorkflowFile) {
+    private func open(_ file: WorkflowFile, loaded: ScriptFile? = nil) {
         do {
-            let document = try ScriptFile(at: file.url)
+            let document = try loaded ?? ScriptFile(at: file.url)
             library.selected = file.id
             documentRevision += 1
             draftReview.reset()
@@ -347,10 +347,35 @@ final class Studio {
 
     func openScript() {
         let panel = NSOpenPanel()
-        panel.title = "Ouvrir un workflow"
-        panel.allowedContentTypes = ["js", "mjs", "cjs"].compactMap { UTType(filenameExtension: $0) }
-        guard panel.runModal() == .OK, let url = panel.url, allowSwitch() else { return }
-        remember(url)
+        panel.title = "Ouvrir des workflows"
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = ScriptImport.extensions.compactMap { UTType(filenameExtension: $0) }
+        if panel.runModal() == .OK { openScripts(panel.urls) }
+    }
+
+    /// Validate before offering to discard a draft. Opening the current file
+    /// a second time must keep the inspector, caret and undo stack intact.
+    @discardableResult
+    func openScripts(_ urls: [URL]) -> Bool {
+        let batch = ScriptImport(urls)
+        guard let first = batch.files.first else {
+            notice = batch.warning
+            return false
+        }
+        let alreadyOpen = first.id == selectedFile?.id
+        guard alreadyOpen || allowSwitch() else { return false }
+        let known = Set(library.files.map(\.id))
+        library.files.append(contentsOf: batch.files.filter { !known.contains($0.id) })
+        if alreadyOpen {
+            refreshDocument()
+            area = .workflow
+            persist()
+        } else {
+            open(first, loaded: batch.initialDocument)
+            refreshDocument()
+        }
+        if notice == nil { notice = batch.warning }
+        return true
     }
 
     func createScript() {

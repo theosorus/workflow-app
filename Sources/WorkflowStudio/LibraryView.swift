@@ -4,6 +4,7 @@ struct LibraryView: View {
     let studio: Studio
     @Binding var query: String
     @State private var showExamples = false
+    @State private var dropping = false
 
     var body: some View {
         GeometryReader { viewport in
@@ -36,6 +37,24 @@ struct LibraryView: View {
                 .frame(maxWidth: 1_080)
                 .padding(compact ? 18 : 32)
                 .frame(maxWidth: .infinity)
+            }
+        }
+        .contentShape(Rectangle())
+        .dropDestination(for: URL.self) { urls, _ in
+            studio.openScripts(urls)
+        } isTargeted: { dropping = $0 }
+        .overlay {
+            if dropping {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16).fill(Palette.background.opacity(0.93))
+                    RoundedRectangle(cornerRadius: 16).strokeBorder(Palette.accent, style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
+                    VStack(spacing: 12) {
+                        Image(systemName: "square.and.arrow.down").font(.system(size: 32)).foregroundStyle(Palette.accent)
+                        Text("Ajouter à la bibliothèque").font(.system(size: 20, weight: .semibold))
+                        Text("Ouvre tes scripts JavaScript à leur emplacement actuel.").foregroundStyle(Palette.muted)
+                    }
+                }
+                .padding(16).allowsHitTesting(false)
             }
         }
         .onChange(of: studio.library.files.isEmpty) { if studio.library.files.isEmpty { query = "" } }

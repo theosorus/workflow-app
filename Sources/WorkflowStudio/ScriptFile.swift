@@ -31,6 +31,9 @@ struct ScriptFile {
     init(at url: URL) throws {
         let bytes: Data
         do {
+            guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                throw ScriptFileIssue.unreadable
+            }
             bytes = try Data(contentsOf: url)
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
             throw ScriptFileIssue.missing

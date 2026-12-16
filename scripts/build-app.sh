@@ -4,7 +4,7 @@ set -euo pipefail
 project="$(cd "$(dirname "$0")/.." && pwd)"
 runtime="$project/../workflow-runtime"
 scratch="$project/.build"
-output="$project/dist/Dynamic Workflow.app"
+output="${WORKFLOW_APP_OUTPUT_DIR:-$project/dist}/Dynamic Workflow.app"
 
 if [[ ! -d "$runtime/node_modules" ]]; then
     npm --prefix "$runtime" ci
@@ -32,6 +32,15 @@ cat > "$output/Contents/Info.plist" <<'PLIST'
     <key>CFBundleIconFile</key><string>AppIcon.icns</string>
     <key>CFBundleIdentifier</key><string>local.dynamic-workflow.studio</string>
     <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key><string>Workflow JavaScript</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key><array><string>com.netscape.javascript-source</string></array>
+        </dict>
+    </array>
     <key>CFBundleShortVersionString</key><string>0.3.0</string>
     <key>CFBundleVersion</key><string>3</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
