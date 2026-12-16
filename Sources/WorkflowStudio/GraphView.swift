@@ -229,6 +229,11 @@ struct WorkflowCanvas: View {
     @State private var pinchStart: ZoomPoint?
     @State private var zoomTarget: ZoomPoint?
     @State private var indexOpen = false
+    private enum Control: Hashable {
+        case index, node(String)
+    }
+    @FocusState private var focusedControl: Control?
+    @AccessibilityFocusState private var accessibleControl: Control?
     @State private var focusRequest = 0
 
     private struct ZoomPoint {
@@ -326,6 +331,11 @@ struct WorkflowCanvas: View {
         .onChange(of: navigation) {
             if let selection { select(selection, reveal: true) }
         }
+        .task {
+            guard navigation > 0, let selection else { return }
+            await Task.yield()
+            if !Task.isCancelled { focus(.node(selection)) }
+        }
     }
 
     private var grid: some View {
@@ -407,8 +417,14 @@ struct WorkflowCanvas: View {
         }
     }
 
+    private func focus(_ control: Control) {
+        focusedControl = control
+        accessibleControl = control
+    }
+
     private func select(_ id: String, reveal: Bool) {
         selection = id
+        if reveal { focus(.node(id)) }
         if reveal || overview {
             overview = false
             if (manualZoom ?? 1) < 0.8 { manualZoom = nil }
@@ -430,11 +446,16 @@ struct WorkflowCanvas: View {
         manualZoom = scale
     }
 
+    private func closeIndex() {
+        indexOpen = false
+        focus(.index)
+    }
+
     private func index(_ layout: GraphLayout, viewport: CGSize) -> some View {
         ZStack(alignment: .bottomLeading) {
-            Color.black.opacity(0.2).onTapGesture { indexOpen = false }.accessibilityHidden(true)
+            Color.black.opacity(0.2).onTapGesture(perform: closeIndex).accessibilityHidden(true)
             GraphIndex(cards: layout.cards.filter { $0.node.line > 0 }, selection: selection,
-                       harness: defaultHarness, source: graph.source, close: { indexOpen = false }) { node in
+                       harness: defaultHarness, source: graph.source, close: closeIndex) { node in
                 indexOpen = false
                 select(node.id, reveal: true)
             }
@@ -466,7 +487,7 @@ struct WorkflowCanvas: View {
         let count = layout.cards.filter { $0.node.kind == .agent }.count
         let title = count > 0 ? "\(count) agent\(count > 1 ? "s" : "")" : "Étapes"
         return HStack(spacing: 4) {
-            Button { indexOpen.toggle() } label: {
+            StudioKeyButton { indexOpen.toggle() } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "list.bullet")
                     if viewport.width > 265 {
@@ -478,7 +499,11 @@ struct WorkflowCanvas: View {
             }
             .buttonStyle(StudioPlainButton(selected: indexOpen))
             .layoutPriority(1)
-            .keyboardShortcut("f", modifiers: [.command, .shift])
+            .background {
+                GraphIndexShortcut { indexOpen = true }.allowsHitTesting(false).accessibilityHidden(true)
+            }
+            .focused($focusedControl, equals: .index)
+            .accessibilityFocused($accessibleControl, equals: .index)
             .help("Retrouver une étape du graphe  ⇧⌘F")
             .accessibilityLabel("Parcourir les étapes du graphe, \(title)")
             .feedbackTarget("graph.index")
@@ -560,12 +585,14 @@ struct WorkflowCanvas: View {
                         let title = node.kind == .agent ? "Agent, \(node.title)" : node.controlTitle
                         let details = node.details(harness: defaultHarness, source: graph.source)
                         let line = node.agent != nil && node.agent?.model == nil ? nil : "Ligne \(node.line)"
-                        Button { select(node.id, reveal: false) } label: {
+                        StudioKeyButton(inTabOrder: selection == node.id) { select(node.id, reveal: false) } label: {
                             GraphCard(node: node, selected: selection == node.id, details: details, compact: card.frame.width < 216)
                                 .frame(width: card.frame.width, height: card.frame.height)
                         }
                         .buttonStyle(.plain)
                         .help([node.controlTitle, details, line].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n"))
+                        .focused($focusedControl, equals: .node(node.id))
+                        .accessibilityFocused($accessibleControl, equals: .node(node.id))
                         .accessibilityLabel(title)
                         .accessibilityValue([details, line].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
                         .accessibilityAddTraits(selection == node.id ? .isSelected : [])
@@ -825,5 +852,26 @@ private struct GraphIndex: View {
         guard let index = items.firstIndex(where: { $0.id == cursor }) else { return .ignored }
         cursor = items[min(items.count - 1, max(0, index + offset))].id
         return .handled
+    }
+}
+
+// SwiftUI takes plain ⌘F for this shortcut as well on some layouts. Match the exact
+// modifier set locally so that ⌘F still reaches the inspector’s native code editor.
+private struct GraphIndexShortcut: NSViewRepresentable {
+    var open: () -> Void
+
+    func makeNSView(context: Context) -> Target { Target() }
+    func updateNSView(_ view: Target, context: Context) { view.open = context.environment.isEnabled ? open : nil }
+
+    final class Target: NSView {
+        var open: (() -> Void)?
+
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            guard let open, event.type == .keyDown,
+                  event.modifierFlags.intersection([.command, .control, .option, .shift]) == [.command, .shift],
+                  event.charactersIgnoringModifiers?.lowercased() == "f" else { return false }
+            if !event.isARepeat { open() }
+            return true
+        }
     }
 }
