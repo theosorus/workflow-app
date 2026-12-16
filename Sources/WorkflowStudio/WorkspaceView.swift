@@ -106,6 +106,9 @@ struct WorkspaceView: View {
                     WorkflowCanvas(graph: graph, selection: Binding(get: { studio.nodeID }, set: studio.selectNode),
                                    defaultHarness: studio.selectedFile?.launch?.harness ?? .fake,
                                    openScript: { studio.showTab(.code) }, navigation: studio.nodeNavigation)
+                        // Leave initial keyboard focus on the graph. Without a focus target,
+                        // AppKit selects the full agent name before the user asks to edit it.
+                        .focusable(true, interactions: .edit)
                         .id(studio.selectedFile?.id)
                     if studio.inspectorOpen, let node = graph.flattened.first(where: { $0.id == studio.nodeID }) {
                         Divider().overlay(Palette.line)
