@@ -226,6 +226,8 @@ struct Smoke {
     }
 
     private static func checkRunState() throws {
+        try check(runDuration(.greatestFiniteMagnitude) == "Inconnue" && runDuration(.nan) == "Inconnue"
+                  && runDuration(-250) == "0 ms", "Une durée indisponible peut bloquer le bilan.")
         var run = LiveRun(workflow: "Démonstration", harness: .fake)
         func consume(_ data: String) throws {
             run.consume(try JSONDecoder().decode(RunEvent.self, from: Data(data.utf8)))
@@ -235,7 +237,7 @@ struct Smoke {
         let second = #""call":{"callId":"a1","slot":"a1","label":"Second","executor":"fake"}"#
         try consume(#"{"version":1,"type":"agent.usage",\#(first),"usage":{"input":3,"output":5}}"#)
         try consume(#"{"version":1,"type":"agent.usage",\#(first),"usage":{"input":4,"output":9}}"#)
-        try consume(#"{"version":1,"type":"agent.end",\#(first),"usage":{"input":5,"output":12},"durationMs":1240,"harness":{"model":"alpha"}}"#)
+        try consume(#"{"version":1,"type":"agent.end","status":"ok",\#(first),"usage":{"input":5,"output":12},"durationMs":1240,"harness":{"model":"alpha"}}"#)
         try consume(#"{"version":1,"type":"agent.cached",\#(second),"source":{"callId":"a0","generation":0},"originalUsage":{"input":200,"output":300},"originalPermissionGaps":[{"kind":"read-only","message":"Limite initiale"}]}"#)
         try check(run.agent("a1")?.gaps == ["Limite initiale"] && run.agent("a0")?.gaps.isEmpty == true &&
                   RunReceipt(run)?.permissions == ["« Second » · appel réutilisé · Limite initiale"],

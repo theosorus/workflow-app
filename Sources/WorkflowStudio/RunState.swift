@@ -26,17 +26,24 @@ struct LiveAgent: Identifiable {
             for gap in event.originalPermissionGaps ?? [] where !gaps.contains(gap.message) {
                 gaps.append(gap.message)
             }
-        case "agent.end": status = event.status ?? "ok"
+        case "agent.end":
+            if let outcome = event.status, outcome == "ok" || outcome == "skipped" {
+                status = outcome
+            } else {
+                status = "unfinished"
+            }
         case "agent.error":
             status = "error"
-            error = event.error?.description
+            error = event.error?.description ?? "Le moteur n’a pas précisé la cause de l’échec."
         case "agent.activity":
             if let line = event.activity?.summary, !line.isEmpty {
                 if activity.count >= 400 { activity.removeFirst() }
                 activity.append(String(line.prefix(16_000)))
             }
         case "permission.gap":
-            if let message = event.message, !gaps.contains(message) { gaps.append(message) }
+            let message = event.message?.trimmed ?? ""
+            let detail = message.isEmpty ? "Le moteur a signalé une limite de permissions sans la décrire." : message
+            if !gaps.contains(detail) { gaps.append(detail) }
         default: break
         }
         if let model = event.harness?.model { actualModel = model }
@@ -145,6 +152,9 @@ struct LiveRun {
             if (event.type.hasPrefix("agent.") || event.type == "permission.gap"), event.call == nil {
                 throw StudioError("Un appel de dw ne précise pas l’agent concerné.")
             }
+            if event.type == "permission.gap", event.message?.trimmed.isEmpty != false {
+                noteIssue("Une limite de permissions n’est pas documentée par le moteur.")
+            }
             consume(event)
             return event
         } catch {
@@ -207,6 +217,9 @@ struct LiveRun {
         let previousInput = agents[index].input
         let previousOutput = agents[index].output
         agents[index].consume(event)
+        if agents[index].status == "unfinished" {
+            noteIssue("Le moteur n’a pas précisé l’état final d’un agent.")
+        }
         if !finalUsage, event.usage != nil {
             input += agents[index].input - previousInput
             output += agents[index].output - previousOutput

@@ -106,7 +106,9 @@ if (command === "run" && simulated && mode === "drop-final") {
     } else {
       if (mode === "bad-line") process.stdout.write('{"activity":\n');
       if (mode === "skip") seq++;
-      if (mode !== "unfinished") emit("agent.end", { call, status: "ok" });
+      if (mode === "unnamed-gap") emit("permission.gap", { call, message: " " });
+      if (mode === "unknown-status") emit("agent.end", { call });
+      else if (mode !== "unfinished") emit("agent.end", { call, status: "ok" });
       if (mode !== "missing-end") emit("run.end", { status: "completed" });
       if (mode === "invalid-final") {
         json({ ...scope, type: "run.result", status: "completed" });

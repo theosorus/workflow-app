@@ -66,6 +66,7 @@ struct RunMetric: View {
 }
 
 func runDuration(_ milliseconds: Double) -> String {
+    guard milliseconds.isFinite, milliseconds / 1_000 < Double(Int.max) else { return "Inconnue" }
     let ms = max(0, milliseconds)
     if ms < 1_000 { return "\(Int(ms)) ms" }
     if ms < 60_000 { return (ms / 1_000).formatted(.number.precision(.fractionLength(1))) + " s" }

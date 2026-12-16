@@ -94,7 +94,8 @@ func verifyRuntimeErrors(runtime: RuntimeSettings, storage: URL, output: URL, si
             ("duplicate", "completed", ""), ("invalid-final", "partial", "incomplet"),
             ("missing-end", "partial", "ne concordent pas"), ("stale-execution", "partial", "ne correspond pas"),
             ("partial", "partial", "Une branche a échoué."), ("conflict", "partial", "contradictoires"),
-            ("unfinished", "partial", "état final"), ("held-pipe", "failed", "sans résultat final"),
+            ("unfinished", "partial", "état final"), ("unknown-status", "partial", "état final"),
+            ("unnamed-gap", "partial", "limite de permissions"), ("held-pipe", "failed", "sans résultat final"),
         ]
         for (index, check) in checks.enumerated() {
             let mode = check.mode
@@ -114,6 +115,12 @@ func verifyRuntimeErrors(runtime: RuntimeSettings, storage: URL, output: URL, si
                           live.executionID != "ancienne-generation" else { throw StudioError("Le journal a changé d’identité.") }
                 case "duplicate":
                     guard live.logs == ["Ligne unique"], live.agents.count == 1 else { throw StudioError("Événement rejoué deux fois.") }
+                case "unknown-status":
+                    guard live.agents.first?.status == "unfinished" else { throw StudioError("État final inventé.") }
+                case "unnamed-gap":
+                    guard live.agents.first?.gaps.first?.contains("sans la décrire") == true else {
+                        throw StudioError("La limite de permissions a disparu.")
+                    }
                 case "stderr":
                     guard live.diagnostics.contains("module de démonstration") else { throw StudioError("Diagnostic de dw perdu.") }
                 case "partial":
@@ -139,7 +146,7 @@ func verifyRuntimeErrors(runtime: RuntimeSettings, storage: URL, output: URL, si
             }
         }
 
-        try await trace.record("23-relance", expecting: "Le vrai dw simule quatre appels, sans résultat tardif du processus précédent", host: host) {
+        try await trace.record("25-relance", expecting: "Le vrai dw simule quatre appels, sans résultat tardif du processus précédent", host: host) {
             let live = try await run("normal")
             try await wait("la sortie tardive du descendant") {
                 FileManager.default.fileExists(atPath: root.appendingPathComponent("late-result").path)
@@ -153,7 +160,7 @@ func verifyRuntimeErrors(runtime: RuntimeSettings, storage: URL, output: URL, si
         }
 
         guard let original = studio.visibleRun, let runID = original.id else { throw StudioError("Journal manquant.") }
-        try await trace.record("24-reprise", expecting: "La reprise du même journal accepte une nouvelle séquence complète", host: host) {
+        try await trace.record("26-reprise", expecting: "La reprise du même journal accepte une nouvelle séquence complète", host: host) {
             try await host.click("run.history")
             try await wait("le journal simulé") { studio.inspection?.runId == runID && host.isEnabled("history.resume") }
             try await host.click("history.resume")
@@ -168,7 +175,7 @@ func verifyRuntimeErrors(runtime: RuntimeSettings, storage: URL, output: URL, si
             return "Quatre appels réutilisés, même résultat, nouvelle exécution."
         }
 
-        try await trace.record("25-historique", expecting: "Une version future de dw runs doit être signalée", host: host) {
+        try await trace.record("27-historique", expecting: "Une version future de dw runs doit être signalée", host: host) {
             try setMode("new-runs")
             try await host.click("run.history")
             try await wait("le refus de l’historique incompatible") { studio.inHistory && !studio.loadingHistory }
@@ -177,8 +184,8 @@ func verifyRuntimeErrors(runtime: RuntimeSettings, storage: URL, output: URL, si
             }
             return error
         }
-        try await checkSettings("25b-historique", target: "history.runtime")
-        try await trace.record("25c-journal", expecting: "Un journal incompatible ne permet pas la reprise", host: host) {
+        try await checkSettings("27b-historique", target: "history.runtime")
+        try await trace.record("27c-journal", expecting: "Un journal incompatible ne permet pas la reprise", host: host) {
             try setMode("new-inspect")
             try await host.click("history.retry")
             try await wait("le refus du journal incompatible") {
@@ -189,8 +196,8 @@ func verifyRuntimeErrors(runtime: RuntimeSettings, storage: URL, output: URL, si
             }
             return error
         }
-        try await checkSettings("25d-journal", target: "history.inspection.runtime")
-        try await trace.record("25e-reessayer", expecting: "Le moteur compatible rouvre le journal relu", host: host) {
+        try await checkSettings("27d-journal", target: "history.inspection.runtime")
+        try await trace.record("27e-reessayer", expecting: "Le moteur compatible rouvre le journal relu", host: host) {
             try setMode("normal")
             try await host.click("history.retry")
             try await wait("le retour du bon journal") {
@@ -200,7 +207,7 @@ func verifyRuntimeErrors(runtime: RuntimeSettings, storage: URL, output: URL, si
         }
         studio.select(example)
         try await wait("le workflow") { !studio.analyzing && host.isEnabled("workflow.iterate") }
-        try await trace.record("25f-bilan-absent", expecting: "Un journal terminé sans résultat final reste signalé dans l’historique", host: host) {
+        try await trace.record("27f-bilan-absent", expecting: "Un journal terminé sans résultat final reste signalé dans l’historique", host: host) {
             let lost = try await run("drop-final")
             guard let id = lost.id, lost.status == "partial", lost.result == nil else {
                 throw StudioError("L’absence du bilan n’a pas été détectée.")
@@ -218,7 +225,7 @@ func verifyRuntimeErrors(runtime: RuntimeSettings, storage: URL, output: URL, si
         }
         studio.select(example)
         try await wait("le retour à l’activité") { !studio.analyzing && host.isEnabled("workflow.iterate") }
-        try await trace.record("26-arret-force", expecting: "Si dw ignore deux demandes, un seul arrêt après le délai de grâce", host: host) {
+        try await trace.record("28-arret-force", expecting: "Si dw ignore deux demandes, un seul arrêt après le délai de grâce", host: host) {
             try setMode("blocked")
             let process = Process()
             process.executableURL = RuntimeClient(settings: settings).nodeLocation
@@ -244,15 +251,15 @@ func verifyRuntimeErrors(runtime: RuntimeSettings, storage: URL, output: URL, si
         }
 
 
-        try await trace.record("27-apercu", expecting: "L’aperçu du Builder indique un moteur incompatible", host: host) {
+        try await trace.record("29-apercu", expecting: "L’aperçu du Builder indique un moteur incompatible", host: host) {
             try setMode("new-graph")
             try await host.click("workflow.iterate")
             try await wait("l’erreur de l’aperçu") { host.isEnabled("builder.preview.runtime") }
             guard let error = studio.builder.graphError, error.contains("42") else { throw StudioError("Diagnostic de version absent.") }
             return error
         }
-        try await checkSettings("27b-apercu", target: "builder.preview.runtime")
-        try await trace.record("28-reponse", expecting: "Une réponse du Builder au format inconnu reste hors de la conversation", host: host) {
+        try await checkSettings("29b-apercu", target: "builder.preview.runtime")
+        try await trace.record("30-reponse", expecting: "Une réponse du Builder au format inconnu reste hors de la conversation", host: host) {
             try setMode("new-builder")
             try await host.click("builder.analyze")
             try await wait("le retour de l’aperçu") { studio.builder.graph != nil && !studio.builder.analyzing }
@@ -264,8 +271,8 @@ func verifyRuntimeErrors(runtime: RuntimeSettings, storage: URL, output: URL, si
             }
             return error
         }
-        try await checkSettings("28b-reponse", target: "builder.runtime")
-        try await trace.record("29-builder", expecting: "Annuler la rédaction puis relancer sans recevoir l’ancienne réponse", host: host) {
+        try await checkSettings("30b-reponse", target: "builder.runtime")
+        try await trace.record("31-builder", expecting: "Annuler la rédaction puis relancer sans recevoir l’ancienne réponse", host: host) {
             try setMode("builder-stop")
             try await host.click("builder.retry")
             try await wait("l’appel du Builder") {
