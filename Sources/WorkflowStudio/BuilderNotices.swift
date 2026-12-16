@@ -1,0 +1,61 @@
+import SwiftUI
+
+/// Keep runtime diagnostics out of the author's prose and transcript. Each
+/// message owns its disclosure so earlier warnings remain available on reopen.
+struct BuilderNotices: View {
+    let message: BuilderMessage
+
+    var body: some View {
+        if let warnings = message.permissionWarnings, !warnings.isEmpty {
+            let title = warnings.count == 1 ? "1 limite de permissions" : "\(warnings.count) limites de permissions"
+            Details(title: title, symbol: "exclamationmark.triangle.fill", tint: Palette.amber,
+                    entries: warnings, target: "builder.permissions.\(message.id)")
+        }
+        if let diagnostics = message.diagnostics, !diagnostics.isEmpty {
+            Details(title: "Diagnostics du Builder", symbol: "info.circle", tint: Palette.muted,
+                    entries: diagnostics, target: "builder.diagnostics.\(message.id)")
+        }
+    }
+
+    private struct Details: View {
+        let title: String
+        let symbol: String
+        let tint: Color
+        let entries: [String]
+        let target: String
+        @State private var expanded = false
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 0) {
+                Button { expanded.toggle() } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: symbol)
+                        Text(title).fontWeight(.medium)
+                        Spacer(minLength: 3)
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .foregroundStyle(tint)
+                    .padding(.horizontal, 10).frame(minHeight: 32)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(StudioPlainButton())
+                .feedbackTarget(target)
+                .accessibilityLabel(title)
+                .accessibilityValue(expanded ? "Déplié" : "Replié")
+                if expanded {
+                    VStack(alignment: .leading, spacing: 9) {
+                        ForEach(Array(entries.enumerated()), id: \.offset) { entry in
+                            Text(entry.element).lineSpacing(2).textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.horizontal, 10).padding(.bottom, 10)
+                    .feedbackTarget(target + ".details")
+                }
+            }
+            .font(.system(size: 12))
+            .background(tint.opacity(0.075), in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+}

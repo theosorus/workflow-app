@@ -306,14 +306,7 @@ struct BuilderView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                if let diagnostics = message.diagnostics, !diagnostics.isEmpty {
-                    DisclosureGroup("Diagnostics du Builder") {
-                        Text(diagnostics.joined(separator: "\n"))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .font(.system(size: 12)).foregroundStyle(Palette.muted)
-                }
+                BuilderNotices(message: message)
             }
         }
     }

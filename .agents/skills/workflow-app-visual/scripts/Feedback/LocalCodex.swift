@@ -108,13 +108,24 @@ enum LocalCodexProof {
             try await wait("la première réponse Codex") { !studio.builder.busy && (studio.builder.error != nil || !studio.builder.questions.isEmpty) }
             guard let message = studio.builder.conversation.messages.last, message.author?.harness == .codex,
                   studio.builder.questions.first?.choices == ["Une checklist", "Un compte rendu"],
-                  message.diagnostics?.count == 2, studio.builder.conversation.draft == nil else {
+                  message.permissionWarnings?.count == 2, message.diagnostics?.isEmpty == true,
+                  message.permissionWarnings?.allSatisfy({ !message.requestContent.contains($0) }) == true,
+                  studio.builder.conversation.draft == nil else {
                 throw StudioError(studio.builder.error ?? "Les choix ou les deux écarts de permissions sont absents.")
             }
             try await wait("les réponses cliquables") { host.isEnabled("builder.answer.0.0") && host.isEnabled("builder.answer.0.1") }
-            return "Codex présente deux réponses et deux diagnostics sans écrire de script."
+            return "Codex présente deux choix et deux limites de permissions sans écrire de script."
+        }
+        guard let message = studio.builder.conversation.messages.last else { throw StudioError("Message du Builder absent.") }
+        let warnings = "builder.permissions.\(message.id)"
+        try await trace.record("04-permissions", expecting: "Un clic sur le bandeau du Builder révèle les limites de permissions", host: host) {
+            try await host.click(warnings)
+            try await wait("les limites du Builder") { host.isEnabled(warnings + ".details") }
+            return "Les deux avertissements sont lisibles séparément de la réponse de Codex."
         }
         try await trace.record("05-choix", expecting: "Le clic produit un workflow et ajoute Codex au seul agent sans harnais", host: host) {
+            try await host.click(warnings)
+            try await wait("le repli des avertissements") { !host.isEnabled(warnings + ".details") }
             try await host.click("builder.answer.0.0")
             try await wait("le deuxième tour du Builder") {
                 !studio.builder.busy && !studio.builder.analyzing && (studio.builder.error != nil || studio.builder.graphError != nil || host.isEnabled("builder.create"))

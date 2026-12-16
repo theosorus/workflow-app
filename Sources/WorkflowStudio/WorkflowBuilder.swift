@@ -41,6 +41,7 @@ struct BuilderMessage: Codable, Identifiable {
     var author: BuilderModel? = nil
     var questions: [BuilderQuestion]? = nil
     var diagnostics: [String]? = nil
+    var permissionWarnings: [String]? = nil
     var displayContent: String? = nil
 
     var requestContent: String {
@@ -282,7 +283,8 @@ final class WorkflowBuilder {
                 }
                 update { active in
                     active.messages.append(BuilderMessage(role: .assistant, content: reply.message, author: author,
-                                                          questions: reply.questions, diagnostics: diagnostics + (reply.warnings ?? [])))
+                                                          questions: reply.questions, diagnostics: diagnostics,
+                                                          permissionWarnings: reply.warnings))
                     if let script = reply.script {
                         active.draft = script
                         active.draftAuthor = author
