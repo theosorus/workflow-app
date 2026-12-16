@@ -12,6 +12,7 @@ struct Smoke {
             try await checkStreaming()
             try checkUTF16()
             try checkLaunchValidation()
+            try checkArguments()
             try checkRunState()
             try checkArchiveRecovery()
             try await checkWorkflow(runtime)
@@ -116,6 +117,40 @@ struct Smoke {
         let repaired = WorkflowBuilder(storage: root)
         try check(repaired.selectedID == first.id && repaired.input == first.unsentText,
                   "Une sélection manquante masque toute la conversation.")
+    }
+
+    private static func checkArguments() throws {
+        let title = WorkflowInput(name: "titrePublic", defaultValue: .text("Exemple"))
+        let count = WorkflowInput(name: "ratio", defaultValue: .number(1))
+        let checked = WorkflowInput(name: "en_détail", defaultValue: .boolean(true))
+        let inputs = [title, count, checked]
+        let raw = #" { "titrePublic" : "notes : \"démo\" 🌿", "ratio": 0.25 } "#
+        var draft = WorkflowArguments(inputs: inputs, json: raw)
+        try check(draft.fields?.count == 2 && draft.value(for: checked) == "true" && title.title == "Titre Public" &&
+                  checked.title == "En détail", "Valeurs par défaut ou titres mal décodés.")
+        draft.toggleMode()
+        draft.toggleMode()
+        try check(draft.json == raw, "Une lecture du formulaire a réécrit les arguments d’origine.")
+        draft.set("false", for: checked)
+        draft.set("1,5", for: count)
+        draft.set("", for: title)
+        let values = try JSONDecoder().decode([String: JSONValue].self, from: Data(draft.json.utf8))
+        try check(values == [title.name: .text(""), checked.name: .boolean(false), count.name: .number(1.5)],
+                  "Une chaîne vide, une virgule décimale ou un booléen a changé de type.")
+        for number in ["", "abc", "Infinity", "NaN", "0x2", "9007199254740993"] {
+            draft.set(number, for: count)
+            try check(draft.issue?.field == .input(count.name), "Nombre ambigu accepté dans le formulaire.")
+        }
+        draft.set(nil, for: count)
+        draft.set(nil, for: checked)
+        draft.set(nil, for: title)
+        try check(draft.issue == nil && draft.json == "{}", "Les valeurs par défaut ne doivent pas être injectées au lancement.")
+        for json in ["[]", "null", "{}", #"{"ratio":null}"#, #"{"ratio":5,}"#, #"{"ratio":2,"ratio":9}"#,
+                     #"{"ratio":true}"#, #"{"ratio":"3"}"#, #"{"ratio":9007199254740993}"#, #"{"autre":"préserver"}"#] {
+            let current = WorkflowArguments(inputs: inputs, json: json)
+            try check(current.json == json && (current.fields != nil) == (json == "{}"),
+                      "Le formulaire ne doit pas réécrire un JSON incompatible.")
+        }
     }
 
     private static func checkRunState() throws {

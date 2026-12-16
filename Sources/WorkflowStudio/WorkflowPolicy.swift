@@ -2,7 +2,7 @@ import Foundation
 
 struct LaunchIssue: LocalizedError {
     enum Field: Hashable {
-        case directory, args, budget, concurrency, timeoutMs, models(Harness), connection(Harness), resources(Harness), script
+        case directory, args, input(String), budget, concurrency, timeoutMs, models(Harness), connection(Harness), resources(Harness), script
     }
 
     let field: Field
@@ -147,20 +147,24 @@ struct LaunchOptions: Codable, Equatable {
     var workingDirectory: String { NSString(string: directory).expandingTildeInPath }
 
     /// Foundation accepts a comma before a closing bracket, unlike dw's JSON.parse.
-    private var hasTrailingComma: Bool {
+    static func validArguments(_ args: String, flatKeyCount: Int? = nil) -> Bool {
+        guard (try? JSONSerialization.jsonObject(with: Data(args.utf8), options: .fragmentsAllowed)) != nil else { return false }
         var quoted = false, escaped = false, comma = false
+        var fields = 0
         for char in args.unicodeScalars {
             if quoted {
                 if escaped { escaped = false }
                 else if char == "\\" { escaped = true }
                 else if char == "\"" { quoted = false }
             } else if !char.properties.isWhitespace {
-                if comma && (char == "]" || char == "}") { return true }
+                if comma && (char == "]" || char == "}") { return false }
+                if char == ":" { fields += 1 }
                 quoted = char == "\""
                 comma = char == ","
             }
         }
-        return false
+        // Repeated keys must not be collapsed when switching to a form.
+        return flatKeyCount.map { $0 == fields } ?? true
     }
 
     private var inputIssue: LaunchIssue? {
@@ -168,8 +172,7 @@ struct LaunchOptions: Codable, Equatable {
         guard FileManager.default.fileExists(atPath: workingDirectory, isDirectory: &isDirectory), isDirectory.boolValue else {
             return LaunchIssue(field: .directory, message: "Choisis un dossier de travail existant.")
         }
-        guard (try? JSONSerialization.jsonObject(with: Data(args.utf8), options: .fragmentsAllowed)) != nil,
-              !hasTrailingComma else {
+        guard Self.validArguments(args) else {
             return LaunchIssue(field: .args, message: "Les arguments doivent être du JSON valide. Utilise {} si tu n’as rien à transmettre.")
         }
         for (field, _, value, message) in limits where !value.trimmed.isEmpty {

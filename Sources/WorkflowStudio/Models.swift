@@ -1,6 +1,6 @@
 import Foundation
 
-enum JSONValue: Codable {
+enum JSONValue: Codable, Equatable {
     case null, boolean(Bool), number(Double), text(String), array([JSONValue]), object([String: JSONValue])
 
     init(from decoder: Decoder) throws {
@@ -78,6 +78,7 @@ struct WorkflowGraph: Decodable {
     let version: Int
     let meta: WorkflowMeta
     let nodes: [GraphNode]
+    let inputs: [WorkflowInput]?
     // Keep the matching UTF-16 source for expressions omitted from the static graph.
     var source: String? = nil
 

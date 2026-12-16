@@ -495,6 +495,9 @@ struct Feedback {
                     runs.append(await verifyLiveWorkflow(runtime: runtime, storage: work, output: output, size: size, action: action))
                 }
             }
+            if enabled("execution") || enabled("arguments") {
+                runs.append(await verifyArguments(runtime: runtime, storage: work, output: output, size: size))
+            }
         }
         if enabled("script") {
             runs.append(await verifyScriptPreview(output: output))
@@ -503,7 +506,7 @@ struct Feedback {
             runs.append(await verifyGraphNavigation(runtime: runtime, storage: work, output: output))
             runs.append(await verifyAgentRouting(runtime: runtime, storage: work, output: output))
         }
-        if enabled("execution") {
+        if enabled("execution") || enabled("arguments") {
             runs.append(await verifyLaunchRecovery(runtime: fixture, storage: work, output: output))
         }
         if enabled("models") {

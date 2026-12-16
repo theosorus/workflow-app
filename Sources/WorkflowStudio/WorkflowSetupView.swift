@@ -8,6 +8,8 @@ struct LaunchSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var options: LaunchOptions
+    @State private var arguments: WorkflowArguments
+    @State private var jsonNavigation = 0
     @State private var pane: Pane
     @State private var selected: Harness
     @State private var issue: LaunchIssue?
@@ -38,6 +40,7 @@ struct LaunchSheet: View {
             ?? file.launch ?? LaunchOptions(directory: file.url.deletingLastPathComponent().path)
         let options = saved.migrated(using: studio.profiles)
         _options = State(initialValue: options)
+        _arguments = State(initialValue: WorkflowArguments(inputs: studio.graph?.inputs, json: options.args))
         let preferred = studio.graph?.flattened.compactMap { $0.agent?.executor.flatMap(Harness.init(rawValue:)) }
             .first(where: { $0 != .fake })
             ?? HarnessProfiles.supported.first(where: { options.rules[$0] != nil })
@@ -64,6 +67,7 @@ struct LaunchSheet: View {
         .background(Palette.panel)
         .sheet(isPresented: $connectionsOpen) { RuntimeSheet(studio: studio, initialHarness: selected) }
         .onChange(of: options) { clearErrors() }
+        .onChange(of: arguments) { clearErrors() }
         .onChange(of: studio.profiles.revision) { clearErrors() }
     }
 
@@ -207,21 +211,7 @@ struct LaunchSheet: View {
                         .feedbackTarget("workflow.setup.browse")
                 }
             }
-            VStack(alignment: .leading, spacing: 7) {
-                HStack {
-                    Text("Arguments JSON").fontWeight(.semibold)
-                    Spacer()
-                    Text("Le script les reçoit dans args.").font(.system(size: 11)).foregroundStyle(Palette.muted)
-                }
-                TextEditor(text: $options.args)
-                    .font(.system(size: 12, design: .monospaced))
-                    .scrollContentBackground(.hidden)
-                    .focused($focus, equals: .args)
-                    .padding(7).frame(height: 72)
-                    .background(fieldBackground(.args))
-                    .accessibilityLabel("Arguments JSON")
-                    .feedbackTarget("workflow.setup.args")
-            }
+            WorkflowArgumentFields(arguments: $arguments, focus: $focus, jsonNavigation: jsonNavigation, fieldBackground: fieldBackground)
             HStack(spacing: 14) {
                 limit("Budget de sortie", field: .budget, placeholder: "Illimité", unit: "jetons", $options.budget)
                 limit("Agents simultanés", field: .concurrency, placeholder: "Auto", unit: "agents", $options.concurrency)
@@ -620,6 +610,9 @@ struct LaunchSheet: View {
         case let .resources(harness):
             selected = harness
             pane = .resources
+        case .args:
+            pane = .run
+            jsonNavigation += 1
         default:
             pane = .run
             Task { @MainActor in
@@ -636,7 +629,9 @@ struct LaunchSheet: View {
 
     private func submit(simulateOnly: Bool = false) {
         clearErrors()
-        if let issue = options.validationIssue(profiles: studio.profiles, simulateOnly: configureOnly || simulateOnly) {
+        var options = self.options
+        options.args = arguments.json
+        if let issue = arguments.issue ?? options.validationIssue(profiles: studio.profiles, simulateOnly: configureOnly || simulateOnly) {
             self.issue = issue
             reveal(issue.field)
             return

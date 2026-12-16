@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
     cat <<'HELP'
-feedback.sh [--suite all|navigation|documents|builder|graph|script|execution|history|models] [--output DOSSIER] [--size LARGEURxHAUTEUR] [-- options SwiftPM]
+feedback.sh [--suite all|navigation|documents|builder|graph|script|arguments|execution|history|models] [--output DOSSIER] [--size LARGEURxHAUTEUR] [-- options SwiftPM]
 Rejoue les parcours de l’app dans une bibliothèque isolée. Écrit un rapport JSON et des PNG.
 Les tailles par défaut sont 940x570 et 1200x780 points.
 HELP
