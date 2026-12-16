@@ -1,0 +1,169 @@
+import SwiftUI
+
+struct WorkspaceView: View {
+    let studio: Studio
+
+    var body: some View {
+        VStack(spacing: 0) {
+            toolbar
+            Divider().overlay(Palette.line)
+            switch studio.tab {
+            case .graph: graph
+            case .code: code
+            case .run: RunView(run: studio.visibleRun, selection: Binding(
+                get: { studio.liveAgentID }, set: { studio.liveAgentID = $0 }
+            ))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 6) {
+            ForEach(Studio.Tab.allCases, id: \.self) { tab in
+                let active = studio.tab == tab
+                Button { studio.showTab(tab) } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: tab.icon)
+                        Text(tab.rawValue)
+                        if tab == .run && studio.visibleRun?.status == "running" {
+                            Circle().fill(Palette.mint).frame(width: 6, height: 6)
+                        } else if tab == .code && studio.graphError != nil {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.amber)
+                                .accessibilityLabel("Erreur de script")
+                        }
+                    }
+                    .font(.system(size: 13, weight: active ? .semibold : .medium))
+                    .padding(.horizontal, 10).frame(height: 32)
+                }
+                .buttonStyle(StudioPlainButton(selected: active))
+                .accessibilityAddTraits(active ? .isSelected : [])
+                .feedbackTarget("workflow.tab.\(tab.rawValue)")
+            }
+            if studio.analyzing {
+                ProgressView().controlSize(.small).padding(.leading, 4).accessibilityLabel("Analyse du script")
+            }
+            Spacer(minLength: 0)
+            Button {
+                studio.showBuilder(usingCurrentScript: true)
+            } label: {
+                Label("Modifier avec le Builder", systemImage: "sparkles")
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .buttonStyle(StudioButton())
+            .feedbackTarget("workflow.iterate")
+            .help("Ouvrir une conversation sur ce script")
+            .disabled(studio.builder.busy || (studio.analyzing && !studio.agentDrafts.isEmpty))
+            if studio.tab == .graph && studio.nodeID != nil && studio.graph != nil {
+                StudioIconButton(icon: "sidebar.right", label: studio.inspectorOpen ? "Masquer l’inspecteur" : "Afficher l’inspecteur",
+                                 selected: studio.inspectorOpen) {
+                    studio.inspectorOpen.toggle()
+                }
+                .feedbackTarget("workflow.inspector")
+                .keyboardShortcut("i", modifiers: [.command, .option])
+            }
+        }
+        .padding(.horizontal, 12).frame(height: 48)
+        .background(Palette.panel)
+    }
+
+    @ViewBuilder
+    private var graph: some View {
+        if let graph = studio.graph {
+            GeometryReader { viewport in
+                HStack(spacing: 0) {
+                    WorkflowCanvas(graph: graph, selection: Binding(get: { studio.nodeID }, set: studio.selectNode))
+                        .id(studio.selectedFile?.id)
+                    if studio.inspectorOpen, let node = graph.flattened.first(where: { $0.id == studio.nodeID }) {
+                        Divider().overlay(Palette.line)
+                        inspector(node)
+                            .frame(width: min(360, max(298, viewport.size.width * 0.31)))
+                    }
+                }
+            }
+        } else if let error = studio.graphError {
+            GeometryReader { viewport in
+                ScrollView {
+                    VStack(spacing: 10) {
+                        EmptyPanel(icon: "exclamationmark.triangle", title: "Graphe indisponible", message: error)
+                        recovery
+                    }
+                    .padding(18)
+                    .frame(maxWidth: .infinity, minHeight: viewport.size.height)
+                }
+            }
+        } else {
+            ProgressView("Analyse du script…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var recovery: some View {
+        HStack {
+            if studio.runtime.location == nil {
+                Button("Configurer le runtime") { studio.showConnections() }
+                    .buttonStyle(StudioButton(prominent: true))
+            } else {
+                Button {
+                    if let line = studio.graphErrorLine { studio.revealAgentSource(line: line) }
+                    else { studio.showTab(.code) }
+                } label: {
+                    Label(studio.graphErrorLine.map { "Corriger à la ligne \($0)" } ?? "Ouvrir le script",
+                          systemImage: "chevron.left.forwardslash.chevron.right")
+                }
+                .buttonStyle(StudioButton(prominent: true))
+                .feedbackTarget("workflow.repair")
+            }
+            Button("Réessayer") { studio.analyze(immediate: true) }.buttonStyle(StudioButton())
+        }
+    }
+
+    private var code: some View {
+        VStack(spacing: 0) {
+            if let error = studio.graphError {
+                HStack(spacing: 9) {
+                    Image(systemName: "exclamationmark.triangle")
+                    ScrollView {
+                        Text(error)
+                            .font(.system(size: 12, design: .monospaced))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                    }
+                    .frame(maxHeight: 52)
+                    if let line = studio.graphErrorLine {
+                        Button("Ligne \(line)") { studio.revealAgentSource(line: line) }
+                            .buttonStyle(StudioButton())
+                    }
+                }
+                .foregroundStyle(Palette.amber)
+                .padding(11).background(Palette.amber.opacity(0.08))
+            }
+            JavaScriptEditor(text: Binding(get: { studio.source }, set: studio.edit), line: studio.editorLine)
+                .id("\(studio.selectedFile?.id ?? "")/\(studio.editorNavigation)")
+                .accessibilityLabel("Script JavaScript")
+        }
+    }
+
+    private func inspector(_ node: GraphNode) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                SectionCaption(text: node.kind == .agent ? "Agent" : "Étape")
+                Spacer(minLength: 0)
+                if studio.agentDrafts.count > 1 {
+                    Menu {
+                        ForEach(studio.graph?.flattened.filter { studio.agentDrafts[$0.id] != nil } ?? []) { item in
+                            Button(item.title) { studio.selectNode(item.id) }
+                        }
+                    } label: { Text("Modifications") }
+                    .menuStyle(.borderlessButton).fixedSize()
+                }
+                StudioIconButton(icon: "xmark", label: "Fermer l’inspecteur") { studio.inspectorOpen = false }
+                    .feedbackTarget("inspector.close")
+            }
+            .padding(.horizontal, 15).frame(height: 41)
+            Divider().overlay(Palette.line)
+            AgentInspector(studio: studio, node: node).id("\(node.id)/\(studio.revision)")
+        }
+        .background(Palette.sidebar)
+    }
+}

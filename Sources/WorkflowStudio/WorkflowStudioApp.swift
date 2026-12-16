@@ -16,15 +16,37 @@ struct WorkflowStudioApp: App {
         .defaultSize(width: 1200, height: 770)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("Nouveau workflow avec le Builder") { studio.newBuilder() }.keyboardShortcut("n")
-                Button("Nouveau script vide…") { studio.createScript() }.keyboardShortcut("n", modifiers: [.command, .shift])
+                Button("Nouveau workflow avec le Builder") { studio.newBuilder() }.keyboardShortcut("n").disabled(studio.builder.busy)
+                Button("Écrire un script…") { studio.createScript() }.keyboardShortcut("n", modifiers: [.command, .shift])
                 Button("Ouvrir un script…") { studio.openScript() }.keyboardShortcut("o")
-                Button("Ouvrir le builder") { studio.showBuilder() }.keyboardShortcut("b", modifiers: [.command, .shift])
+                Button("Ouvrir le Builder") { studio.showBuilder() }.keyboardShortcut("b", modifiers: [.command, .shift])
                 Divider()
                 Button("Enregistrer") { studio.save() }.keyboardShortcut("s").disabled(!studio.dirty)
             }
             CommandGroup(replacing: .appSettings) {
-                Button("Connexions…") { studio.settingsOpen = true }.keyboardShortcut(",")
+                Button("Connexions…") { studio.showConnections() }.keyboardShortcut(",")
+            }
+            CommandMenu("Workflow") {
+                Button("Rechercher…") { studio.searchOpen = true }.keyboardShortcut("k")
+                Button("Bibliothèque") { studio.showLibrary() }.keyboardShortcut("l", modifiers: [.command, .shift])
+                Button("Historique") { studio.loadHistory() }.keyboardShortcut("h", modifiers: [.command, .shift])
+                Divider()
+                Group {
+                    Button("Graphe") { studio.showTab(.graph) }.keyboardShortcut("1")
+                    Button("Script") { studio.showTab(.code) }.keyboardShortcut("2")
+                    Button("Activité") { studio.showTab(.run) }.keyboardShortcut("3")
+                    Button("Réglages du workflow") { studio.showWorkflowSettings() }
+                    Button("Modifier avec le Builder") { studio.showBuilder(usingCurrentScript: true) }
+                        .disabled(studio.builder.busy)
+                    Button("Préparer le lancement…") { studio.prepareLaunch() }
+                        .keyboardShortcut("r").disabled(studio.running || studio.graph == nil || studio.analyzing)
+                }
+                .disabled(studio.area != .workflow)
+                if studio.running {
+                    Divider()
+                    Button("Afficher l’exécution en cours") { studio.showActiveRun() }
+                    Button("Arrêter l’exécution") { studio.stop() }.disabled(studio.stopping)
+                }
             }
         }
     }

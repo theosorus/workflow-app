@@ -89,6 +89,10 @@ struct LiveRun {
 @MainActor
 @Observable
 final class Studio {
+    enum Area: String {
+        case library = "Bibliothèque", workflow = "Workflow", builder = "Builder", history = "Historique"
+    }
+
     enum Tab: String, CaseIterable {
         case graph = "Graphe", code = "Script", run = "Activité"
         var icon: String {
@@ -132,8 +136,13 @@ final class Studio {
     var revision = 0
     var nodeID: String?
     var tab: Tab = .graph
-    var inHistory = false
-    var inBuilder = false
+    private(set) var area: Area = .library
+    private(set) var returnArea: Area = .library
+    var inHistory: Bool { area == .history }
+    var inBuilder: Bool { area == .builder }
+    var sidebarExpanded: Bool?
+    var inspectorOpen = true
+    var searchOpen = false
     var notice: String?
     var runSetup = false
     private var pendingLaunchPath: String?
@@ -168,7 +177,8 @@ final class Studio {
         do {
             try FileManager.default.createDirectory(at: self.storage, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
-            if FileManager.default.fileExists(atPath: libraryURL.path) {
+            let firstVisit = !FileManager.default.fileExists(atPath: libraryURL.path)
+            if !firstVisit {
                 library = try JSONDecoder().decode(Library.self, from: Data(contentsOf: libraryURL))
             } else {
                 let path = self.storage.appendingPathComponent("prise-en-main.js")
@@ -184,7 +194,12 @@ final class Studio {
                 }
             }
             migrateLaunchSettings()
-            if let selectedFile { open(selectedFile) }
+            if let selectedFile {
+                // Only mark a document as active once its contents have loaded.
+                library.selected = nil
+                open(selectedFile)
+            }
+            if firstVisit { showLibrary() }
         } catch {
             notice = error.localizedDescription
         }
@@ -199,10 +214,35 @@ final class Studio {
         } catch { notice = error.localizedDescription }
     }
 
+    func showLibrary() {
+        area = .library
+    }
+
+    private func navigate(to area: Area) {
+        if self.area == .workflow || self.area == .library { returnArea = self.area }
+        self.area = area
+    }
+
+    func goBack() {
+        area = returnArea == .workflow && selectedFile != nil ? .workflow : .library
+    }
+
+    func showConnections(for harness: Harness? = nil) {
+        settingsHarness = harness ?? (inBuilder ? builder.modelChoice.harness : selectedFile?.launch?.harness) ?? .claude
+        if settingsHarness == .fake { settingsHarness = .claude }
+        settingsOpen = true
+    }
+
+    var settingsHarness: Harness = .claude
+
+    func selectNode(_ id: String?) {
+        nodeID = id
+        if id != nil { inspectorOpen = true }
+    }
+
     func select(_ file: WorkflowFile) {
         if selectedFile?.id == file.id {
-            inHistory = false
-            inBuilder = false
+            area = .workflow
             return
         }
         guard allowSwitch() else { return }
@@ -226,7 +266,10 @@ final class Studio {
             pendingLaunchPath = nil
             analyzing = false
             nodeID = nil
+            let previousArea = area
             if let replacement = library.files.first { open(replacement) }
+            if previousArea != .workflow { area = previousArea }
+            if selectedFile == nil && area == .workflow { showLibrary() }
         }
         persist()
     }
@@ -246,8 +289,7 @@ final class Studio {
             pendingLaunchPath = nil
             tab = .graph
             editorLine = nil
-            inHistory = false
-            inBuilder = false
+            area = .workflow
             persist()
             analyze(immediate: true)
         } catch { notice = error.localizedDescription }
@@ -294,8 +336,7 @@ final class Studio {
             }
         }
         if builder.graph == nil && !builder.analyzing { builder.analyze(runtime: runtime) }
-        inHistory = false
-        inBuilder = true
+        navigate(to: .builder)
     }
 
     func newBuilder() {
@@ -354,7 +395,7 @@ final class Studio {
                 notice = "Le script d’origine a changé. Enregistre la proposition comme nouveau workflow."
                 return
             }
-            inBuilder = false
+            area = .workflow
             tab = .graph
             edit(source)
             rememberBuilderLaunch(conversation.proposalAuthor, graph: builder.graph, for: file)
@@ -468,8 +509,7 @@ final class Studio {
             open(file)
         }
         guard selectedFile?.path == file.path else { return }
-        inHistory = false
-        inBuilder = false
+        area = .workflow
         tab = .run
     }
 
@@ -652,8 +692,7 @@ final class Studio {
         liveRun = LiveRun(workflow: graph?.meta.name ?? file.title, harness: options.harness, budget: Int(options.budget))
         liveAgentID = nil
         stopping = false
-        inHistory = false
-        inBuilder = false
+        area = .workflow
         tab = .run
         runSetup = false
         resumeRun = nil
@@ -710,8 +749,7 @@ final class Studio {
     }
 
     func loadHistory() {
-        inHistory = true
-        inBuilder = false
+        navigate(to: .history)
         loadingHistory = true
         historyError = nil
         Task {
