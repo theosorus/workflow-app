@@ -39,6 +39,13 @@ enum JSONValue: Codable {
     }
 }
 
+// A workflow may deliberately return null. A missing result means it returned no value.
+extension KeyedDecodingContainer {
+    func decodeIfPresent(_ type: JSONValue.Type, forKey key: Key) throws -> JSONValue? {
+        contains(key) ? try decode(type, forKey: key) : nil
+    }
+}
+
 struct Failure: Decodable {
     let error: RuntimeError?
 }
@@ -50,6 +57,7 @@ struct RuntimeError: Decodable {
         let message: String
     }
 
+    let code: String?
     let message: String
     let issues: [Issue]?
 
@@ -151,6 +159,17 @@ struct AgentCall: Decodable {
 }
 
 struct RunEvent: Decodable {
+    struct Journal: Decodable { let generation: Int }
+    struct Source: Decodable {
+        let generation: Int
+        let callId: String
+    }
+    struct Rerun: Decodable {
+        let reason: String
+        let effectsUncertain: Bool?
+    }
+    struct HarnessInfo: Decodable { let model: String? }
+
     struct Activity: Decodable {
         let kind: String
         let text: String?
@@ -173,6 +192,14 @@ struct RunEvent: Decodable {
     let type: String
     let simulated: Bool?
     let runId: String?
+    let executionId: String?
+    let journal: Journal?
+    let ts: Double?
+    let durationMs: Double?
+    let source: Source?
+    let rerun: Rerun?
+    let harness: HarnessInfo?
+    let attempts: Int?
     let call: AgentCall?
     let usage: RunUsage?
     let status: String?
@@ -201,18 +228,33 @@ struct HistoryRun: Decodable, Identifiable {
     let simulated: Bool?
     let updatedAt: Double
     let error: String?
+    let started: Int?
+    let reused: Int?
+    let generation: Int?
+    let unfinishedWriters: Int?
+    let incompleteTail: Bool?
 
     var id: String { runId }
     var date: Date { Date(timeIntervalSince1970: updatedAt / 1_000) }
 }
 
 struct RunInspection: Decodable {
+    struct Generation: Decodable {
+        let generation: Int
+        let executionId: String?
+        let started: Int
+        let reused: Int
+        let status: String?
+        let unconfirmed: Bool?
+    }
+
     struct Entry: Decodable, Identifiable {
         let callId: String
         let generation: Int
         let label: String
         let slot: String
         let executor: String
+        let requestedExecutor: String?
         let status: String
         let usage: RunUsage?
         let value: JSONValue?
@@ -222,6 +264,7 @@ struct RunInspection: Decodable {
 
     let runId: String
     let incompleteTail: Bool
+    let generations: [Generation]
     let replayEntries: [Entry]
 }
 

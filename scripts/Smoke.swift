@@ -12,6 +12,7 @@ struct Smoke {
             try await checkStreaming()
             try checkUTF16()
             try checkLaunchValidation()
+            try checkRunState()
             try await checkWorkflow(runtime)
             print("Flux NDJSON, connexions, catalogue, politiques par workflow, inspecteur, builder, simulation et reprise vérifiés.")
         } catch {
@@ -86,6 +87,36 @@ struct Smoke {
                   "Une connexion absente doit bloquer uniquement le lancement réel.")
     }
 
+    private static func checkRunState() throws {
+        var run = LiveRun(workflow: "Démonstration", harness: .fake)
+        func consume(_ data: String) throws {
+            run.consume(try JSONDecoder().decode(RunEvent.self, from: Data(data.utf8)))
+        }
+        try consume(#"{"version":1,"type":"run.start","runId":"wf_a","executionId":"new","journal":{"generation":1}}"#)
+        let first = #""call":{"callId":"a0","slot":"a0","label":"Premier","executor":"fake"}"#
+        let second = #""call":{"callId":"a1","slot":"a1","label":"Second","executor":"fake"}"#
+        try consume(#"{"version":1,"type":"agent.usage",\#(first),"usage":{"input":3,"output":5}}"#)
+        try consume(#"{"version":1,"type":"agent.usage",\#(first),"usage":{"input":4,"output":9}}"#)
+        try consume(#"{"version":1,"type":"agent.end",\#(first),"usage":{"input":5,"output":12},"durationMs":1240,"harness":{"model":"alpha"}}"#)
+        try consume(#"{"version":1,"type":"agent.cached",\#(second),"source":{"callId":"a0","generation":0},"originalUsage":{"input":200,"output":300}}"#)
+        try check(run.output == 12 && run.input == 5 && run.reused == 1 && run.agents.first?.actualModel == "alpha",
+                  "Le coût cumulé ou le coût d’un résultat en cache est compté deux fois.")
+        let raw = """
+        {"runId":"wf_a","incompleteTail":false,"generations":[{"generation":1,"started":1,"reused":1,"executionId":"new"}],
+        "replayEntries":[
+          {"generation":0,"callId":"a0","label":"Second","slot":"a1","executor":"fake","status":"ok","value":"ancien"},
+          {"generation":1,"callId":"a0","label":"Premier","slot":"a0","executor":"fake","status":"ok","value":"nouveau"}]}
+        """
+        let outdated = raw.replacingOccurrences(of: "\"new\"", with: "\"previous\"")
+        run.attachResults(try JSONDecoder().decode(RunInspection.self, from: Data(outdated.utf8)))
+        try check(run.agents.allSatisfy { $0.result == nil }, "Le résultat d’une autre exécution se superpose au bilan.")
+        run.attachResults(try JSONDecoder().decode(RunInspection.self, from: Data(raw.utf8)))
+        try check(run.agent("a0")?.result == "nouveau" && run.agent("a1")?.result == "ancien",
+                  "Confusion de résultats entre deux générations avec le même identifiant d’appel.")
+        try consume(#"{"version":1,"type":"run.result","status":"completed","result":null}"#)
+        try check(run.result == "null" && run.status == "completed", "Un résultat nul a été confondu avec une valeur absente.")
+    }
+
     private static func checkWorkflow(_ cli: URL) async throws {
         let storage = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: storage) }
@@ -123,6 +154,11 @@ struct Smoke {
         try check(!studio.dirty, "Le script est resté modifié après le lancement.")
         try check(studio.liveRun?.status == "completed", studio.liveRun?.error ?? "La simulation a échoué.")
         try check(studio.liveRun?.agents.count == 5, "Le nombre d’agents exécutés est incorrect.")
+        studio.liveAgentID = studio.liveRun?.agents.first?.id
+        try await wait("réponse de l’agent simulé") { !studio.loadingLiveResults }
+        let responses = studio.liveRun?.agents.compactMap(\.result) ?? []
+        try check(responses.count == 5 && studio.liveRun?.durationMs != nil,
+                  studio.liveResultsError ?? "Les réponses des cinq agents n’ont pas été chargées.")
         let simulatedCall = studio.liveRun?.agents.first { $0.call.label == "Relire 🌿" }?.call
         try check(simulatedCall?.executor == "fake" && simulatedCall?.requestedExecutor == "claude-code"
                   && simulatedCall?.model == "haiku-fixture", "La simulation a perdu le harnais ou le modèle demandé.")
@@ -162,6 +198,10 @@ struct Smoke {
         try await wait("reprise de la simulation") { !studio.running }
         try check(studio.liveRun?.id == entry.id, "La reprise a démarré un nouveau run.")
         try check(studio.liveRun?.agents.allSatisfy { $0.status == "cached" } == true, "La reprise n’a pas réutilisé ses appels.")
+        studio.liveAgentID = studio.liveRun?.agents.last?.id
+        try await wait("réponses en cache") { !studio.loadingLiveResults }
+        try check(studio.liveRun?.agents.compactMap(\.result) == responses,
+                  studio.liveResultsError ?? "Les réponses changent entre le premier tour et la reprise.")
         try await checkBuilder(studio)
         try await checkCreation(runtime: cli, directory: storage.appendingPathComponent("creation", isDirectory: true))
         try await checkCodexCreation(runtime: cli, directory: storage.appendingPathComponent("codex", isDirectory: true))

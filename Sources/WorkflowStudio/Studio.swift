@@ -3,89 +3,6 @@ import Foundation
 import Observation
 import UniformTypeIdentifiers
 
-struct LiveAgent: Identifiable {
-    let call: AgentCall
-    var status = "running"
-    var output = 0
-    var activity: [String] = []
-    var gaps: [String] = []
-    var id: String { call.callId }
-}
-
-struct LiveRun {
-    let workflow: String
-    let harness: Harness
-    var id: String?
-    var agents: [LiveAgent] = []
-    var phase: String?
-    var status = "running"
-    var budget: Int?
-    var output = 0
-    var finalUsage = false
-    var result: String?
-    var error: String?
-    var diagnostics = ""
-    var warnings: [String] = []
-    var logs: [String] = []
-
-    mutating func consume(_ event: RunEvent) {
-        if let runId = event.runId { id = runId }
-        switch event.type {
-        case "run.start": budget = event.budget
-        case "phase": phase = event.title
-        case "log":
-            if let message = event.message {
-                if logs.count >= 400 { logs.removeFirst() }
-                logs.append(message)
-            }
-        case "run.end":
-            if let usage = event.usage {
-                output = usage.output
-                finalUsage = true
-            }
-        case "run.result":
-            status = event.status ?? "failed"
-            result = event.result?.formatted
-            error = event.error?.description
-            warnings = (event.issues ?? []).compactMap { $0.error?.description }
-            if event.exitCode != 0 && status == "completed" { status = "partial" }
-            if let usage = event.usage {
-                output = usage.output
-                finalUsage = true
-            }
-        default: break
-        }
-
-        guard let call = event.call else { return }
-        let index: Int
-        if let existing = agents.firstIndex(where: { $0.id == call.callId }) {
-            index = existing
-        } else {
-            index = agents.endIndex
-            agents.append(LiveAgent(call: call))
-        }
-        switch event.type {
-        case "agent.cached": agents[index].status = "cached"
-        case "agent.end": agents[index].status = event.status ?? "ok"
-        case "agent.error":
-            agents[index].status = "error"
-            if let error = event.error { agents[index].activity.append(error.description) }
-        case "agent.activity":
-            if let activity = event.activity?.summary, !activity.isEmpty {
-                if agents[index].activity.count >= 400 { agents[index].activity.removeFirst() }
-                agents[index].activity.append(String(activity.prefix(16_000)))
-            }
-        case "permission.gap":
-            if let message = event.message { agents[index].gaps.append(message) }
-        default: break
-        }
-        if let usage = event.usage {
-            agents[index].output = usage.output
-            if !finalUsage { output = agents.reduce(0) { $0 + $1.output } }
-        }
-    }
-}
-
 @MainActor
 @Observable
 final class Studio {
@@ -166,7 +83,11 @@ final class Studio {
     var liveRun: LiveRun?
     var liveRunPath: String?
     var visibleRun: LiveRun? { liveRunPath == selectedFile?.path ? liveRun : nil }
-    var liveAgentID: String?
+    var liveAgentID: String? {
+        didSet { if liveAgentID != oldValue { readLiveResultsIfNeeded() } }
+    }
+    private(set) var loadingLiveResults = false
+    private(set) var liveResultsError: String?
     var editorLine: Int?
     var editorNavigation = 0
     var stopping = false
@@ -174,6 +95,7 @@ final class Studio {
 
     @ObservationIgnored private var analysisTask: Task<Void, Never>?
     @ObservationIgnored private var inspectionTask: Task<Void, Never>?
+    @ObservationIgnored private var liveResultsTask: Task<Void, Never>?
     private var runJob: RuntimeJob?
 
     init(storage: URL? = nil) {
@@ -720,6 +642,9 @@ final class Studio {
         try verifyDisk(file)
         let job = try runtime.start(arguments, environment: environment)
         if resumeRun == nil { storeLaunch(savedOptions, for: file) }
+        liveResultsTask?.cancel()
+        loadingLiveResults = false
+        liveResultsError = nil
         runJob = job
         liveRunPath = file.path
         liveRun = LiveRun(workflow: graph?.meta.name ?? file.title, harness: options.harness, budget: Int(options.budget))
@@ -734,6 +659,10 @@ final class Studio {
                 case let .line(line):
                     if let event = try? JSONDecoder().decode(RunEvent.self, from: line), event.version == 1 {
                         liveRun?.consume(event)
+                        if let call = event.call, call.callId == liveAgentID,
+                           event.type == "agent.end" || event.type == "agent.cached" {
+                            readLiveResultsIfNeeded()
+                        }
                         if event.type == "run.start", let id = event.runId {
                             if library.previousRuns == nil { library.previousRuns = [:] }
                             library.previousRuns?[id] = RunSetup(path: file.path, options: options, simulated: event.simulated)
@@ -742,15 +671,33 @@ final class Studio {
                     }
                 case let .diagnostics(message): liveRun?.diagnostics = message
                 case let .exit(status):
-                    if liveRun?.status == "running" {
-                        liveRun?.status = stopping ? "aborted" : "failed"
-                        if !stopping { liveRun?.error = "Le runtime s’est arrêté avant le résultat final (code \(status))." }
-                    }
+                    liveRun?.finish(exitCode: status, stopping: stopping)
                 }
             }
             stopping = false
             runJob = nil
+            readLiveResultsIfNeeded()
             if inHistory { loadHistory() }
+        }
+    }
+
+    func readLiveResultsIfNeeded() {
+        guard let run = liveRun, let id = run.id, let executionID = run.executionID,
+              let agent = run.agent(liveAgentID), agent.result == nil,
+              agent.status == "ok" || agent.status == "cached" else { return }
+        liveResultsTask?.cancel()
+        loadingLiveResults = true
+        liveResultsError = nil
+        liveResultsTask = Task {
+            defer { if !Task.isCancelled { loadingLiveResults = false } }
+            do {
+                let snapshot = try await runtime.inspection(of: id, journal: journal)
+                try Task.checkCancellation()
+                guard liveRun?.executionID == executionID else { return }
+                liveRun?.attachResults(snapshot)
+            } catch {
+                if !Task.isCancelled { liveResultsError = error.localizedDescription }
+            }
         }
     }
 
@@ -801,7 +748,7 @@ final class Studio {
         guard run.error == nil else { return }
         inspectionTask = Task {
             do {
-                let snapshot = try await runtime.json(RunInspection.self, ["inspect", run.runId, "--journal-dir", journal.path, "--results"])
+                let snapshot = try await runtime.inspection(of: run.runId, journal: journal)
                 try Task.checkCancellation()
                 inspection = snapshot
             } catch {
