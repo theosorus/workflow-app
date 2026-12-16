@@ -6,14 +6,74 @@ struct HistoryResults: View {
     let snapshot: RunInspection
     @State private var expandedCalls: Set<String> = []
     @State private var lastExpanded: String?
+    @State private var showingCalls = false
+    @State private var callQuery = ""
 
     private var receipt: RunReceipt? { studio.historyBrowser.receipt }
     private var latest: RunInspection.Generation? { snapshot.generations.last }
 
+    // Keep small runs on one page. A long result must not bury the list of agents.
+    private var sections: Bool {
+        guard !snapshot.replayEntries.isEmpty else { return false }
+        if snapshot.replayEntries.count > 8 { return true }
+        guard let result = receipt?.result else { return false }
+        return result.utf8.count > 700 || result.split(separator: "\n", maxSplits: 8).count > 8
+    }
+
     var body: some View {
-        ScrollViewReader { proxy in
-            results.onChange(of: lastExpanded) {
-                if let id = lastExpanded { proxy.scrollTo(id) }
+        VStack(spacing: 0) {
+            if sections {
+                HStack(spacing: 6) {
+                    sectionButton("Bilan", calls: false)
+                    sectionButton("Appels · \(snapshot.replayEntries.count)", calls: true)
+                    Spacer(minLength: 8)
+                    if showingCalls && snapshot.replayEntries.count > 1 {
+                        SearchField(text: $callQuery, placeholder: "Rechercher un appel")
+                            .frame(maxWidth: 245)
+                            .feedbackTarget("history.calls.search")
+                    }
+                }
+                .padding(.horizontal, 16).frame(height: 52)
+                Divider().overlay(Palette.line)
+            }
+            ScrollViewReader { proxy in
+                results.id(showingCalls ? callQuery : nil)
+                    .onChange(of: lastExpanded) {
+                        if let id = lastExpanded { proxy.scrollTo(id) }
+                    }
+            }
+        }
+    }
+
+    private func sectionButton(_ title: String, calls: Bool) -> some View {
+        let selected = showingCalls == calls
+        return Button { showingCalls = calls } label: {
+            Text(title).font(.system(size: 13, weight: .semibold))
+                .padding(.horizontal, 13).frame(height: 32)
+        }
+        .buttonStyle(StudioPlainButton(selected: selected))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .feedbackTarget(calls ? "history.calls" : "history.overview")
+    }
+
+    private var calls: some View {
+        let query = callQuery.trimmed
+        let rows = query.isEmpty ? snapshot.replayEntries : snapshot.replayEntries.filter { entry in
+            entry.label.localizedStandardContains(query) || entry.slot.localizedStandardContains(query)
+                || (Harness(rawValue: entry.executor)?.title ?? entry.executor).localizedStandardContains(query)
+        }
+        return Group {
+            HStack {
+                SectionCaption(text: "Appels du journal")
+                Text(rows.count.formatted()).font(.system(size: 11)).foregroundStyle(Palette.muted)
+                Spacer()
+            }
+            if rows.isEmpty {
+                Text(query.isEmpty ? "Aucun appel d’agent enregistré." : "Aucun appel ne correspond à cette recherche.")
+                    .font(.system(size: 13)).foregroundStyle(Palette.muted)
+                    .feedbackTarget("history.calls.empty")
+            } else {
+                ForEach(rows) { entry in call(entry).id(entry.id) }
             }
         }
     }
@@ -21,46 +81,41 @@ struct HistoryResults: View {
     private var results: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 15) {
-                overview
-                warnings
-                if let result = receipt?.result {
-                    ResultCard(title: "Résultat du workflow", value: result, target: "history.copy-result")
-                } else if studio.displayedStatus(for: run) == "completed" {
-                    Text(receipt == nil ? "Aucun bilan local pour cette exécution. Les réponses disponibles figurent dans le journal."
-                                         : "Le script s’est terminé sans renvoyer de valeur.")
-                        .font(.system(size: 12)).foregroundStyle(Palette.muted).lineSpacing(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                HStack {
-                    SectionCaption(text: "Appels du journal")
-                    Text(snapshot.replayEntries.count.formatted()).font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(Palette.muted)
-                    Spacer()
-                }
-                .padding(.top, 5)
-                if snapshot.replayEntries.isEmpty {
-                    Text("Aucun appel d’agent enregistré.").font(.system(size: 13)).foregroundStyle(Palette.muted)
-                } else {
-                    ForEach(snapshot.replayEntries) { entry in call(entry).id(entry.id) }
-                }
-                if snapshot.generations.count > 1 {
-                    DisclosureGroup("Exécution initiale et reprises") {
-                        VStack(spacing: 10) {
-                            ForEach(snapshot.generations.reversed(), id: \.generation) { item in
-                                HStack {
-                                    Text(generationName(item.generation)).fontWeight(.semibold)
-                                    Text("\(item.started) \(item.started == 1 ? "lancé" : "lancés") · \(item.reused) \(item.reused == 1 ? "réutilisé" : "réutilisés")")
-                                        .foregroundStyle(Palette.muted)
-                                    Spacer()
-                                    StatusMark(status: item.unconfirmed == true ? "unconfirmed" : item.status ?? "incomplete")
-                                }
-                            }
-                        }.padding(.top, 11)
+                if !showingCalls {
+                    overview
+                    warnings
+                    if let result = receipt?.result {
+                        ResultCard(title: "Résultat du workflow", value: result, target: "history.copy-result")
+                    } else if studio.displayedStatus(for: run) == "completed" {
+                        Text(receipt == nil ? "Aucun bilan local pour cette exécution. Les réponses disponibles figurent dans le journal."
+                                             : "Le script s’est terminé sans renvoyer de valeur.")
+                            .font(.system(size: 12)).foregroundStyle(Palette.muted).lineSpacing(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .font(.system(size: 12)).padding(12)
-                    .background(Palette.panel, in: RoundedRectangle(cornerRadius: 10))
                 }
-                reference
+                if !sections || showingCalls { calls }
+                if !showingCalls {
+                    if snapshot.generations.count > 1 {
+                        DisclosureGroup("Exécution initiale et reprises") {
+                            VStack(spacing: 10) {
+                                ForEach(snapshot.generations.reversed(), id: \.generation) { item in
+                                    HStack {
+                                        Text(generationName(item.generation)).fontWeight(.semibold)
+                                        Text("\(item.started) \(item.started == 1 ? "lancé" : "lancés") · \(item.reused) \(item.reused == 1 ? "réutilisé" : "réutilisés")")
+                                            .foregroundStyle(Palette.muted)
+                                        Spacer()
+                                        StatusMark(status: item.unconfirmed == true ? "unconfirmed" : item.status ?? "incomplete")
+                                    }
+                                }
+                            }.padding(.top, 11)
+                                .feedbackTarget("history.generations.details")
+                        }
+                        .font(.system(size: 12)).padding(12)
+                        .background(Palette.panel, in: RoundedRectangle(cornerRadius: 10))
+                        .feedbackTarget("history.generations")
+                    }
+                    reference
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(18)
         }
@@ -209,13 +264,6 @@ struct HistoryResults: View {
             Divider().overlay(Palette.line)
             Text([run.id, run.date.formatted(date: .long, time: .standard)].joined(separator: " · "))
                 .font(.system(size: 11)).foregroundStyle(Palette.muted).textSelection(.enabled)
-            if let file = studio.file(for: run), studio.canResume(run) {
-                Button { studio.select(file) } label: {
-                    Label("Ouvrir le workflow", systemImage: "arrow.up.right")
-                }
-                .buttonStyle(StudioButton()).feedbackTarget("history.open")
-                .help(file.path)
-            }
         }
     }
 }

@@ -19,26 +19,41 @@ final class HistoryBrowser {
     @ObservationIgnored private var inspectionTask: Task<Void, Never>?
     @ObservationIgnored private var limit = 40
 
-    func load(runtime: RuntimeClient, storage: URL, journal: URL, focusing id: String?, retain: Bool, more: Bool) {
+    /// dw returns the most recent prefix. Grow it geometrically for searches so
+    /// the same 40 journals are not decoded again for every page.
+    func extendSearch(runtime: RuntimeClient, storage: URL, journal: URL) {
+        guard hasMore, !loading else { return }
+        load(runtime: runtime, storage: storage, journal: journal, focusing: nil, retain: true, more: true, search: true)
+    }
+
+    func load(runtime: RuntimeClient, storage: URL, journal: URL, focusing id: String?, retain: Bool,
+              more: Bool, search: Bool = false) {
         historyTask?.cancel()
-        inspectionTask?.cancel()
-        inspecting = false
+        if !more {
+            inspectionTask?.cancel()
+            inspecting = false
+        }
         loading = true
         error = nil
-        let count = limit + (more ? 40 : 0)
+        let count = search ? max(160, 2 * limit) : limit + (more ? 40 : 0)
         historyTask = Task {
             defer { if !Task.isCancelled { loading = false } }
             do {
                 let result = try await runtime.json(RunHistory.self,
                     ["runs", "--journal-dir", journal.path, "--limit", String(count + 1)])
                 try Task.checkCancellation()
-                limit = count
+                limit = max(40, min(count, result.runs.count))
                 hasMore = result.runs.count > count
                 runs = Array(result.runs.prefix(count))
                 // The user can select another result while the CLI is refreshing.
                 let preferred = id ?? (retain ? selection?.id : nil)
                 let selected = runs.first { $0.id == preferred } ?? runs.first
-                inspect(selected, runtime: runtime, storage: storage, journal: journal)
+                if more, let selected, selected.id == selection?.id, selected.updatedAt == selection?.updatedAt,
+                   inspection != nil || inspecting || inspectionError != nil {
+                    selection = selected
+                } else {
+                    inspect(selected, runtime: runtime, storage: storage, journal: journal)
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 self.error = error.localizedDescription
