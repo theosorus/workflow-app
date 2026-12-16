@@ -72,6 +72,8 @@ final class FeedbackHost {
         window.close()
     }
 
+    var controlIDs: [String] { Array(frames.controls.keys) }
+
     func isEnabled(_ identifier: String) -> Bool {
         (try? control(identifier).isEnabled) == true
     }
@@ -475,6 +477,9 @@ struct Feedback {
             }
             if enabled("library") {
                 runs.append(await verifyLibrary(runtime: runtime, storage: work, output: output, size: size))
+            }
+            if enabled("accessibility") {
+                runs.append(await verifyAccessibility(runtime: fixture, storage: work, output: output, size: size))
             }
             if enabled("navigation") {
                 runs.append(await verifyNavigation(runtime: fixture, storage: work, output: output, size: size))
