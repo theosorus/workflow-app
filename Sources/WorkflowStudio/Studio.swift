@@ -26,12 +26,15 @@ final class Studio {
         var selected: String?
         var settings: RuntimeSettings
         var previousRuns: [String: RunSetup]? = nil
+        var keepReceipts: Bool? = nil
     }
 
     struct RunSetup: Codable {
         let path: String
         let options: LaunchOptions
         var simulated: Bool? = nil
+        var generation: Int? = nil
+        var partial: Bool? = nil
     }
 
     let storage: URL
@@ -76,11 +79,16 @@ final class Studio {
     var workflowSettingsOpen = false
     private(set) var resumeRun: HistoryRun?
     var settingsOpen = false
-    var history: [HistoryRun] = []
-    var historySelection: HistoryRun?
-    var inspection: RunInspection?
-    var historyError: String?
-    var loadingHistory = false
+    let historyBrowser = HistoryBrowser()
+    var history: [HistoryRun] { historyBrowser.runs }
+    var historySelection: HistoryRun? { historyBrowser.selection }
+    var inspection: RunInspection? { historyBrowser.inspection }
+    var historyError: String? { historyBrowser.error ?? historyBrowser.inspectionError }
+    var loadingHistory: Bool { historyBrowser.loading }
+    var keepReceipts: Bool {
+        get { library.keepReceipts ?? true }
+        set { library.keepReceipts = newValue; persist() }
+    }
     var liveRun: LiveRun?
     var liveRunPath: String?
     var visibleRun: LiveRun? { liveRunPath == selectedFile?.path ? liveRun : nil }
@@ -95,7 +103,6 @@ final class Studio {
     var running: Bool { runJob != nil }
 
     @ObservationIgnored private var analysisTask: Task<Void, Never>?
-    @ObservationIgnored private var inspectionTask: Task<Void, Never>?
     @ObservationIgnored private var liveResultsTask: Task<Void, Never>?
     private var runJob: RuntimeJob?
 
@@ -604,19 +611,32 @@ final class Studio {
     }
 
     func showResume(_ run: HistoryRun) {
-        guard !running, let setup = library.previousRuns?[run.id],
-              let file = library.files.first(where: { $0.path == setup.path }) else { return }
+        guard !running, run.error == nil, let file = file(for: run) else { return }
         if selectedFile?.path != file.path {
             guard allowSwitch() else { return }
             open(file)
         }
-        guard selectedFile?.path == setup.path else { return }
+        guard selectedFile?.path == file.path else { return }
         prepareLaunch(resuming: run)
     }
 
+    func file(for run: HistoryRun) -> WorkflowFile? {
+        guard let path = library.previousRuns?[run.id]?.path else { return nil }
+        return library.files.first { $0.path == path }
+    }
+
     func canResume(_ run: HistoryRun) -> Bool {
-        guard let path = library.previousRuns?[run.id]?.path else { return false }
-        return library.files.contains { $0.path == path }
+        guard run.error == nil, let file = file(for: run) else { return false }
+        return FileManager.default.isReadableFile(atPath: file.path)
+    }
+
+    func displayedStatus(for run: HistoryRun) -> String {
+        if running, liveRun?.id == run.id { return "running" }
+        if run.status == "completed", let saved = library.previousRuns?[run.id],
+           saved.generation == run.generation, saved.partial == true {
+            return "partial"
+        }
+        return run.status
     }
 
     func launch(_ configuration: LaunchOptions, acknowledgeUnconfirmed: Bool = false, simulateOnly: Bool = false) throws {
@@ -666,13 +686,24 @@ final class Studio {
                         }
                         if event.type == "run.start", let id = event.runId {
                             if library.previousRuns == nil { library.previousRuns = [:] }
-                            library.previousRuns?[id] = RunSetup(path: file.path, options: options, simulated: event.simulated)
+                            library.previousRuns?[id] = RunSetup(path: file.path, options: options, simulated: event.simulated,
+                                                                 generation: event.journal?.generation)
                             persist()
                         }
                     }
                 case let .diagnostics(message): liveRun?.diagnostics = message
                 case let .exit(status):
                     liveRun?.finish(exitCode: status, stopping: stopping)
+                }
+            }
+            if let run = liveRun, let receipt = RunReceipt(run) {
+                if run.status == "partial" {
+                    library.previousRuns?[receipt.runID]?.partial = true
+                    persist()
+                }
+                if keepReceipts {
+                    do { try await receipt.save(in: storage) }
+                    catch { liveRun?.warnings.append("Bilan local non enregistré. \(error.localizedDescription)") }
                 }
             }
             stopping = false
@@ -715,7 +746,8 @@ final class Studio {
             library.files[index].launch = files[index].launch?.migrated(using: profiles)
         }
         library.previousRuns = runs?.mapValues {
-            RunSetup(path: $0.path, options: $0.options.migrated(using: profiles), simulated: $0.simulated)
+            RunSetup(path: $0.path, options: $0.options.migrated(using: profiles), simulated: $0.simulated,
+                     generation: $0.generation, partial: $0.partial)
         }
         let filesChanged = zip(files, library.files).contains { $0.0.launch != $0.1.launch }
         let runsChanged = runs?.contains { library.previousRuns?[$0.key]?.options != $0.value.options } ?? false
@@ -728,34 +760,14 @@ final class Studio {
         runJob.stop()
     }
 
-    func loadHistory(focusing id: String? = nil) {
+    func loadHistory(focusing id: String? = nil, more: Bool = false) {
+        let target = id ?? (inHistory ? nil : liveRun?.id)
+        let retain = inHistory
         navigate(to: .history)
-        loadingHistory = true
-        historyError = nil
-        Task {
-            do {
-                let response = try await runtime.json(RunHistory.self, ["runs", "--journal-dir", journal.path, "--limit", "40"])
-                history = response.runs
-                if let id, let run = history.first(where: { $0.id == id }) { inspect(run) }
-            } catch { historyError = error.localizedDescription }
-            loadingHistory = false
-        }
+        historyBrowser.load(runtime: runtime, storage: storage, journal: journal, focusing: target, retain: retain, more: more)
     }
 
     func inspect(_ run: HistoryRun) {
-        inspectionTask?.cancel()
-        historySelection = run
-        inspection = nil
-        historyError = run.error
-        guard run.error == nil else { return }
-        inspectionTask = Task {
-            do {
-                let snapshot = try await runtime.inspection(of: run.runId, journal: journal)
-                try Task.checkCancellation()
-                inspection = snapshot
-            } catch {
-                if !Task.isCancelled { historyError = error.localizedDescription }
-            }
-        }
+        historyBrowser.inspect(run, runtime: runtime, storage: storage, journal: journal)
     }
 }

@@ -207,6 +207,22 @@ struct Smoke {
         studio.inspect(entry)
         try await wait("lecture du journal") { studio.inspection != nil || studio.historyError != nil }
         try check(studio.inspection?.replayEntries.count == 5, studio.historyError ?? "Le journal est incomplet.")
+        try check(studio.historyBrowser.receipt?.result == studio.liveRun?.result
+                  && studio.historyBrowser.receipt?.executionID == studio.liveRun?.executionID,
+                  "Le bilan local ne correspond pas à la simulation.")
+        let initialReceipt = studio.historyBrowser.receipt
+        let reopened = Studio(storage: storage)
+        reopened.loadHistory()
+        try await wait("ouverture automatique de la dernière exécution") {
+            !reopened.loadingHistory && !reopened.historyBrowser.inspecting
+        }
+        try check(reopened.historySelection?.id == entry.id && reopened.historyBrowser.receipt?.result == studio.liveRun?.result,
+                  reopened.historyError ?? "Le résultat final manque après redémarrage.")
+        let stored = try FileManager.default.contentsOfDirectory(at: storage.appendingPathComponent("Results"),
+                                                                includingPropertiesForKeys: nil)
+        guard let summary = stored.first else { throw StudioError("Bilan local absent du dossier Results.") }
+        let permissions = try FileManager.default.attributesOfItem(atPath: summary.path)[.posixPermissions] as? NSNumber
+        try check(stored.count == 1 && permissions?.intValue == 0o600, "La copie locale du bilan doit rester privée.")
         studio.edit(saved + "\nconst nonValide = ;")
         try await wait("erreur avant reprise") { !studio.analyzing }
         studio.showResume(entry)
@@ -233,6 +249,31 @@ struct Smoke {
         try await wait("réponses en cache") { !studio.loadingLiveResults }
         try check(studio.liveRun?.agents.compactMap(\.result) == responses,
                   studio.liveResultsError ?? "Les réponses changent entre le premier tour et la reprise.")
+        studio.loadHistory()
+        try await wait("bilan de la reprise") { !studio.loadingHistory && !studio.historyBrowser.inspecting }
+        guard let snapshot = studio.inspection else { throw StudioError("Reprise sans journal.") }
+        try check(studio.historyBrowser.receipt?.executionID == studio.liveRun?.executionID
+                  && studio.historyBrowser.receipt?.executionID != initialReceipt?.executionID,
+                  "La reprise présente encore le bilan d’origine.")
+        try await initialReceipt?.save(in: storage)
+        let outdated = try await RunReceipt.read(for: snapshot, in: storage)
+        try check(outdated == nil, "Une exécution plus récente a été confondue avec une ancienne.")
+        try await studio.historyBrowser.receipt?.save(in: storage)
+        studio.keepReceipts = false
+        try studio.launch(options)
+        try await wait("exécution sans copie locale") { !studio.running }
+        studio.loadHistory()
+        try await wait("inspection sans bilan enregistré") { !studio.loadingHistory && !studio.historyBrowser.inspecting }
+        try check(studio.historyBrowser.receipt == nil && studio.inspection?.replayEntries.count == 5,
+                  "Désactiver les bilans locaux doit préserver la consultation des appels.")
+        studio.keepReceipts = true
+        studio.inspect(entry)
+        guard let latest = studio.history.first else { throw StudioError("Exécution la plus récente introuvable.") }
+        studio.inspect(latest)
+        try await wait("sélection rapide d’une autre exécution") { !studio.historyBrowser.inspecting }
+        try check(studio.inspection?.runId == latest.id && latest.id != entry.id,
+                  "La lecture la plus lente a remplacé la sélection demandée.")
+        studio.select(file)
         try await checkBuilder(studio)
         try await checkCreation(runtime: cli, directory: storage.appendingPathComponent("creation", isDirectory: true))
         try await checkCodexCreation(runtime: cli, directory: storage.appendingPathComponent("codex", isDirectory: true))
