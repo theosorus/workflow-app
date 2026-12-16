@@ -769,7 +769,7 @@ struct BuilderModelChooser: View {
                 Spacer()
                 Button("Connexions…") {
                     dismiss()
-                    studio.settingsOpen = true
+                    studio.showConnections(for: harness)
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.accent)

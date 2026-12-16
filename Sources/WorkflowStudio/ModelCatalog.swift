@@ -55,18 +55,11 @@ final class ModelCatalog {
         guard key.harness != .fake, requests[key] == nil, reload || entries[key] == nil else { return }
         entries[key] = .loading
         requests[key] = Task {
-            defer { requests[key] = nil }
+            // A cancelled request must not unregister a newer lookup for the same key.
+            defer { if !Task.isCancelled { requests[key] = nil } }
             do {
-                let environment = try profiles.runtimeEnvironment(for: [key.harness: WorkflowHarness(providerID: key.providerID)],
-                                                                    connectionsOnly: true)
-                let response = try await runtime.json(Payload.self, ["models", "--executor", key.harness.rawValue],
-                                                      environment: environment)
+                let unique = try await Self.fetch(key, runtime: runtime, profiles: profiles)
                 try Task.checkCancellation()
-                guard response.version == 1, response.executor == key.harness.rawValue else {
-                    throw StudioError("Le catalogue de modèles demande une version compatible de dw.")
-                }
-                var seen: Set<String> = []
-                let unique = response.models.filter { !$0.id.isEmpty && seen.insert($0.id).inserted }
                 entries[key] = .loaded(unique)
             } catch {
                 guard !Task.isCancelled else { return }
@@ -75,9 +68,24 @@ final class ModelCatalog {
         }
     }
 
+    /// Explicit tests can inspect unsaved drafts without populating a workflow’s shared cache.
+    static func fetch(_ key: Key, runtime: RuntimeClient, profiles: HarnessProfiles) async throws -> [CatalogModel] {
+        try Task.checkCancellation()
+        let environment = try profiles.runtimeEnvironment(for: [key.harness: WorkflowHarness(providerID: key.providerID)],
+                                                            connectionsOnly: true)
+        let response = try await runtime.json(Payload.self, ["models", "--executor", key.harness.rawValue],
+                                              environment: environment)
+        try Task.checkCancellation()
+        guard response.version == 1, response.executor == key.harness.rawValue else {
+            throw StudioError("Le catalogue de modèles demande une version compatible de dw.")
+        }
+        var seen: Set<String> = []
+        return response.models.filter { !$0.id.isEmpty && seen.insert($0.id).inserted }
+    }
+
     func clear() {
         for task in requests.values { task.cancel() }
         entries.removeAll()
-        // Keep cancelled tasks registered until their subprocesses have closed.
+        requests.removeAll()
     }
 }

@@ -162,7 +162,7 @@ func verifyExecution(runtime: RuntimeSettings, storage: URL, output: URL, size: 
 }
 
 @MainActor
-private extension FeedbackHost {
+extension FeedbackHost {
     func pressReturn(_ modifiers: NSEvent.ModifierFlags = []) throws {
         guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
                                            timestamp: ProcessInfo.processInfo.systemUptime,

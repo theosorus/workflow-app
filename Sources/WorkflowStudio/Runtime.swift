@@ -13,6 +13,32 @@ struct StudioError: LocalizedError {
 struct RuntimeSettings: Codable, Hashable {
     var cli = ""
     var node = ""
+
+    var normalized: Self {
+        Self(cli: cli.trimmed, node: node.trimmed)
+    }
+}
+
+enum RuntimePathIssue: LocalizedError {
+    case missingCLI, notExecutable, missingNode
+
+    var title: String {
+        switch self {
+        case .missingCLI: "dw introuvable"
+        case .notExecutable: "dw non exécutable"
+        case .missingNode: "Node.js introuvable"
+        }
+    }
+
+    var suggestion: String {
+        switch self {
+        case .missingCLI: "Choisis le fichier dw ou dist/cli.js dans le dossier du runtime."
+        case .notExecutable: "Choisis un fichier exécutable ou le script dist/cli.js."
+        case .missingNode: "Choisis l’exécutable node ou rétablis la détection automatique."
+        }
+    }
+
+    var errorDescription: String? { "\(title). \(suggestion)" }
 }
 
 struct RuntimeClient {
@@ -21,6 +47,7 @@ struct RuntimeClient {
     private let environment: [String: String]
 
     init(settings: RuntimeSettings, roots: [URL] = [Bundle.main.bundleURL, URL(fileURLWithPath: FileManager.default.currentDirectoryPath)]) {
+        let settings = settings.normalized
         self.settings = settings
         var environment = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -33,34 +60,44 @@ struct RuntimeClient {
         let explicit = settings.cli.isEmpty ? environment["WORKFLOW_DW"] : settings.cli
         if let explicit, !explicit.isEmpty {
             let url = URL(fileURLWithPath: NSString(string: explicit).expandingTildeInPath)
-            self.location = FileManager.default.isReadableFile(atPath: url.path) ? url : nil
+            self.location = Self.readableFile(url) ? url : nil
         } else {
             self.location = roots.lazy
                 .flatMap { root in sequence(first: root.standardizedFileURL, next: Self.parent).prefix(8) }
                 .map { $0.appendingPathComponent("workflow-runtime/dist/cli.js") }
-                .first { FileManager.default.isReadableFile(atPath: $0.path) }
+                .first(where: Self.readableFile)
                 ?? Self.find("dw", path: environment["PATH"])
         }
     }
 
+    private var requiresNode: Bool {
+        location?.pathExtension == "js" || location?.pathExtension == "mjs" || !settings.node.isEmpty
+    }
+
+    var nodeLocation: URL? {
+        if settings.node.isEmpty { return Self.find("node", path: environment["PATH"]) }
+        let url = URL(fileURLWithPath: NSString(string: settings.node).expandingTildeInPath)
+        return Self.executableFile(url) ? url : nil
+    }
+
+    var pathIssue: RuntimePathIssue? {
+        guard let location else { return .missingCLI }
+        if requiresNode { return nodeLocation == nil ? .missingNode : nil }
+        return Self.executableFile(location) ? nil : .notExecutable
+    }
+
     func start(_ arguments: [String], environment overrides: [String: String] = [:]) throws -> RuntimeJob {
-        guard let location else {
-            throw StudioError("Indique le chemin de dw ou de dist/cli.js dans les réglages du runtime.")
-        }
+        guard let location else { throw RuntimePathIssue.missingCLI }
 
         let process = Process()
         process.environment = environment.merging(overrides) { _, override in override }
         process.standardInput = FileHandle.nullDevice
-        if location.pathExtension == "js" || location.pathExtension == "mjs" || !settings.node.isEmpty {
-            let node = settings.node.isEmpty
-                ? Self.find("node", path: environment["PATH"])
-                : URL(fileURLWithPath: NSString(string: settings.node).expandingTildeInPath)
-            guard let node, FileManager.default.isExecutableFile(atPath: node.path) else {
-                throw StudioError("Node.js est introuvable. Indique le chemin de node dans les réglages du runtime.")
-            }
+        if requiresNode {
+            guard let node = nodeLocation else { throw RuntimePathIssue.missingNode }
             process.executableURL = node
             process.arguments = [location.path] + arguments
         } else {
+            guard Self.executableFile(location) else { throw RuntimePathIssue.notExecutable }
             process.executableURL = location
             process.arguments = arguments
         }
@@ -99,10 +136,20 @@ struct RuntimeClient {
         }
     }
 
+    private static func readableFile(_ url: URL) -> Bool {
+        var directory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) && !directory.boolValue
+            && FileManager.default.isReadableFile(atPath: url.path)
+    }
+
+    private static func executableFile(_ url: URL) -> Bool {
+        readableFile(url) && FileManager.default.isExecutableFile(atPath: url.path)
+    }
+
     private static func find(_ command: String, path: String?) -> URL? {
         path?.split(separator: ":").lazy
             .map { URL(fileURLWithPath: String($0)).appendingPathComponent(command) }
-            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+            .first(where: Self.executableFile)
     }
 
     private static func parent(_ url: URL) -> URL? {

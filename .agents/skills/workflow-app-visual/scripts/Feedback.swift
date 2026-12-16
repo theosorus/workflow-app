@@ -469,6 +469,9 @@ struct Feedback {
             if enabled("history") {
                 runs.append(await verifyHistory(runtime: runtime, storage: work, output: output, size: size))
             }
+            if enabled("models") {
+                runs.append(await verifyConnections(runtime: fixture, storage: work, output: output, size: size))
+            }
             if enabled("execution") {
                 runs.append(await verifyExecution(runtime: fixture, storage: work, output: output, size: size))
                 for action in LiveScenario.allCases {

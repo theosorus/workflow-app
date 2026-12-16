@@ -65,7 +65,7 @@ struct Capture {
                 try await export(StudioSearch(studio: studio), size: CGSize(width: 570, height: 400), to: destination)
             case .settings:
                 configureExampleProvider(studio)
-                try await export(RuntimeSheet(studio: studio), size: CGSize(width: 760, height: 620), to: destination)
+                try await export(RuntimeSheet(studio: studio), size: CGSize(width: 760, height: 530), to: destination)
             case .workflow:
                 let provider = configureExampleProvider(studio)
                 var options = LaunchOptions(directory: studio.storage.path)

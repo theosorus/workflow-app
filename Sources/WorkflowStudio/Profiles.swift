@@ -208,6 +208,24 @@ struct HarnessProfiles: Codable, Equatable {
     }
 }
 
+struct ProfileIssue: LocalizedError, Equatable {
+    enum Field: Hashable {
+        case name(UUID), identifier(UUID), baseURL(UUID)
+        case skill(UUID), server(UUID), command(UUID), arguments(UUID), url(UUID)
+    }
+
+    let harness: Harness
+    let field: Field
+    let message: String
+    var errorDescription: String? { message }
+
+    init(_ harness: Harness, _ field: Field, _ message: String) {
+        self.harness = harness
+        self.field = field
+        self.message = message
+    }
+}
+
 struct HarnessProfile: Codable, Equatable {
     var enabled = false
     var modelNames = ""
@@ -228,29 +246,39 @@ struct HarnessProfile: Codable, Equatable {
     var manageMCP: Bool { managesMCP ?? !mcpServers.isEmpty }
 
     func validateEdits(from previous: Self, for harness: Harness) throws {
-        for provider in providers where !previous.providers.contains(provider) { try provider.validate(for: harness) }
-        if skills != previous.skills { try Self.checkNames(skills.map(\.name), type: "skills", harness: harness) }
-        if mcpServers != previous.mcpServers { try Self.checkNames(mcpServers.map(\.name), type: "serveurs MCP", harness: harness) }
+        for provider in providers where !previous.providers.contains(provider) {
+            guard !provider.name.trimmed.isEmpty || !provider.identifier.trimmed.isEmpty else {
+                throw ProfileIssue(harness, .name(provider.id), "Donne un nom au profil de \(harness.title).")
+            }
+            try provider.validate(for: harness)
+        }
+        if skills != previous.skills {
+            var names = Set<String>()
+            for skill in skills where skill.name.trimmed.isEmpty || !names.insert(skill.name.trimmed).inserted {
+                throw ProfileIssue(harness, .skill(skill.id), "Donne un nom unique à ce skill de \(harness.title).")
+            }
+        }
+        if mcpServers != previous.mcpServers {
+            var names = Set<String>()
+            for server in mcpServers where server.name.trimmed.isEmpty || !names.insert(server.name.trimmed).inserted {
+                throw ProfileIssue(harness, .server(server.id), "Donne un nom unique à ce serveur MCP de \(harness.title).")
+            }
+        }
         for server in mcpServers where !previous.mcpServers.contains(server) {
             guard server.name.trimmed.range(of: #"\A[A-Za-z0-9_-]+\z"#, options: .regularExpression) != nil else {
-                throw StudioError("Le nom d’un serveur MCP doit utiliser des lettres, des chiffres, des traits d’union ou des soulignements.")
+                throw ProfileIssue(harness, .server(server.id), "Utilise des lettres, des chiffres, des tirets ou des soulignements.")
             }
             switch server.transport {
             case .http:
-                try Self.checkHTTPURL(server.url, context: "serveur \(server.name)")
+                do { try Self.checkHTTPURL(server.url, context: "le serveur \(server.name)") }
+                catch { throw ProfileIssue(harness, .url(server.id), error.localizedDescription) }
             case .stdio:
                 guard !server.command.trimmed.isEmpty else {
-                    throw StudioError("Renseigne la commande du serveur \(server.name).")
+                    throw ProfileIssue(harness, .command(server.id), "Renseigne la commande du serveur \(server.name).")
                 }
-                _ = try server.arguments()
+                do { _ = try server.arguments() }
+                catch { throw ProfileIssue(harness, .arguments(server.id), error.localizedDescription) }
             }
-        }
-    }
-
-    private static func checkNames(_ names: [String], type: String, harness: Harness) throws {
-        let names = names.map(\.trimmed)
-        guard names.allSatisfy({ !$0.isEmpty }), Set(names).count == names.count else {
-            throw StudioError("Les \(type) de \(harness.title) doivent avoir des noms distincts et non vides.")
         }
     }
 
@@ -286,15 +314,16 @@ struct HarnessProvider: Codable, Equatable, Identifiable {
     fileprivate var secret: UUID?
 
     fileprivate func validate(for harness: Harness) throws {
-        let id = identifier.trimmed
-        if harness == .opencode && id.isEmpty {
-            throw StudioError("Renseigne l’identifiant du fournisseur OpenCode « \(name) ».")
+        let identifier = identifier.trimmed
+        if harness == .opencode && identifier.isEmpty {
+            throw ProfileIssue(harness, .identifier(id), "Renseigne l’identifiant du fournisseur OpenCode « \(name) ».")
         }
-        if !id.isEmpty && id.range(of: #"\A[A-Za-z0-9_.-]+\z"#, options: .regularExpression) == nil {
-            throw StudioError("L’identifiant du fournisseur doit utiliser des lettres, des chiffres, des points, des traits d’union ou des soulignements.")
+        if !identifier.isEmpty && identifier.range(of: #"\A[A-Za-z0-9_.-]+\z"#, options: .regularExpression) == nil {
+            throw ProfileIssue(harness, .identifier(id), "Utilise des lettres, des chiffres, des points, des tirets ou des soulignements.")
         }
         if !baseURL.trimmed.isEmpty {
-            try HarnessProfile.checkHTTPURL(baseURL, context: "fournisseur de \(harness.title)")
+            do { try HarnessProfile.checkHTTPURL(baseURL, context: "le fournisseur de \(harness.title)") }
+            catch { throw ProfileIssue(harness, .baseURL(id), error.localizedDescription) }
         }
     }
 }

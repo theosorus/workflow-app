@@ -1,5 +1,16 @@
-import AppKit
 import SwiftUI
+
+enum ConnectionPane: String, CaseIterable {
+    case profiles, resources, runtime
+
+    var title: String {
+        switch self {
+        case .profiles: "Profils"
+        case .resources: "Ressources"
+        case .runtime: "Moteur local"
+        }
+    }
+}
 
 struct RuntimeSheet: View {
     let studio: Studio
@@ -7,8 +18,9 @@ struct RuntimeSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var settings: RuntimeSettings
     @State private var profiles: HarnessProfiles
-    @State private var tab = 0
-    @State private var error: String?
+    @State private var pane = ConnectionPane.profiles
+    @State private var issue: ProfileIssue?
+    @State private var failure: String?
 
     init(studio: Studio, initialHarness: Harness = .claude) {
         self.studio = studio
@@ -18,63 +30,324 @@ struct RuntimeSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 13) {
-            Text("Connexions").font(.title2.weight(.semibold))
-            Picker("Réglages", selection: $tab) {
-                Text("Fournisseurs et ressources").tag(0)
-                Text("Runtime local").tag(1)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            if tab == 0 {
-                ProfileSettingsView(profiles: $profiles, initialHarness: initialHarness)
-            } else {
-                runtimePaths
-            }
-            if let error { Text(error).foregroundStyle(Palette.amber).font(.system(size: 12)).textSelection(.enabled) }
+        VStack(alignment: .leading, spacing: 0) {
+            header
             Divider().overlay(Palette.line)
-            HStack {
-                Spacer()
-                Button("Annuler") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Enregistrer") {
-                    do {
-                        try profiles.save(to: studio.storage)
-                        studio.profiles = profiles
-                        studio.configure(settings)
-                        dismiss()
-                    } catch { self.error = error.localizedDescription }
-                }
-                .keyboardShortcut(.defaultAction)
-            }
+            ProfileSettingsView(profiles: $profiles, initialHarness: initialHarness,
+                                pane: $pane, settings: $settings, issue: $issue)
+            Divider().overlay(Palette.line)
+            footer
         }
-        .padding(20)
-        .frame(width: 760, height: 620)
+        .frame(width: 760, height: 530)
+        .font(.system(size: 13))
+        .foregroundStyle(Palette.ink)
+        .background(Palette.panel)
+        .onChange(of: profiles) { clearErrors() }
+        .onChange(of: settings) { clearErrors() }
     }
 
-    private var runtimePaths: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            let location = RuntimeClient(settings: settings).location
-            Text(location?.path ?? "Runtime introuvable")
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(location == nil ? Palette.amber : Palette.mint)
-                .textSelection(.enabled)
-            SectionCaption(text: "Exécutable dw")
-            HStack {
-                TextField("Détection automatique", text: $settings.cli)
-                Button("Choisir…") { if let path = pickFile() { settings.cli = path } }
+    private var header: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Connexions").font(.system(size: 18, weight: .semibold))
+                Text("Partagées entre tes workflows et le Builder.")
+                    .font(.system(size: 12)).foregroundStyle(Palette.muted)
             }
-            SectionCaption(text: "Exécutable Node.js")
-            HStack {
-                TextField("Détection automatique", text: $settings.node)
-                Button("Choisir…") { if let path = pickFile() { settings.node = path } }
+            Spacer(minLength: 0)
+            HStack(spacing: 2) {
+                ForEach(ConnectionPane.allCases, id: \.self) { page in
+                    Button {
+                        pane = page
+                        clearErrors()
+                    } label: {
+                        Text(page.title).font(.system(size: 13, weight: pane == page ? .semibold : .medium))
+                            .padding(.horizontal, 12).frame(height: 31)
+                    }
+                    .buttonStyle(StudioPlainButton(selected: pane == page))
+                    .accessibilityAddTraits(pane == page ? .isSelected : [])
+                    .feedbackTarget("connections.tab.\(page.rawValue)")
+                }
             }
-            Spacer()
+            .fixedSize().padding(3).background(Palette.background, in: RoundedRectangle(cornerRadius: 10))
+        }
+        .padding(.horizontal, 20).padding(.vertical, 14)
+        .background(Palette.sidebar)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 10) {
+            if let message = issue?.message ?? failure {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12)).foregroundStyle(Palette.amber)
+                    .lineLimit(3).help(message).textSelection(.enabled)
+                    .feedbackTarget("connections.error")
+            } else if profiles != studio.profiles || settings.normalized != studio.library.settings {
+                Label("Modifications non enregistrées", systemImage: "pencil")
+                    .font(.system(size: 12)).foregroundStyle(Palette.amber)
+                    .feedbackTarget("connections.pending")
+            } else {
+                Label("Stockage local sur ce Mac", systemImage: "internaldrive")
+                    .font(.system(size: 12)).foregroundStyle(Palette.muted)
+            }
+            Spacer(minLength: 0)
+            Button("Annuler") { dismiss() }
+                .buttonStyle(StudioButton())
+                .keyboardShortcut(.cancelAction)
+                .feedbackTarget("connections.cancel")
+            Button(action: save) {
+                HStack(spacing: 9) {
+                    Label("Enregistrer", systemImage: "checkmark")
+                    Text("⌘↩").font(.system(size: 11)).opacity(0.7).accessibilityHidden(true)
+                }
+            }
+            .buttonStyle(StudioButton(prominent: true))
+            .keyboardShortcut(.return, modifiers: .command)
+            .feedbackTarget("connections.save")
+        }
+        .padding(.horizontal, 20).padding(.vertical, 12)
+        .background(Palette.sidebar)
+    }
+
+    private func clearErrors() {
+        issue = nil
+        failure = nil
+    }
+
+    private func save() {
+        let draft = settings.normalized
+        // Missing automatic detection must not prevent preparing profiles on a new Mac.
+        if draft != studio.library.settings, let pathIssue = RuntimeClient(settings: draft).pathIssue,
+           !draft.cli.isEmpty || !draft.node.isEmpty {
+            pane = .runtime
+            issue = nil
+            failure = pathIssue == .missingNode
+                ? "Corrige le chemin de Node.js pour enregistrer."
+                : "Corrige le chemin de dw pour enregistrer."
+            return
+        }
+        do {
+            if profiles != studio.profiles {
+                try profiles.save(to: studio.storage)
+                studio.profiles = profiles
+                studio.modelCatalog.clear()
+            }
+            studio.configure(draft)
+            dismiss()
+        } catch let problem as ProfileIssue {
+            issue = problem
+        } catch {
+            failure = error.localizedDescription
+        }
+    }
+}
+
+struct RuntimePaths: View {
+    @Binding var settings: RuntimeSettings
+    @FocusState private var focus: Path?
+
+    private enum Path: String {
+        case cli, node
+    }
+
+    var body: some View {
+        let runtime = RuntimeClient(settings: settings)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                ConnectionProbe(runtime: runtime)
+                path(.cli, text: $settings.cli, title: "Moteur dw",
+                     resolved: runtime.pathIssue == .notExecutable ? nil : runtime.location,
+                     placeholder: "Détection automatique de dw ou dist/cli.js")
+                path(.node, text: $settings.node, title: "Node.js",
+                     resolved: runtime.nodeLocation, placeholder: "Détection automatique de node")
+                Text("Laisse les champs vides pour utiliser la détection automatique. Le fichier cli.js nécessite Node.js.")
+                    .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(20)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func pickFile() -> String? {
-        let panel = NSOpenPanel()
-        return panel.runModal() == .OK ? panel.url?.path : nil
+    private func path(_ field: Path, text: Binding<String>, title: String, resolved: URL?, placeholder: String) -> some View {
+        let custom = !text.wrappedValue.isEmpty
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                Text(title).font(.system(size: 13, weight: .semibold))
+                if resolved != nil {
+                    Label(custom ? "Personnalisé" : "Détecté", systemImage: "checkmark.circle.fill")
+                        .font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.mint)
+                }
+            }
+            HStack(spacing: 8) {
+                TextField(title, text: text, prompt: Text(placeholder))
+                    .textFieldStyle(.plain)
+                    .focused($focus, equals: field)
+                    .font(.system(size: 12, design: .monospaced))
+                    .padding(.horizontal, 9).frame(height: 32)
+                    .background(Palette.background, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 7)
+                            .strokeBorder(focus == field ? Palette.accent : custom && resolved == nil ? Palette.rose : Palette.line)
+                            .allowsHitTesting(false)
+                    }
+                    .help(resolved?.path ?? text.wrappedValue)
+                    .feedbackTarget("connections.path.\(field.rawValue)")
+                if custom {
+                    StudioIconButton(icon: "arrow.counterclockwise", label: "Détecter \(title) automatiquement") {
+                        text.wrappedValue = ""
+                    }
+                    .feedbackTarget("connections.reset.\(field.rawValue)")
+                }
+                Button("Choisir…") {
+                    let panel = NSOpenPanel()
+                    panel.title = "Choisir \(title)"
+                    if panel.runModal() == .OK, let url = panel.url { text.wrappedValue = url.path }
+                }
+                .buttonStyle(StudioButton())
+                .accessibilityLabel("Choisir \(title)")
+            }
+            if let resolved, !custom || resolved.path != text.wrappedValue || text.wrappedValue.count > 64 {
+                Text(resolved.path).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.muted)
+                    .lineLimit(1).truncationMode(.middle).help(resolved.path).textSelection(.enabled)
+            }
+        }
+    }
+}
+
+/// Tests run only after an explicit click and target a snapshot of the user's draft.
+struct ConnectionProbe: View {
+    enum Mode: Equatable {
+        case runtime
+        case catalog(Harness, UUID?, HarnessProfiles)
+    }
+
+    let runtime: RuntimeClient
+    var mode: Mode = .runtime
+    var configure: (() -> Void)?
+    var report: ((ProfileIssue) -> Void)?
+
+    private enum Result {
+        case idle, stopped, success(String), empty, failure(String)
+    }
+
+    private struct Status {
+        let id: String
+        let title: String
+        let detail: String
+        var icon = "network"
+        var tint = Palette.sky
+        var retry = false
+    }
+
+    @State private var request: UUID?
+    @State private var result: Result = .idle
+
+    var body: some View {
+        let issue = runtime.pathIssue
+        let status = describe(issue)
+        HStack(spacing: 12) {
+            if request != nil {
+                ProgressView().controlSize(.small).frame(width: 28, height: 28)
+            } else {
+                Image(systemName: status.icon).foregroundStyle(status.tint).font(.system(size: 17, weight: .medium))
+                    .frame(width: 28, height: 28).accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(status.title).font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(status.tint)
+                    .feedbackTarget("connections.check.\(status.id)")
+                Text(status.detail).font(.system(size: 12)).foregroundStyle(Palette.muted)
+                    .lineLimit(3).help(status.detail).textSelection(.enabled)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if issue != nil {
+                if let configure {
+                    Button("Configurer") { configure() }
+                        .buttonStyle(StudioButton())
+                        .feedbackTarget("connections.configure")
+                }
+            } else if request != nil {
+                Button("Arrêter le test") {
+                    request = nil
+                    result = .stopped
+                }
+                .buttonStyle(StudioButton())
+                .feedbackTarget("connections.stop")
+            } else {
+                Button(status.retry ? "Réessayer" : mode == .runtime ? "Tester le moteur" : "Tester l’accès") {
+                    request = UUID()
+                }
+                .buttonStyle(StudioButton())
+                .feedbackTarget("connections.test")
+            }
+        }
+        .padding(12)
+        .background(status.tint.opacity(0.075), in: RoundedRectangle(cornerRadius: 10))
+        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(status.tint.opacity(0.18)).allowsHitTesting(false) }
+        .task(id: request) { if let request { await check(request) } }
+        .onChange(of: mode) { reset() }
+        .onChange(of: runtime.settings) { reset() }
+    }
+
+    private func describe(_ issue: RuntimePathIssue?) -> Status {
+        if let issue {
+            return Status(id: "missing", title: issue.title, detail: issue.suggestion,
+                          icon: "exclamationmark.triangle.fill", tint: Palette.amber)
+        }
+        if request != nil {
+            return Status(id: "loading", title: mode == .runtime ? "Test du moteur…" : "Lecture du catalogue…",
+                          detail: "Tu peux interrompre le test à tout moment.")
+        }
+        switch result {
+        case .idle, .stopped:
+            let stopped = if case .stopped = result { true } else { false }
+            let title = mode == .runtime ? "Moteur dw détecté" : "Accès non vérifié"
+            let detail = mode == .runtime ? "Vérifie l’analyse d’un exemple local, sans appeler de fournisseur."
+                : "Le test demande la liste des modèles au fournisseur, sans lancer d’agent."
+            return Status(id: stopped ? "cancelled" : "idle", title: stopped ? "Test arrêté" : title,
+                          detail: detail, icon: mode == .runtime ? "terminal" : "network", retry: stopped)
+        case let .success(title):
+            let detail = mode == .runtime ? "dw a analysé le script d’exemple."
+                : "La lecture du catalogue ne garantit pas l’accès à chaque modèle."
+            return Status(id: "success", title: title, detail: detail, icon: "checkmark.circle.fill", tint: Palette.mint)
+        case .empty:
+            return Status(id: "empty", title: "Catalogue vide",
+                          detail: "Aucun modèle renvoyé. Vérifie la connexion ou l’adresse et réessaie.",
+                          icon: "exclamationmark.triangle.fill", tint: Palette.amber, retry: true)
+        case let .failure(message):
+            return Status(id: "failed", title: mode == .runtime ? "Échec du test du moteur" : "Catalogue indisponible",
+                          detail: message, icon: "exclamationmark.triangle.fill", tint: Palette.amber, retry: true)
+        }
+    }
+
+    private func reset() {
+        request = nil
+        result = .idle
+    }
+
+    private func check(_ id: UUID) async {
+        let outcome: Result
+        do {
+            try Task.checkCancellation()
+            switch mode {
+            case let .catalog(harness, providerID, profiles):
+                let key = ModelCatalog.Key(harness: harness, providerID: providerID,
+                                           revision: profiles.revision, runtime: runtime.settings)
+                let models = try await ModelCatalog.fetch(key, runtime: runtime, profiles: profiles)
+                outcome = models.isEmpty ? .empty : .success(models.count == 1 ? "1 modèle trouvé" : "\(models.count) modèles trouvés")
+            case .runtime:
+                _ = try await runtime.graph(of: #"export const meta = {name:"Test",description:"Test local"}; return true;"#)
+                outcome = .success("Moteur opérationnel")
+            }
+        } catch let issue as ProfileIssue {
+            guard id == request, !Task.isCancelled else { return }
+            report?(issue)
+            outcome = .idle
+        } catch {
+            outcome = .failure(error.localizedDescription)
+        }
+        guard id == request, !Task.isCancelled else { return }
+        result = outcome
+        request = nil
     }
 }

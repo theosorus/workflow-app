@@ -332,6 +332,8 @@ struct Smoke {
         let settings = RuntimeSettings(cli: fixture.path)
         let key = ModelCatalog.Key(harness: .opencode, providerID: provider.id, revision: loaded.revision, runtime: settings)
         catalog.load(key, runtime: RuntimeClient(settings: settings), profiles: loaded)
+        catalog.clear()
+        catalog.load(key, runtime: RuntimeClient(settings: settings), profiles: loaded)
         try await wait("catalogue du fournisseur") { catalog.state(for: key) != .loading }
         try check(catalog.model("local/test", for: key)?.title == "Test local", "L’app n’a pas lu les modèles découverts.")
     }
