@@ -193,7 +193,8 @@ struct LaunchOptions: Codable, Equatable {
         guard harness != .fake, let graph else { return nil }
         for node in graph.flattened {
             guard let agent = node.agent else { continue }
-            let executor = agent.executor.flatMap(Harness.init(rawValue:)) ?? harness
+            let options = AgentParameters(source: graph.source ?? "", agent: agent)
+            guard let executor = options.resolvedHarness(inheriting: harness) else { continue }
             guard let rule = activeRules[executor] else {
                 return LaunchIssue(field: .models(executor), message: "« \(node.title) » demande \(executor.title), désactivé pour ce workflow.")
             }

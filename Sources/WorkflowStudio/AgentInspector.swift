@@ -151,6 +151,11 @@ struct AgentInspector: View {
             .feedbackTarget("agent.mode")
         }
         if advanced || !parameters.available {
+            if !parameters.available {
+                SectionCaption(text: "Options JavaScript")
+                Text("Le script définit ces options à l’exécution.")
+                    .font(.system(size: 12)).foregroundStyle(Palette.muted)
+            }
             switch Result(catching: { try parameters.options(changes: draft.fields) }) {
             case let .success(generated):
                 let raw = Binding(get: { draft.rawOptions ?? generated }, set: { value in
@@ -176,20 +181,27 @@ struct AgentInspector: View {
 
     @ViewBuilder
     private func form(_ parameters: AgentParameters) -> some View {
-
-        if parameters.canEdit(.executor) {
-            HStack {
-                SectionCaption(text: "Harnais")
-                Spacer(minLength: 0)
+        HStack {
+            SectionCaption(text: "Harnais")
+            Spacer(minLength: 0)
+            if parameters.canEdit(.executor) {
                 let harness = value(.executor, in: parameters)
                 let allowed = HarnessProfiles.supported.filter { !studio.availableModels(for: $0).isEmpty }
-                Picker("Harnais", selection: harness) {
-                    Text(inheritedLabel(.executor, in: parameters)).tag("")
-                    ForEach(allowed) { Text($0.title).tag($0.rawValue) }
-                    if !harness.wrappedValue.isEmpty, !allowed.contains(where: { $0.rawValue == harness.wrappedValue }) {
-                        Text((Harness(rawValue: harness.wrappedValue)?.title ?? harness.wrappedValue) + " · hors sélection").tag(harness.wrappedValue)
-                    }
-                }.labelsHidden()
+                let defaultLabel = parameters.computedExecutor ? "Expression du script" : "\(defaultHarness.title) · par défaut"
+                if allowed.isEmpty && harness.wrappedValue.isEmpty {
+                    Text(defaultLabel).foregroundStyle(Palette.muted)
+                } else {
+                    Picker("Harnais", selection: harness) {
+                        Text(defaultLabel).tag("")
+                        ForEach(allowed) { Text($0.title).tag($0.rawValue) }
+                        if !harness.wrappedValue.isEmpty, !allowed.contains(where: { $0.rawValue == harness.wrappedValue }) {
+                            Text((Harness(rawValue: harness.wrappedValue)?.title ?? harness.wrappedValue) + " · hors sélection").tag(harness.wrappedValue)
+                        }
+                    }.labelsHidden()
+                }
+            } else {
+                Text("Selon le script").foregroundStyle(Palette.muted)
+                    .help("Modifie les options JavaScript pour changer le harnais.")
             }
         }
         if parameters.canEdit(.model) {
@@ -230,11 +242,12 @@ struct AgentInspector: View {
         }
     }
 
+    private var defaultHarness: Harness { studio.selectedFile?.launch?.harness ?? .fake }
+
     private func modelPicker(_ parameters: AgentParameters) -> some View {
         let model = value(.model, in: parameters)
-        let executor = value(.executor, in: parameters).wrappedValue
-        let harness = Harness(rawValue: executor)
-        let models = executor.isEmpty || harness != nil ? studio.availableModels(for: harness) : []
+        let harness = parameters.resolvedHarness(inheriting: defaultHarness, edit: draft.fields[.executor])
+        let models = harness.map { studio.availableModels(for: $0) } ?? []
         return VStack(alignment: .leading, spacing: 5) {
             HStack {
                 SectionCaption(text: "Modèle")
@@ -247,25 +260,24 @@ struct AgentInspector: View {
                     .help("Configurer les modèles autorisés pour ce workflow")
                     .accessibilityLabel("Configurer les modèles du workflow")
             }
-            Picker("Modèle", selection: model) {
-                Text(inheritedLabel(.model, in: parameters)).tag("")
-                ForEach(models, id: \.self) { Text($0).tag($0) }
-                if !model.wrappedValue.isEmpty, !models.contains(model.wrappedValue) {
-                    Text(model.wrappedValue + " · hors sélection").tag(model.wrappedValue)
+            let defaultLabel = parameters.computedModel ? "Expression du script" : defaultModelLabel(for: harness)
+            if models.isEmpty && model.wrappedValue.isEmpty {
+                Text(defaultLabel).foregroundStyle(Palette.muted)
+            } else {
+                Picker("Modèle", selection: model) {
+                    Text(defaultLabel).tag("")
+                    ForEach(models, id: \.self) { Text($0).tag($0) }
+                    if !model.wrappedValue.isEmpty, !models.contains(model.wrappedValue) {
+                        Text(model.wrappedValue + (harness == nil ? "" : " · hors sélection")).tag(model.wrappedValue)
+                    }
                 }
+                .labelsHidden()
             }
-            .labelsHidden()
         }
     }
 
-    private func inheritedLabel(_ field: AgentField, in parameters: AgentParameters) -> String {
-        if draft.fields[field] == nil, let span = parameters.span(for: field), span.text == nil {
-            return "Expression du script"
-        }
-        let fallback = studio.selectedFile?.launch?.harness ?? .fake
-        if field == .executor { return "\(fallback.title) · par défaut" }
-        let explicit = value(.executor, in: parameters).wrappedValue
-        let selected = Harness(rawValue: explicit) ?? fallback
+    private func defaultModelLabel(for harness: Harness?) -> String {
+        guard let selected = harness else { return "Selon le harnais" }
         if let name = studio.selectedFile?.launch?.rules[selected]?.effectiveModel { return "\(name) · par défaut" }
         return selected == .fake ? "Simulation" : "Modèle par défaut"
     }
@@ -275,7 +287,7 @@ struct AgentInspector: View {
         if parameters.canEdit(field) {
             VStack(alignment: .leading, spacing: 5) {
                 SectionCaption(text: field.title)
-                let hasExpression = parameters.span(for: field) != nil && parameters.text(for: field).isEmpty
+                let hasExpression = parameters.isExpression(field)
                 let placeholder = hasExpression ? "Expression JavaScript" : field.isList ? "Selon le profil" : "Par défaut"
                 TextField(placeholder, text: value(field, in: parameters))
                     .font(.system(size: 11, design: .monospaced))

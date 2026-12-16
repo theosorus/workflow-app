@@ -78,6 +78,8 @@ struct WorkflowGraph: Decodable {
     let version: Int
     let meta: WorkflowMeta
     let nodes: [GraphNode]
+    // Keep the matching UTF-16 source for expressions omitted from the static graph.
+    var source: String? = nil
 
     var flattened: [GraphNode] {
         func flatten(_ nodes: [GraphNode]) -> [GraphNode] {

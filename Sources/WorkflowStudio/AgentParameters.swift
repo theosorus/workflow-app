@@ -75,6 +75,9 @@ enum AgentField: String, CaseIterable {
         }
     }
 
+    // "undefined" can be shadowed by a local variable in a workflow.
+    static let unset = "void 0"
+
     var isList: Bool { [.skillNames, .mcpNames, .allow, .deny].contains(self) }
 
     func display(_ span: SourceSpan, in source: String) -> String {
@@ -88,7 +91,7 @@ enum AgentField: String, CaseIterable {
 
     func encode(_ value: String) throws -> String {
         let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.isEmpty { return "undefined" }
+        if text.isEmpty { return Self.unset }
         if isList {
             let values = text == "[]" ? [] : HarnessProfiles.parseNames(text)
             return String(decoding: try JSONEncoder().encode(values), as: UTF8.self)
@@ -149,7 +152,26 @@ struct AgentParameters {
     }
 
     func text(for field: AgentField) -> String {
-        span(for: field).map { field.display($0, in: source) } ?? ""
+        guard let span = span(for: field) else { return "" }
+        if span.text == nil, span.contents(in: source) == AgentField.unset { return "" }
+        return field.display(span, in: source)
+    }
+
+    // A missing literal can mean either inheritance or a computed JavaScript value.
+    // A spread may expose a known literal even when the options cannot be edited.
+    var computedExecutor: Bool { agent.executor == nil && isExpression(.executor) }
+    var computedModel: Bool { agent.model == nil && isExpression(.model) }
+
+    func isExpression(_ field: AgentField) -> Bool {
+        guard canEdit(field) else { return true }
+        guard let span = span(for: field), span.text == nil, span.list == nil else { return false }
+        return span.contents(in: source) != AgentField.unset
+    }
+
+    func resolvedHarness(inheriting fallback: Harness, edit: String? = nil) -> Harness? {
+        if let edit { return edit.isEmpty ? fallback : Harness(rawValue: edit) }
+        if let executor = agent.executor { return Harness(rawValue: executor) }
+        return computedExecutor ? nil : fallback
     }
 
     func options(changes: [AgentField: String]) throws -> String {
@@ -181,12 +203,12 @@ struct AgentParameters {
                 let value = group.values[0].text
                 if let range = object.fields[group.key] {
                     result.append((NSRange(location: range.start - offset, length: range.end - range.start), value))
-                } else if value != "undefined" {
+                } else if value != AgentField.unset {
                     added.append("\(group.key): \(value)")
                 }
             } else if objects[child] != nil {
                 result += edits(at: child, values: group.values, offset: offset)
-            } else if group.values.contains(where: { $0.text != "undefined" }) {
+            } else if group.values.contains(where: { $0.text != AgentField.unset }) {
                 added.append("\(group.key): \(literal(group.values))")
             }
         }
@@ -198,7 +220,7 @@ struct AgentParameters {
     }
 
     private func literal(_ values: [(path: String, text: String)]) -> String {
-        let fields = grouped(values.filter { $0.text != "undefined" }).map { group in
+        let fields = grouped(values.filter { $0.text != AgentField.unset }).map { group in
             let value = group.values[0].path.isEmpty ? group.values[0].text : literal(group.values)
             return "\(group.key): \(value)"
         }

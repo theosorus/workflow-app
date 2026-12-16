@@ -30,10 +30,13 @@ extension GraphNode {
         return children.count > 1 ? "En parallèle · \(children.count) branches" : "En parallèle"
     }
 
-    fileprivate func details(harness: Harness?) -> String {
+    fileprivate func details(harness: Harness?, source: String?) -> String {
         guard let agent else { return detail ?? "" }
-        let executor = agent.executor.map { Harness(rawValue: $0)?.title ?? $0 } ?? harness?.title
-        return [executor, agent.model ?? "Ligne \(line)"].compactMap { $0 }.joined(separator: " · ")
+        let options = AgentParameters(source: source ?? "", agent: agent)
+        let executor = agent.executor.map { Harness(rawValue: $0)?.title ?? $0 }
+            ?? (options.computedExecutor ? "Selon le script" : harness?.title)
+        let model = agent.model ?? (options.computedModel && options.span(for: .model) != nil ? "Modèle calculé" : "Ligne \(line)")
+        return [executor, model].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -356,7 +359,7 @@ struct WorkflowCanvas: View {
         ZStack(alignment: .bottomLeading) {
             Color.black.opacity(0.2).onTapGesture { indexOpen = false }.accessibilityHidden(true)
             GraphIndex(nodes: layout.cards.map(\.node).filter { $0.line > 0 }, selection: selection,
-                       harness: defaultHarness, close: { indexOpen = false }) { node in
+                       harness: defaultHarness, source: graph.source, close: { indexOpen = false }) { node in
                 indexOpen = false
                 select(node.id, reveal: true)
             }
@@ -460,10 +463,10 @@ struct WorkflowCanvas: View {
                 Group {
                     if node.line > 0 {
                         let title = node.kind == .agent ? "Agent, \(node.title)" : node.controlTitle
-                        let details = node.details(harness: defaultHarness)
+                        let details = node.details(harness: defaultHarness, source: graph.source)
                         let line = node.agent != nil && node.agent?.model == nil ? nil : "Ligne \(node.line)"
                         Button { select(node.id, reveal: false) } label: {
-                            GraphCard(node: node, selected: selection == node.id, harness: defaultHarness, compact: card.frame.width < 216)
+                            GraphCard(node: node, selected: selection == node.id, details: details, compact: card.frame.width < 216)
                                 .frame(width: card.frame.width, height: card.frame.height)
                         }
                         .buttonStyle(.plain)
@@ -490,7 +493,7 @@ struct WorkflowCanvas: View {
 private struct GraphCard: View {
     let node: GraphNode
     let selected: Bool
-    let harness: Harness?
+    let details: String
     let compact: Bool
     @State private var hovered = false
     @Environment(\.colorSchemeContrast) private var contrast
@@ -524,7 +527,7 @@ private struct GraphCard: View {
                     .foregroundStyle(Palette.ink)
                 HStack(spacing: 5) {
                     if compact { Image(systemName: node.icon).foregroundStyle(node.tint) }
-                    Text(node.details(harness: harness)).lineLimit(1)
+                    Text(details).lineLimit(1)
                         .foregroundStyle(selected ? node.tint : Palette.muted)
                 }
                 .font(.system(size: 11))
@@ -585,6 +588,7 @@ private struct GraphIndex: View {
     let nodes: [GraphNode]
     let selection: String?
     let harness: Harness?
+    let source: String?
     let close: () -> Void
     let choose: (GraphNode) -> Void
     @State private var query = ""
@@ -595,7 +599,7 @@ private struct GraphIndex: View {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nodes }
         return nodes.filter { node in
-            [node.title, node.details(harness: harness), String(node.line)].contains { $0.localizedStandardContains(text) }
+            [node.title, node.details(harness: harness, source: source), String(node.line)].contains { $0.localizedStandardContains(text) }
         }
     }
 

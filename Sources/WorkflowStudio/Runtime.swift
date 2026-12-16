@@ -112,8 +112,9 @@ struct RuntimeClient {
 
     func graph(of source: String, filename: String = "workflow.js") async throws -> WorkflowGraph {
         try await withTemporaryFile(filename, contents: Data(source.utf8)) { path in
-            let graph = try await json(WorkflowGraph.self, ["graph", path.path])
+            var graph = try await json(WorkflowGraph.self, ["graph", path.path])
             guard graph.version == 1 else { throw StudioError("Cette version du graphe demande une mise à jour de l’application.") }
+            graph.source = source
             return graph
         }
     }

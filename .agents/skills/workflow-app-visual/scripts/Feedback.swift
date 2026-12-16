@@ -475,6 +475,7 @@ struct Feedback {
         }
         if enabled("graph") {
             runs.append(await verifyGraphNavigation(runtime: runtime, storage: work, output: output))
+            runs.append(await verifyAgentRouting(runtime: runtime, storage: work, output: output))
         }
         if enabled("execution") {
             runs.append(await verifyLaunchRecovery(runtime: fixture, storage: work, output: output))

@@ -378,7 +378,10 @@ final class Studio {
     private func rememberBuilderLaunch(_ author: BuilderModel?, graph: WorkflowGraph?, for file: WorkflowFile) {
         guard let author, author.harness != .fake, let model = author.model, !model.isEmpty else { return }
         let agents = graph?.flattened.compactMap(\.agent) ?? []
-        let routedToAuthor: (AgentSource) -> Bool = { $0.executor == nil || $0.executor == author.harness.rawValue }
+        let routedToAuthor: (AgentSource) -> Bool = { agent in
+            AgentParameters(source: graph?.source ?? "", agent: agent)
+                .resolvedHarness(inheriting: author.harness) == author.harness
+        }
         guard agents.contains(where: routedToAuthor) else { return }
         var options = (file.launch ?? LaunchOptions(directory: file.url.deletingLastPathComponent().path))
             .migrated(using: profiles)
