@@ -402,20 +402,6 @@ struct StudioView: View {
     }
 }
 
-struct StudioButton: ButtonStyle {
-    var prominent = false
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12, weight: .semibold))
-            .padding(.horizontal, 12).frame(height: 31)
-            .foregroundStyle(enabled ? (prominent ? Palette.background : Palette.ink) : Palette.muted.opacity(0.8))
-            .background(enabled && prominent ? Palette.mint : Palette.card, in: RoundedRectangle(cornerRadius: 7))
-            .opacity(configuration.isPressed && enabled ? 0.75 : 1)
-    }
-}
-
 struct SidebarButton: View {
     let title: String
     let icon: String
@@ -437,44 +423,5 @@ struct SidebarButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-struct EmptyPanel: View {
-    let icon: String
-    let title: String
-    let message: String
-
-    var body: some View {
-        VStack(spacing: 10) {
-            Image(systemName: icon).font(.system(size: 20)).foregroundStyle(Palette.mint)
-                .frame(width: 44, height: 44)
-                .background(Palette.mint.opacity(0.08), in: RoundedRectangle(cornerRadius: 11))
-            Text(title).font(.system(size: 14, weight: .semibold))
-            Text(message).font(.system(size: 12)).foregroundStyle(Palette.muted)
-                .multilineTextAlignment(.center).textSelection(.enabled)
-        }
-        .padding(23)
-    }
-}
-
-struct MonospaceBlock: View {
-    let text: String
-
-    var body: some View {
-        Text(text)
-            .textSelection(.enabled)
-            .font(.system(size: 11, design: .monospaced))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(10).background(Palette.background, in: RoundedRectangle(cornerRadius: 6))
-    }
-}
-
-struct SectionCaption: View {
-    let text: String
-
-    var body: some View {
-        Text(text.uppercased()).font(.system(size: 9, weight: .semibold, design: .monospaced))
-            .tracking(1.2).foregroundStyle(Palette.muted)
     }
 }

@@ -1,19 +1,5 @@
 import SwiftUI
 
-enum Palette {
-    static let background = Color(red: 0.055, green: 0.070, blue: 0.085)
-    static let sidebar = Color(red: 0.075, green: 0.091, blue: 0.110)
-    static let panel = Color(red: 0.088, green: 0.107, blue: 0.127)
-    static let card = Color(red: 0.105, green: 0.130, blue: 0.155)
-    static let line = Color(red: 0.17, green: 0.21, blue: 0.25)
-    static let muted = Color(red: 0.57, green: 0.65, blue: 0.72)
-    static let ink = Color(red: 0.89, green: 0.93, blue: 0.95)
-    static let mint = Color(red: 0.56, green: 0.92, blue: 0.77)
-    static let violet = Color(red: 0.72, green: 0.68, blue: 0.96)
-    static let amber = Color(red: 0.96, green: 0.76, blue: 0.46)
-    static let rose = Color(red: 0.97, green: 0.56, blue: 0.59)
-}
-
 extension GraphNode {
     var icon: String {
         switch kind {
