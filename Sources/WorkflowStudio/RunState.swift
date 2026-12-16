@@ -22,6 +22,9 @@ struct LiveAgent: Identifiable {
         case "agent.cached":
             status = "cached"
             cachedFrom = event.source
+            for gap in event.originalPermissionGaps ?? [] where !gaps.contains(gap.message) {
+                gaps.append(gap.message)
+            }
         case "agent.end": status = event.status ?? "ok"
         case "agent.error":
             status = "error"

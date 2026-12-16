@@ -160,6 +160,11 @@ struct AgentCall: Decodable {
     let phase: String?
 }
 
+struct RuntimePermissionGap: Decodable {
+    let kind: String
+    let message: String
+}
+
 struct RunEvent: Decodable {
     struct Journal: Decodable { let generation: Int }
     struct Source: Decodable {
@@ -199,6 +204,7 @@ struct RunEvent: Decodable {
     let ts: Double?
     let durationMs: Double?
     let source: Source?
+    let originalPermissionGaps: [RuntimePermissionGap]?
     let rerun: Rerun?
     let harness: HarnessInfo?
     let attempts: Int?
@@ -261,6 +267,7 @@ struct RunInspection: Decodable {
         let usage: RunUsage?
         let value: JSONValue?
         let error: RuntimeError?
+        let permissionGaps: [RuntimePermissionGap]?
         var id: String { "\(generation)/\(callId)" }
     }
 

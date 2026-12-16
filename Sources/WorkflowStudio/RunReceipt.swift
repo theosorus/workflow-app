@@ -1,8 +1,9 @@
 import Foundation
 
 /// What the studio displayed at the end of the most recent execution.
-/// dw inspect supplies the per-agent results, but the workflow's return
-/// value, elapsed time and permission gaps only arrive on the live stream.
+/// dw inspect supplies the per-agent results. The workflow's return value
+/// and elapsed time only arrive on the live stream. Keep the warnings for
+/// compatibility with journals predating per-call permission gaps.
 struct RunReceipt: Codable {
     let runID: String
     let executionID: String
@@ -24,7 +25,8 @@ struct RunReceipt: Codable {
         error = run.error
         warnings = run.warnings
         permissions = run.agents.flatMap { agent in
-            agent.gaps.map { message in "« \(agent.call.label) » · \(message)" }
+            let context = agent.status == "cached" ? " · appel réutilisé" : ""
+            return agent.gaps.map { message in "« \(agent.call.label) »\(context) · \(message)" }
         }
         durationMs = run.durationMs
         input = run.input

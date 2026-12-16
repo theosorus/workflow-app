@@ -129,7 +129,10 @@ struct Smoke {
         try consume(#"{"version":1,"type":"agent.usage",\#(first),"usage":{"input":3,"output":5}}"#)
         try consume(#"{"version":1,"type":"agent.usage",\#(first),"usage":{"input":4,"output":9}}"#)
         try consume(#"{"version":1,"type":"agent.end",\#(first),"usage":{"input":5,"output":12},"durationMs":1240,"harness":{"model":"alpha"}}"#)
-        try consume(#"{"version":1,"type":"agent.cached",\#(second),"source":{"callId":"a0","generation":0},"originalUsage":{"input":200,"output":300}}"#)
+        try consume(#"{"version":1,"type":"agent.cached",\#(second),"source":{"callId":"a0","generation":0},"originalUsage":{"input":200,"output":300},"originalPermissionGaps":[{"kind":"read-only","message":"Limite initiale"}]}"#)
+        try check(run.agent("a1")?.gaps == ["Limite initiale"] && run.agent("a0")?.gaps.isEmpty == true &&
+                  RunReceipt(run)?.permissions == ["« Second » · appel réutilisé · Limite initiale"],
+                  "Les limites de permissions de l’appel initial ont été perdues ou attribuées au mauvais agent.")
         try check(run.output == 12 && run.input == 5 && run.reused == 1 && run.agents.first?.actualModel == "alpha",
                   "Le coût cumulé ou le coût d’un résultat en cache est compté deux fois.")
         let raw = """

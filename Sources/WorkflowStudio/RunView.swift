@@ -200,10 +200,11 @@ struct RunView: View {
         let affected = run.agents.filter { !$0.gaps.isEmpty }
         if let first = affected.first {
             let count = affected.reduce(0) { $0 + $1.gaps.count }
+            let origin = affected.allSatisfy { $0.status == "cached" } ? " lors de l’appel initial" : ""
             Button { studio.liveAgentID = first.id } label: {
                 HStack {
                     Image(systemName: "exclamationmark.triangle.fill")
-                    Text("\(count) \(count == 1 ? "écart de permissions" : "écarts de permissions") · Voir \(first.call.label)")
+                    Text("\(count) \(count == 1 ? "limite de permissions" : "limites de permissions")\(origin) · Voir \(first.call.label)")
                         .lineLimit(2)
                     Spacer()
                     Image(systemName: "chevron.right")
@@ -316,7 +317,10 @@ struct RunView: View {
             RunNotice(message: rerunDescription(rerun),
                       icon: "arrow.clockwise", tint: rerun.effectsUncertain == true ? Palette.amber : Palette.sky)
         }
-        ForEach(Array(agent.gaps.enumerated()), id: \.offset) { gap in RunNotice(message: gap.element) }
+        if !agent.gaps.isEmpty {
+            SectionCaption(text: agent.status == "cached" ? "Permissions de l’appel initial" : "Limites de permissions")
+            ForEach(Array(agent.gaps.enumerated()), id: \.offset) { gap in RunNotice(message: gap.element) }
+        }
         if let error = agent.error { RunNotice(message: error, icon: "xmark.circle", tint: Palette.rose) }
         if let value = agent.result {
             ResultCard(title: "Réponse de l’agent", value: value, target: "run.copy-agent", accent: Palette.sky)

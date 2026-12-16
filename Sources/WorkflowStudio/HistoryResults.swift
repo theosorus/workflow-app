@@ -104,11 +104,10 @@ struct HistoryResults: View {
         }
         if snapshot.incompleteTail { RunNotice(message: "Les dernières lignes du journal sont incomplètes.") }
         if let message = studio.historyBrowser.receiptError { RunNotice(message: message) }
-        if let receipt {
-            ForEach(Array((receipt.warnings + receipt.permissions).enumerated()), id: \.offset) { warning in
-                RunNotice(message: warning.element)
-            }
+        ForEach(Array((receipt?.warnings ?? []).enumerated()), id: \.offset) { warning in
+            RunNotice(message: warning.element)
         }
+        permissionNotices
         if !studio.canResume(run) {
             if let path = studio.library.previousRuns?[run.id]?.path {
                 RunNotice(message: "Rouvre le fichier d’origine depuis la bibliothèque pour pouvoir reprendre.\n\(path)",
@@ -117,6 +116,25 @@ struct HistoryResults: View {
                 RunNotice(message: "Les paramètres de lancement d’origine ne sont pas disponibles sur ce Mac.",
                           icon: "info.circle", tint: Palette.muted)
             }
+        }
+    }
+
+    @ViewBuilder private var permissionNotices: some View {
+        let warnings = receipt?.permissions ?? snapshot.replayEntries.flatMap { entry in
+            (entry.permissionGaps ?? []).map { "« \(entry.label) » · \(generationName(entry.generation)) · \($0.message)" }
+        }
+        if !warnings.isEmpty {
+            DisclosureGroup {
+                ForEach(Array(warnings.enumerated()), id: \.offset) { warning in
+                    RunNotice(message: warning.element)
+                }
+            } label: {
+                Label(warnings.count == 1 ? "1 limite de permissions" : "\(warnings.count) limites de permissions",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(Palette.amber).font(.system(size: 12, weight: .semibold))
+            }
+            .padding(12).background(Palette.amber.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
+            .feedbackTarget("history.permissions")
         }
     }
 
@@ -145,6 +163,10 @@ struct HistoryResults: View {
                             .font(.system(size: 11)).foregroundStyle(Palette.muted).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer(minLength: 4)
+                    if entry.permissionGaps?.isEmpty == false {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.amber)
+                            .accessibilityLabel("Limites de permissions")
+                    }
                     StatusMark(status: entry.status)
                 }
                 .padding(12)
@@ -154,6 +176,9 @@ struct HistoryResults: View {
             .feedbackTarget("history.agent." + entry.id)
             if expanded {
                 VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array((entry.permissionGaps ?? []).enumerated()), id: \.offset) { gap in
+                        RunNotice(message: gap.element.message)
+                    }
                     if let value = entry.value?.formatted {
                         ResultCard(title: "Réponse de l’agent", value: value, target: "history.copy-agent." + entry.id, accent: Palette.sky)
                     }
