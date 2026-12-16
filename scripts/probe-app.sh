@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+
+project="$(cd "$(dirname "$0")/.." && pwd)"
+source_app="${1:-$project/dist/Dynamic Workflow.app}"
+cli="$project/../workflow-runtime/dist/cli.js"
+mkdir -p "$project/.build"
+work="$(mktemp -d "$project/.build/probe.XXXXXX")"
+trap 'rm -rf -- "$work"' EXIT
+app="$work/Dynamic Workflow.app"
+id="local.dynamic-workflow.probe-$(uuidgen)"
+
+plutil -lint "$source_app/Contents/Info.plist"
+codesign --verify --deep --strict "$source_app"
+for resource in "$project/Sources/WorkflowStudio/Resources/"*.js; do
+    cmp "$resource" "$source_app/Contents/Resources/${resource##*/}"
+done
+
+ditto "$source_app" "$app"
+plutil -replace CFBundleIdentifier -string "$id" "$app/Contents/Info.plist"
+codesign --force --sign - "$app"
+swiftc -parse-as-library "$project/scripts/ProbeApp.swift" -o "$work/probe"
+"$work/probe" "$work" "$id" "$cli"
