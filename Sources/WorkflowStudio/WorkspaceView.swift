@@ -2,7 +2,7 @@ import SwiftUI
 
 struct WorkspaceView: View {
     let studio: Studio
-    @State private var scriptSession = ScriptEditorSession()
+    let scriptSession: ScriptEditorSession
 
     var body: some View {
         VStack(spacing: 0) {

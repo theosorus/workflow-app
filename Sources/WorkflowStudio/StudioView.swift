@@ -2,6 +2,7 @@ import SwiftUI
 
 struct StudioView: View {
     @Bindable var studio: Studio
+    @State private var scriptSession = ScriptEditorSession()
     @State private var libraryQuery = ""
     @State private var searchAction: (() -> Void)?
 
@@ -76,7 +77,7 @@ struct StudioView: View {
         switch studio.area {
         case .builder: BuilderView(studio: studio)
         case .history: HistoryView(studio: studio)
-        case .workflow where studio.selectedFile != nil: WorkspaceView(studio: studio)
+        case .workflow where studio.selectedFile != nil: WorkspaceView(studio: studio, scriptSession: scriptSession)
         default: LibraryView(studio: studio)
         }
     }

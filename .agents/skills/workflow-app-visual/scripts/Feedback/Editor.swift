@@ -159,6 +159,20 @@ func verifyScript(runtime: RuntimeSettings, storage: URL, output: URL, size: CGS
             guard editor.selectedRange() == caret, editor.undoManager?.canUndo == true else {
                 throw StudioError("Le curseur ou l’historique a été perdu.")
             }
+            try await host.click("sidebar.library")
+            try await wait("le retour à la bibliothèque") { studio.area == .library }
+            return "La bibliothèque s’ouvre en gardant le fichier modifié."
+        }
+        try await trace.record("reprendre-edition", expecting: "La bibliothèque conserve la session de modification du document actif", host: host) {
+            host.resize(to: size.width < 1000 ? CGSize(width: 1200, height: 780) : CGSize(width: 940, height: 570))
+            try await host.click("library.file." + first.id)
+            host.resize(to: size)
+            try await wait("la session d’édition depuis la bibliothèque") {
+                host.codeEditor === editor && host.window.firstResponder === editor
+            }
+            guard editor.selectedRange() == caret, editor.undoManager?.canUndo == true else {
+                throw StudioError("L’ouverture de la bibliothèque a effacé le curseur ou l’historique du document actif.")
+            }
             editor.undoManager?.undo()
             try await wait("le script d’origine") { !studio.dirty }
             editor.undoManager?.redo()
