@@ -216,6 +216,7 @@ func verifyInspector(runtime: RuntimeSettings, storage: URL, output: URL, size: 
             try await host.replaceAgentText(#"{ label: "Correction" }"#, by: "{ model: }")
             try await wait("l’erreur du brouillon") { studio.agentDraftErrorID == second && host.isEnabled("agent.error") }
             guard !host.isEnabled("agent.apply"), !host.isEnabled("agent.reveal"), studio.graphError == nil,
+                  !host.isEnabled("agent.section.options"), !host.isEnabled("agent.section.access"),
                   studio.source == source, studio.agentDrafts.count == 2 else {
                 throw StudioError("Le brouillon invalide a franchi la validation ou effacé une autre modification.")
             }

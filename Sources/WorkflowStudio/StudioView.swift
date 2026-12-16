@@ -232,8 +232,8 @@ struct StudioView: View {
                 Label(studio.stopping ? "Arrêt…" : "Arrêter", systemImage: "stop.fill")
             }
             .buttonStyle(StudioButton(prominent: true, tint: Palette.rose))
-            .disabled(studio.stopping)
             .feedbackTarget("run.stop")
+            .disabled(studio.stopping)
         }
     }
 }

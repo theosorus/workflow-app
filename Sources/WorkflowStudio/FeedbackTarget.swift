@@ -54,6 +54,8 @@ private struct FeedbackTarget: ViewModifier {
 }
 
 extension View {
+    /// Apply before .disabled(...) so the measurement inherits the same
+    /// enabled state as the control receiving mouse and keyboard events.
     func feedbackTarget(_ identifier: String) -> some View {
         modifier(FeedbackTarget(identifier: identifier))
     }

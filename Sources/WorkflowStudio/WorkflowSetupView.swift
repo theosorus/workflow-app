@@ -535,8 +535,8 @@ struct LaunchSheet: View {
                 if !configureOnly, resume == nil, !simulated {
                     Button("Simuler") { submit(simulateOnly: true) }
                         .buttonStyle(StudioButton())
-                        .disabled(studio.fileIssue != nil)
                         .feedbackTarget("workflow.setup.simulate")
+                        .disabled(studio.fileIssue != nil)
                         .help("Tester une fois sans appel à un fournisseur et conserver le modèle par défaut")
                 }
                 Button { submit() } label: {

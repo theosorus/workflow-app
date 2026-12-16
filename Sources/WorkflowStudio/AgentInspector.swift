@@ -152,8 +152,8 @@ struct AgentInspector: View {
                 .accessibilityAddTraits(active ? .isSelected : [])
                 .help(blocked ? "Applique ou annule les options JavaScript pour retrouver les champs." :
                       item == .javascript ? "Modifier les options JavaScript" : item.title)
-                .disabled(blocked)
                 .feedbackTarget("agent.section.\(item.rawValue)")
+                .disabled(blocked)
             }
         }
         .padding(3)
