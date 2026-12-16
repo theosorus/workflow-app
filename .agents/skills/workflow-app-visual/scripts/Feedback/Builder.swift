@@ -97,7 +97,7 @@ func verifyCreation(runtime: RuntimeSettings, storage: URL, output: URL, size: C
         try await trace.record("06-enregistrer", expecting: "Le fichier choisi est ajouté, sélectionné et relié à la conversation", host: host) {
             try await host.click("builder.create")
             try await wait("l’enregistrement du nouveau workflow") { !studio.inBuilder && !studio.analyzing }
-            guard let target = studio.selectedFile?.url, studio.source == draft,
+            guard let target = studio.selectedFile?.url, studio.source == draft, draft.contains(#"mode: "read-only""#),
                   try String(contentsOf: target, encoding: .utf8) == draft, !studio.dirty,
                   !studio.builder.conversation.hasProposal, studio.graph != nil else {
                 throw StudioError(studio.notice ?? studio.graphError ?? "Le workflow n’a pas été enregistré correctement.")
@@ -110,8 +110,13 @@ func verifyCreation(runtime: RuntimeSettings, storage: URL, output: URL, size: C
         defer { restored.close() }
         try await trace.record("07-retrouver", expecting: "La bibliothèque rouverte permet d’itérer dans la conversation d’origine", host: restored) {
             try await wait("le workflow enregistré") { !reopened.analyzing }
-            guard reopened.selectedFile?.url.resolvingSymlinksInPath().path == target.resolvingSymlinksInPath().path, reopened.source == draft else {
+            guard reopened.selectedFile?.url.resolvingSymlinksInPath().path == target.resolvingSymlinksInPath().path,
+                  var options = reopened.selectedFile?.launch, options.harness == .fake, reopened.source == draft else {
                 throw StudioError("Le workflow n’est pas sélectionné après réouverture.")
+            }
+            options.setEnabled(true, for: .codex)
+            guard options.rules[.codex]?.permissions == .readOnly else {
+                throw StudioError("La lecture seule ne suit pas le passage de la simulation à Codex.")
             }
             try await restored.click("workflow.iterate")
             try await wait("la réouverture de la proposition") { reopened.inBuilder && !reopened.builder.analyzing }

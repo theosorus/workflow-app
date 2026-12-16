@@ -77,6 +77,7 @@ struct LaunchOptions: Codable, Equatable {
     private var additionalHarnesses: Set<Harness> = []
     private var models: [Harness: String] = [:]
     private(set) var policy: [Harness: WorkflowHarness]?
+    private(set) var defaultAccess: ProfilePermissionMode?
     var args = "{}"
     var budget = ""
     var concurrency = ""
@@ -92,13 +93,26 @@ struct LaunchOptions: Codable, Equatable {
 
     var activeRules: [Harness: WorkflowHarness] { harness == .fake ? [:] : rules }
 
+    var initialRule: WorkflowHarness { WorkflowHarness(permissions: defaultAccess ?? .inherit) }
+
+    /// Apply the requested ceiling even to agents with computed JS options.
+    /// Keep it for the first real model chosen after a simulation.
+    mutating func requestReadOnly() {
+        defaultAccess = .readOnly
+        rules = rules.mapValues { rule in
+            var copy = rule
+            copy.permissions = .readOnly
+            return copy
+        }
+    }
+
     var orderedHarnesses: [Harness] {
         [harness] + HarnessProfiles.supported.filter { $0 != harness && activeRules[$0] != nil }
     }
 
     mutating func setEnabled(_ value: Bool, for harness: Harness) {
         if value {
-            if rules[harness] == nil { rules[harness] = WorkflowHarness() }
+            if rules[harness] == nil { rules[harness] = initialRule }
         } else {
             rules.removeValue(forKey: harness)
             if self.harness == harness { self.harness = .fake }

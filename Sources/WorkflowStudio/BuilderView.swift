@@ -651,7 +651,7 @@ private struct BuilderPreview: View {
 
     @ViewBuilder
     private var proposalNotes: some View {
-        let readOnly = builder.conversation.constraints.contains(.readOnly)
+        let readOnly = builder.conversation.draftReadOnly == true
         if simulated || readOnly {
             VStack(alignment: .leading, spacing: 6) {
                 if simulated {
@@ -669,7 +669,7 @@ private struct BuilderPreview: View {
                     }
                 }
                 if readOnly {
-                    Label("Vérifie la lecture seule dans Permissions avant le lancement.", systemImage: "lock.shield")
+                    Label("Lecture seule demandée pour ce workflow. Réglable dans Permissions.", systemImage: "lock.shield")
                         .feedbackTarget("builder.preview.read-only")
                 }
             }
@@ -800,7 +800,7 @@ struct BuilderBrief: View {
                 .feedbackTarget("builder.constraint.\(constraint.id)")
             }
             if builder.conversation.constraints.contains(.readOnly) {
-                Text("Cette consigne guide le Builder. Vérifie l’accès au projet dans Permissions avant le lancement.")
+                Text("La prochaine proposition demandera la lecture seule au lancement. Les limites dépendent de la connexion et des outils.")
                     .font(.system(size: 12)).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }

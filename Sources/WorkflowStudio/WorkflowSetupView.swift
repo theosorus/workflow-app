@@ -328,7 +328,7 @@ struct LaunchSheet: View {
     }
 
     private func harnessDetail(_ harness: Harness) -> some View {
-        let rule = options.rules[harness] ?? WorkflowHarness()
+        let rule = options.rules[harness] ?? options.initialRule
         let active = options.harness == harness
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 9) {
@@ -409,7 +409,7 @@ struct LaunchSheet: View {
     }
 
     private func resources(_ harness: Harness) -> some View {
-        let rule = options.rules[harness] ?? WorkflowHarness()
+        let rule = options.rules[harness] ?? options.initialRule
         let profile = studio.profiles[harness]
         let missingSkills = rule.skills.subtracting(profile.skills.map(\.id))
         let missingServers = rule.mcpServers?.subtracting(profile.mcpServers.map(\.id)) ?? []
@@ -417,6 +417,10 @@ struct LaunchSheet: View {
             Text("Permissions de \(harness.title)").font(.system(size: 16, weight: .semibold))
             Picker("Accès au projet", selection: binding(harness, \.permissions)) {
                 ForEach(ProfilePermissionMode.allCases) { Text($0.title).tag($0) }
+            }
+            if rule.permissions == .readOnly {
+                Text("La lecture seule s’applique aussi aux agents définis dans le script. Les limites signalées par \(harness.title) figurent dans l’activité.")
+                    .font(.system(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             }
             Toggle("Restreindre les outils autorisés", isOn: Binding(
                 get: { options.rules[harness]?.allowedTools != nil },
@@ -653,13 +657,13 @@ struct LaunchSheet: View {
 
     private func binding<Value>(_ harness: Harness, _ field: WritableKeyPath<WorkflowHarness, Value>) -> Binding<Value> {
         Binding(
-            get: { (options.rules[harness] ?? WorkflowHarness())[keyPath: field] },
+            get: { (options.rules[harness] ?? options.initialRule)[keyPath: field] },
             set: { value in update(harness) { $0[keyPath: field] = value } }
         )
     }
 
     private func update(_ harness: Harness, _ change: (inout WorkflowHarness) -> Void) {
-        var rule = options.rules[harness] ?? WorkflowHarness()
+        var rule = options.rules[harness] ?? options.initialRule
         change(&rule)
         options.rules[harness] = rule
     }

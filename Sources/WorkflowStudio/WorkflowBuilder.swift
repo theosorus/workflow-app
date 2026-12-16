@@ -75,6 +75,7 @@ struct BuilderRequest: Encodable {
     let script: String?
     let size: WorkflowSize
     let clarify: Bool
+    let readOnly: Bool
     let constraints: [String]
 }
 
@@ -100,6 +101,8 @@ struct BuilderConversation: Codable, Identifiable {
     var outputTokens = 0
     var modelChoice: BuilderModel? = nil
     var draftAuthor: BuilderModel? = nil
+    // As with the author, changes to the next request cannot alter an existing proposal.
+    var draftReadOnly: Bool?
     // Optional so conversations from earlier versions can still be opened.
     var unsentText: String?
     var unsentAnswers: [Int: String]?
@@ -260,6 +263,7 @@ final class WorkflowBuilder {
             script: conversation.draft,
             size: conversation.size,
             clarify: conversation.clarify,
+            readOnly: conversation.constraints.contains(.readOnly),
             constraints: BuilderConstraint.allCases.filter { conversation.constraints.contains($0) }.map(\.instruction) + context
         )
         let author = modelChoice
@@ -282,6 +286,7 @@ final class WorkflowBuilder {
                     if let script = reply.script {
                         active.draft = script
                         active.draftAuthor = author
+                        active.draftReadOnly = request.readOnly
                     }
                     active.outputTokens += reply.usage?.output ?? 0
                 }

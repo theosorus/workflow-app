@@ -437,7 +437,7 @@ final class Studio {
             area = .workflow
             tab = .graph
             edit(source)
-            rememberBuilderLaunch(conversation.proposalAuthor, graph: builder.graph, for: file)
+            rememberBuilderLaunch(conversation, graph: builder.graph, for: file)
             builder.link(to: file.path, source: source)
         }
     }
@@ -451,7 +451,7 @@ final class Studio {
         try Data(source.utf8).write(to: url, options: .withoutOverwriting)
         remember(url)
         if let file = selectedFile, file.url.resolvingSymlinksInPath() == url.resolvingSymlinksInPath() {
-            rememberBuilderLaunch(conversation.proposalAuthor, graph: builder.graph, for: file)
+            rememberBuilderLaunch(conversation, graph: builder.graph, for: file)
             builder.link(to: file.path, source: source)
         }
     }
@@ -476,16 +476,19 @@ final class Studio {
         } catch { notice = error.localizedDescription }
     }
 
-    private func rememberBuilderLaunch(_ author: BuilderModel?, graph: WorkflowGraph?, for file: WorkflowFile) {
-        guard let author, author.harness != .fake, let model = author.model, !model.isEmpty else { return }
+    private func rememberBuilderLaunch(_ proposal: BuilderConversation, graph: WorkflowGraph?, for file: WorkflowFile) {
+        let initial = (file.launch ?? LaunchOptions(directory: file.url.deletingLastPathComponent().path))
+            .migrated(using: profiles)
+        var options = initial
+        if proposal.draftReadOnly == true { options.requestReadOnly() }
+        defer { if options != initial { storeLaunch(options, for: file) } }
+        guard let author = proposal.proposalAuthor, author.harness != .fake, let model = author.model, !model.isEmpty else { return }
         let agents = graph?.flattened.compactMap(\.agent) ?? []
         let routedToAuthor: (AgentSource) -> Bool = { agent in
             AgentParameters(source: graph?.source ?? "", agent: agent)
                 .resolvedHarness(inheriting: author.harness) == author.harness
         }
         guard agents.contains(where: routedToAuthor) else { return }
-        var options = (file.launch ?? LaunchOptions(directory: file.url.deletingLastPathComponent().path))
-            .migrated(using: profiles)
         if var rule = options.rules[author.harness] {
             if rule.models.isEmpty {
                 rule.selectProvider(author.providerID)
@@ -495,9 +498,9 @@ final class Studio {
         } else {
             options.rules[author.harness] = .fromProfile(profiles[author.harness], providerID: author.providerID,
                                                          models: [model], defaultModel: model)
+            if options.defaultAccess == .readOnly { options.rules[author.harness]?.permissions = .readOnly }
         }
         if options.harness == .fake || agents.allSatisfy(routedToAuthor) { options.harness = author.harness }
-        storeLaunch(options, for: file)
     }
 
     private func remember(_ url: URL) {
