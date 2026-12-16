@@ -174,6 +174,8 @@ struct Smoke {
         try check(optionsText.contains("allow: [\"read\", \"glob\", \"grep\"]"), "La liste d’outils existante a été perdue.")
         studio.changeAgent(agent.id) { $0.prompt = edited; $0.rawOptions = optionsText }
         try check(studio.dirty && !studio.source.contains(edited), "L’inspecteur doit signaler la modification avant de l’appliquer.")
+        try await wait("prévalidation des options de l’inspecteur") { !studio.validatingAgentDrafts }
+        try check(studio.agentDraftError == nil, studio.agentDraftError ?? "Options non validées.")
         try check(studio.applyAgentDrafts(), "L’inspecteur n’a pas appliqué les changements.")
         try await wait("analyse après modification") { !studio.analyzing }
         try check(studio.dirty, "L’édition de l’agent n’a pas changé le script.")
@@ -378,6 +380,52 @@ struct Smoke {
         try check(studio.tab == .code && studio.source.contains("Consigne avant ouverture du code"),
                   "Le passage au code n’a pas récupéré la modification.")
         try await wait("validation de la dernière modification") { !studio.analyzing }
+        try await checkAgentExpressions(studio, file: file)
+    }
+
+    private static func checkAgentExpressions(_ studio: Studio, file: WorkflowFile) async throws {
+        studio.showTab(.graph)
+        guard let original = studio.graph, studio.save() else { throw StudioError("Graphe absent.") }
+        let nodes = original.flattened.filter { $0.kind == .agent }
+        let first = nodes[0].id, second = nodes[1].id
+        let source = studio.source
+        let revision = studio.revision
+        studio.changeAgent(first) {
+            $0.prompt = "Préparation 🌿"
+            $0.rawOptions = "{\r\n  label: 'Première étape'\r\n}"
+        }
+        studio.changeAgent(second) { $0.fields[.schema] = "{ type: }" }
+        try check(studio.validatingAgentDrafts && !studio.canLaunch && !studio.save(), "Une validation a été contournée.")
+        studio.notice = nil
+        try await wait("la détection du schéma incomplet") { !studio.validatingAgentDrafts }
+        try check(studio.agentDraftError != nil && studio.agentDraftErrorID == second,
+                  "L’erreur causée par le second agent n’a pas été localisée après un ajout de lignes.")
+        studio.nodeID = first
+        studio.showTab(.code)
+        studio.showBuilder(usingCurrentScript: true)
+        studio.prepareLaunch()
+        let copy = studio.storage.appendingPathComponent("test-invalide.js")
+        try check(!studio.save() && !studio.saveCopy(to: copy) && !FileManager.default.fileExists(atPath: copy.path),
+                  "Une option invalide a été enregistrée malgré l’erreur.")
+        let disk = try Data(contentsOf: file.url)
+        try check(studio.tab == .graph && !studio.inBuilder && !studio.runSetup && studio.nodeID == second &&
+                  studio.dirty && studio.agentDrafts.count == 2 && studio.source.utf8.elementsEqual(source.utf8) &&
+                  disk == Data(source.utf8) && studio.revision == revision && studio.graph != nil,
+                  "L’échec de validation a consommé des brouillons, le script ou le graphe.")
+        studio.notice = nil
+        studio.changeAgent(second) { $0 = AgentDraft(rawOptions: "{ model: }") }
+        try await wait("la détection du JavaScript invalide") { !studio.validatingAgentDrafts }
+        try check(studio.agentDraftError != nil && !studio.applyAgentDrafts(), "Les options brutes invalides ont été appliquées.")
+        studio.notice = nil
+        studio.changeAgent(second) { $0.rawOptions = "{ label: 'Premier essai' }" }
+        studio.changeAgent(second) { $0.rawOptions = "{ label: 'Dernier essai' }" }
+        try await wait("la validation de la dernière correction") { !studio.validatingAgentDrafts }
+        try check(studio.agentDraftError == nil && studio.save() && studio.revision == revision + 1 && !studio.analyzing &&
+                  studio.graph?.flattened.contains(where: { $0.title == "Dernier essai" }) == true && studio.agentDrafts.isEmpty,
+                  "La correction n’a pas réutilisé le graphe vérifié ou une analyse ancienne l’a écrasé.")
+        let fresh = try Data(contentsOf: file.url)
+        try check(fresh == Data(studio.source.utf8) && studio.source.contains("Première étape") && !studio.source.contains("Premier essai"),
+                  "Le fichier final a perdu une correction.")
     }
 
     private struct TestPolicy: Decodable {

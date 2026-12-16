@@ -7,40 +7,69 @@ struct AgentDraft: Equatable {
     var rawOptions: String?
     var fields: [AgentField: String] = [:]
     var isEmpty: Bool { prompt == nil && rawOptions == nil && fields.isEmpty }
+    var containsJavaScript: Bool { rawOptions != nil || fields[.schema] != nil }
+
+    struct Preview {
+        let source: String
+        let modifiedOptions: [String: NSRange]
+
+        func agentID(at line: Int?) -> String? {
+            if modifiedOptions.count == 1 { return modifiedOptions.keys.first }
+            guard let line, line > 0 else { return nil }
+            let text = source as NSString
+            var start = 0
+            for _ in 1..<line {
+                guard start < text.length else { return nil }
+                start = NSMaxRange(text.lineRange(for: NSRange(location: start, length: 0)))
+            }
+            let current = text.lineRange(for: NSRange(location: start, length: 0))
+            let matches = modifiedOptions.filter { NSIntersectionRange($0.value, current).length > 0 }
+            return matches.count == 1 ? matches.keys.first : nil
+        }
+    }
 
     static func applying(_ drafts: [String: AgentDraft], to source: String, graph: WorkflowGraph) throws -> String {
+        try preview(drafts, in: source, graph: graph).source
+    }
+
+    static func preview(_ drafts: [String: AgentDraft], in source: String, graph: WorkflowGraph) throws -> Preview {
         let stale = StudioError("Le script a changé. Rouvre l’agent pour vérifier ses paramètres.")
-        var edits: [(NSRange, String)] = []
+        var edits: [(NSRange, String, String?)] = []
         var remaining = drafts
         for node in graph.flattened {
             guard let draft = remaining.removeValue(forKey: node.id) else { continue }
             guard let agent = node.agent else { throw stale }
             if let prompt = draft.prompt {
                 guard let span = agent.prompt, span.text != nil, let range = span.range(in: source) else { throw stale }
-                edits.append((range, JSONValue.literal(prompt)))
+                edits.append((range, JSONValue.literal(prompt), nil))
             }
             if draft.rawOptions != nil || !draft.fields.isEmpty {
                 guard let span = agent.options, let range = span.range(in: source) else { throw stale }
                 let parameters = AgentParameters(source: source, agent: agent)
                 let value = try draft.rawOptions ?? parameters.options(changes: draft.fields)
-                if value == span.contents(in: source) { continue }
+                if value.utf8.elementsEqual(span.contents(in: source).utf8) { continue }
                 guard !value.trimmed.isEmpty else {
                     throw StudioError("Pour retirer les options de « \(node.title) », modifie l’appel dans le script.")
                 }
-                edits.append((range, (span.insert == true ? ", " : "") + value.trimmed))
+                edits.append((range, (span.insert == true ? ", " : "") + value.trimmed, draft.containsJavaScript ? node.id : nil))
             }
         }
         guard remaining.isEmpty else { throw stale }
-        let updated = NSMutableString(string: source)
-        var nextLocation = updated.length
-        for (range, text) in edits.sorted(by: { $0.0.location > $1.0.location }) {
-            guard NSMaxRange(range) <= nextLocation else {
+        let original = source as NSString
+        let updated = NSMutableString(capacity: original.length)
+        var ranges: [String: NSRange] = [:]
+        var cursor = 0
+        for (range, text, id) in edits.sorted(by: { $0.0.location < $1.0.location }) {
+            guard range.location >= cursor else {
                 throw StudioError("Deux modifications concernent la même partie du script. Applique-les séparément.")
             }
-            updated.replaceCharacters(in: range, with: text)
-            nextLocation = range.location
+            updated.append(original.substring(with: NSRange(location: cursor, length: range.location - cursor)))
+            if let id { ranges[id] = NSRange(location: updated.length, length: text.utf16.count) }
+            updated.append(text)
+            cursor = NSMaxRange(range)
         }
-        return updated as String
+        updated.append(original.substring(from: cursor))
+        return Preview(source: updated as String, modifiedOptions: ranges)
     }
 }
 
@@ -96,7 +125,8 @@ enum AgentField: String, CaseIterable {
             let values = text == "[]" ? [] : HarnessProfiles.parseNames(text)
             return String(decoding: try JSONEncoder().encode(values), as: UTF8.self)
         }
-        if self == .schema || (self == .effort && Int(text) != nil) { return text }
+        if self == .schema { return text }
+        if self == .effort, let number = Int(text) { return String(number) }
         if self == .effort && !["low", "medium", "high", "xhigh", "max"].contains(text) {
             throw StudioError("L’effort accepte low, medium, high, xhigh, max ou un entier.")
         }
@@ -177,7 +207,7 @@ struct AgentParameters {
     func options(changes: [AgentField: String]) throws -> String {
         guard let options = agent.options else { return "" }
         let values = try AgentField.allCases.compactMap { field -> (path: String, text: String)? in
-            guard canEdit(field), let value = changes[field], value != text(for: field) else { return nil }
+            guard canEdit(field), let value = changes[field], !value.utf8.elementsEqual(text(for: field).utf8) else { return nil }
             return (field.rawValue, try field.encode(value))
         }
         let original = options.contents(in: source)

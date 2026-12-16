@@ -48,13 +48,20 @@ final class Studio {
     var selectedFile: WorkflowFile? { library.files.first { $0.id == library.selected } }
     var dirty: Bool { !agentDrafts.isEmpty || Data(source.utf8) != savedData }
     private(set) var agentDrafts: [String: AgentDraft] = [:]
+    private let draftReview = AgentDraftReview()
+    var validatingAgentDrafts: Bool { draftReview.checking }
+    var agentDraftError: String? { draftReview.error }
+    var agentDraftErrorID: String? { draftReview.errorID }
     var source = ""
     private var savedData = Data()
     private let fileObserver = ScriptFileObserver()
     private(set) var fileIssue: ScriptFileIssue?
     private(set) var documentRevision = 0
     var documentID: String? { selectedFile.map { "\($0.id)#\(documentRevision)" } }
-    var canLaunch: Bool { selectedFile != nil && graph != nil && !analyzing && !running && fileIssue == nil }
+    var canLaunch: Bool {
+        selectedFile != nil && graph != nil && !analyzing && !running && fileIssue == nil
+            && !validatingAgentDrafts && agentDraftError == nil
+    }
     var graph: WorkflowGraph?
     var graphError: String?
     var graphErrorLine: Int?
@@ -214,6 +221,7 @@ final class Studio {
             fileObserver.stop()
             fileIssue = nil
             library.selected = nil
+            draftReview.reset()
             agentDrafts.removeAll()
             savedData = Data()
             source = ""
@@ -239,6 +247,7 @@ final class Studio {
             let document = try ScriptFile(at: file.url)
             library.selected = file.id
             documentRevision += 1
+            draftReview.reset()
             agentDrafts.removeAll()
             savedData = document.data
             source = document.text
@@ -616,16 +625,33 @@ final class Studio {
     }
 
     func changeAgent(_ id: String, _ change: (inout AgentDraft) -> Void) {
-        guard !analyzing, graphError == nil else { return }
+        guard !analyzing, graphError == nil, let graph, let file = selectedFile else { return }
         var draft = agentDrafts[id] ?? AgentDraft()
         change(&draft)
         agentDrafts[id] = draft.isEmpty ? nil : draft
+        draftReview.schedule(agentDrafts, graph: graph, runtime: runtime, filename: file.url.lastPathComponent)
     }
 
     @discardableResult
     func applyAgentDrafts() -> Bool {
         guard !agentDrafts.isEmpty else { return true }
         guard !analyzing, let graph else { return false }
+        if agentDrafts.values.contains(where: \.containsJavaScript) {
+            guard let validated = draftReview.graph, let updated = validated.source else {
+                if let id = agentDraftErrorID {
+                    area = .workflow
+                    tab = .graph
+                    revealNode(id)
+                }
+                notice = agentDraftError ?? "La vérification des options est en cours. Attends sa fin avant de les appliquer."
+                return false
+            }
+            agentDrafts.removeAll()
+            draftReview.reset()
+            source = updated
+            acceptGraph(validated, preserving: graph.flattened)
+            return true
+        }
         do {
             let updated = try AgentDraft.applying(agentDrafts, to: source, graph: graph)
             agentDrafts.removeAll()
@@ -649,13 +675,13 @@ final class Studio {
 
     func analyze(immediate: Bool = false, preservingNode: Bool = false) {
         analysisTask?.cancel()
+        draftReview.reset()
         guard let file = selectedFile else { return }
         let source = self.source
         let runtime = self.runtime
         // The CLI identifies a node by its UTF-16 offset. Edits to a preceding
         // agent can change all subsequent IDs without changing the structure.
         let previous = preservingNode ? graph?.flattened ?? [] : []
-        let position = previous.firstIndex { $0.id == nodeID }
         analyzing = true
         graphError = nil
         graphErrorLine = nil
@@ -664,21 +690,10 @@ final class Studio {
                 if !immediate { try await Task.sleep(for: .milliseconds(380)) }
                 let latest = try await runtime.graph(of: source, filename: file.url.lastPathComponent)
                 try Task.checkCancellation()
-                graph = latest
-                if let index = library.files.firstIndex(where: { $0.id == file.id }),
-                   latest.meta.name != library.files[index].title, !dirty {
-                    library.files[index].title = latest.meta.name
-                    persist()
+                acceptGraph(latest, preserving: previous)
+                if !agentDrafts.isEmpty {
+                    draftReview.schedule(agentDrafts, graph: latest, runtime: runtime, filename: file.url.lastPathComponent)
                 }
-                let nodes = latest.flattened
-                if let position, previous.map(\.kind) == nodes.map(\.kind) {
-                    nodeID = nodes[position].id
-                    if tab == .code, editorLine == previous[position].line { editorLine = nodes[position].line }
-                } else if !nodes.contains(where: { $0.id == nodeID }) {
-                    nodeID = nodes.first(where: { $0.kind == .agent })?.id
-                }
-                revision += 1
-                analyzing = false
                 if let request = pendingLaunch, request.path == file.path, fileIssue == nil {
                     pendingLaunch = nil
                     resumeRun = request.resume
@@ -697,6 +712,24 @@ final class Studio {
                 analyzing = false
             }
         }
+    }
+
+    private func acceptGraph(_ latest: WorkflowGraph, preserving previous: [GraphNode]) {
+        graph = latest
+        if let index = library.files.firstIndex(where: { $0.id == library.selected }),
+           latest.meta.name != library.files[index].title, !dirty {
+            library.files[index].title = latest.meta.name
+            persist()
+        }
+        let nodes = latest.flattened
+        if let position = previous.firstIndex(where: { $0.id == nodeID }), previous.map(\.kind) == nodes.map(\.kind) {
+            nodeID = nodes[position].id
+            if tab == .code, editorLine == previous[position].line { editorLine = nodes[position].line }
+        } else if !nodes.contains(where: { $0.id == nodeID }) {
+            nodeID = nodes.first(where: { $0.kind == .agent })?.id
+        }
+        revision += 1
+        analyzing = false
     }
 
     func rememberLaunch(_ options: LaunchOptions) throws {
