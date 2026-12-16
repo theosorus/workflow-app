@@ -269,9 +269,11 @@ func verifyWideGraph(runtime: RuntimeSettings, storage: URL, output: URL) async 
             return "Les 152 appels Codex du script ont tous utilisé le simulateur local."
         }
         try await trace.record("branches-calculees", expecting: "Une branche calculée garde son intitulé et le modèle d’agent", host: host) {
+            host.resize(to: CGSize(width: 940, height: 570))
             let source = """
             export const meta = { name: "Recette par page", description: "Vérifier les pages du projet." };
             const pages = ["Accueil", "Paiement", "Assistance"];
+            phase("Audit indépendant");
             await parallel(pages.map(page => () => agent("Évalue le parcours " + page, {
               label: "Revue de chaque page", dw: { executor: "codex" }
             })));
@@ -295,6 +297,14 @@ func verifyWideGraph(runtime: RuntimeSettings, storage: URL, output: URL) async 
             try await wait("les intitulés dynamiques") {
                 host.isEnabled("graph.detail." + fork.id) && host.isEnabled("graph.detail." + loop.id)
                     && host.visibleCard(lane) && host.graphCard(lane).width >= 165 && host.visibleCard(sample)
+            }
+            return "Le modèle d’agent et la boucle décrivent les éléments du script."
+        }
+        try await trace.record("entree", expecting: "L’entrée du graphe reste visible à l’ouverture", host: host) {
+            guard let tree = studio.graph?.flattened, let first = tree.first, first.kind == .phase,
+                  let lane = tree.first(where: { $0.kind == .lane }),
+                  host.graphCard(first).minY - host.graphViewport.minY >= 48 else {
+                throw StudioError("Le cadrage du premier agent a masqué l’entrée.")
             }
             try await host.click("graph.node." + lane.id)
             try await wait("la branche type") { studio.nodeID == lane.id }

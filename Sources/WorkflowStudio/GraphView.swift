@@ -362,7 +362,7 @@ struct WorkflowCanvas: View {
                         proxy: ScrollViewProxy) {
         guard !overview else { return }
         guard previous != viewport, previous.width > 0, previous.height > 0 else {
-            center(layout, zoom: zoom, viewport: viewport, proxy: proxy, animate: false)
+            center(layout, zoom: zoom, viewport: viewport, proxy: proxy, animate: false, initial: true)
             return
         }
         let previousLayout = GraphLayout(nodes: graph.nodes, width: (previous.width - 2 * inset) / readableZoom)
@@ -390,9 +390,13 @@ struct WorkflowCanvas: View {
         pan(layout, zoom: zoom, viewport: viewport, proxy: proxy, target: target, animate: false)
     }
 
-    private func center(_ layout: GraphLayout, zoom: CGFloat, viewport: CGSize, proxy: ScrollViewProxy, animate: Bool) {
+    private func center(_ layout: GraphLayout, zoom: CGFloat, viewport: CGSize, proxy: ScrollViewProxy,
+                        animate: Bool, initial: Bool = false) {
         guard let card = layout.cards.first(where: { $0.id == selection }) else { return }
-        let target = ZoomPoint(position: CGPoint(x: card.frame.midX, y: card.frame.midY),
+        // Preserve the entry and its top margin if the first agent already fits.
+        let showEntry = initial && card.frame.maxY * zoom + 2 * inset <= viewport.height
+            && layout.cards.first(where: { $0.node.kind == .agent })?.id == card.id
+        let target = ZoomPoint(position: CGPoint(x: card.frame.midX, y: showEntry ? 0 : card.frame.midY),
                                viewport: CGPoint(x: viewport.width / 2, y: viewport.height / 2), scale: zoom)
         pan(layout, zoom: zoom, viewport: viewport, proxy: proxy, target: target, animate: animate)
     }
