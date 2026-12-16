@@ -57,8 +57,20 @@ func verifyLibrary(runtime: RuntimeSettings, storage: URL, output: URL, size: CG
             return file.url.lastPathComponent
         }
         guard let first = studio.selectedFile else { throw StudioError("Copie absente.") }
+        try await trace.record("consigne", expecting: "Le texte calculé se lit sans altérer l’expression JavaScript", host: host) {
+            let original = studio.source
+            try await wait("l’aperçu de la consigne") { host.isEnabled("agent.prompt.preview") }
+            try await host.click("agent.prompt.toggle")
+            try await wait("l’expression d’origine") { host.isEnabled("agent.prompt.expression") }
+            guard !host.isEnabled("agent.prompt"), !studio.dirty, studio.source.utf8.elementsEqual(original.utf8) else {
+                throw StudioError("La formule a été remplacée par un texte modifiable.")
+            }
+            return "L’expression reste visible et le script est intact."
+        }
         let notes = "Vendredi, Inès montre la nouvelle bibliothèque."
         try await trace.record("relecture", expecting: "La saisie de notes et le choix de relecture sont disponibles sans JSON", host: host) {
+            try await host.click("agent.prompt.toggle")
+            try await wait("le retour à l’aperçu") { host.isEnabled("agent.prompt.preview") }
             try await host.click("workflow.launch")
             try await host.enterText(notes, into: "workflow.setup.input.notes")
             try await host.click("workflow.setup.input.relecture")

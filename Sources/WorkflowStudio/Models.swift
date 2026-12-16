@@ -109,8 +109,25 @@ struct AgentSource: Decodable {
     let model: String?
     let executor: String?
     let prompt: SourceSpan?
+    let promptPreview: [PromptPart]?
     let options: SourceSpan?
     let objects: [String: AgentObjectSource]?
+}
+
+enum PromptPart: Decodable {
+    case text(String)
+    case expression(SourceSpan)
+
+    private enum CodingKeys: String, CodingKey { case text }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        if let text = try fields.decodeIfPresent(String.self, forKey: .text) {
+            self = .text(text)
+        } else {
+            self = .expression(try SourceSpan(from: decoder))
+        }
+    }
 }
 
 struct AgentObjectSource: Decodable {

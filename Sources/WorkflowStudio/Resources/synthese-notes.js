@@ -4,7 +4,7 @@ export const meta = {
 };
 
 const notes = args?.notes ?? "L’équipe présentera le prototype jeudi. Léa prépare la démonstration. Le budget reste à confirmer.";
-const verifier = args?.relecture ?? true;
+const relecture = args?.relecture ?? true;
 if (!notes.trim()) throw new Error("Ajoute tes notes dans les paramètres du script.");
 
 phase("Compte rendu");
@@ -15,7 +15,7 @@ const synthese = await agent(
 );
 if (synthese == null) throw new Error("La synthèse n’a pas abouti. Consulte la réponse du premier agent.");
 
-if (verifier) {
+if (relecture) {
   phase("Vérification");
   const revision = await agent(
     "Confronte le compte rendu aux notes d’origine. Retire les informations inventées et restaure les actions oubliées. " +

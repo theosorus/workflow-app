@@ -21,6 +21,7 @@ struct AgentInspector: View {
     @State private var page: Page
     @State private var renaming = false
     @State private var expandedPrompt = false
+    @State private var showPromptCode = false
     @FocusState private var editingPrompt: Bool
 
     init(studio: Studio, node: GraphNode) {
@@ -290,6 +291,13 @@ struct AgentInspector: View {
                     .buttonStyle(StudioPlainButton(selected: expandedPrompt))
                     .accessibilityLabel(label).help(label)
                     .feedbackTarget("agent.prompt.expand")
+                } else if form.parameters.agent.promptPreview != nil {
+                    Button { showPromptCode.toggle() } label: {
+                        Label(showPromptCode ? "Aperçu" : "Expression JS", systemImage: showPromptCode ? "eye" : "curlybraces")
+                            .font(.system(size: 12, weight: .medium)).frame(minHeight: 20)
+                    }
+                    .buttonStyle(.plain).foregroundStyle(Palette.accent)
+                    .feedbackTarget("agent.prompt.toggle")
                 }
             }
             if let span = form.parameters.agent.prompt, let original = span.text {
@@ -305,11 +313,7 @@ struct AgentInspector: View {
                     .accessibilityLabel("Consigne de l’agent")
                     .feedbackTarget("agent.prompt")
             } else {
-                if let expression = form.parameters.agent.prompt {
-                    MonospaceBlock(text: expression.contents(in: studio.source))
-                }
-                Text("Le script calcule la consigne. Utilise « Voir la ligne » pour la modifier.")
-                    .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                PromptPreview(agent: form.parameters.agent, source: studio.source, showCode: $showPromptCode)
             }
         }
     }
