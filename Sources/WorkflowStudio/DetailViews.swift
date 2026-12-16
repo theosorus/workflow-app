@@ -346,14 +346,16 @@ struct RunView: View {
 
 struct RuntimeSheet: View {
     let studio: Studio
+    let initialHarness: Harness
     @Environment(\.dismiss) private var dismiss
     @State private var settings: RuntimeSettings
     @State private var profiles: HarnessProfiles
     @State private var tab = 0
     @State private var error: String?
 
-    init(studio: Studio) {
+    init(studio: Studio, initialHarness: Harness = .claude) {
         self.studio = studio
+        self.initialHarness = initialHarness
         _settings = State(initialValue: studio.library.settings)
         _profiles = State(initialValue: studio.profiles)
     }
@@ -368,7 +370,7 @@ struct RuntimeSheet: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             if tab == 0 {
-                ProfileSettingsView(profiles: $profiles)
+                ProfileSettingsView(profiles: $profiles, initialHarness: initialHarness)
             } else {
                 runtimePaths
             }

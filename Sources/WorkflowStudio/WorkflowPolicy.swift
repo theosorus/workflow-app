@@ -1,8 +1,8 @@
 import Foundation
 
 struct LaunchIssue: LocalizedError {
-    enum Field: Equatable {
-        case directory, args, budget, concurrency, timeoutMs, models(Harness), connection(Harness), script
+    enum Field: Hashable {
+        case directory, args, budget, concurrency, timeoutMs, models(Harness), connection(Harness), resources(Harness), script
     }
 
     let field: Field
@@ -174,8 +174,14 @@ struct LaunchOptions: Codable, Equatable {
             guard let rule = activeRules[executor], rule.effectiveModel != nil else {
                 return LaunchIssue(field: .models(executor), message: "Choisis au moins un modèle pour \(executor.title).")
             }
-            if let id = rule.providerID, !profiles[executor].providers.contains(where: { $0.id == id }) {
+            let profile = profiles[executor]
+            if let id = rule.providerID, !profile.providers.contains(where: { $0.id == id }) {
                 return LaunchIssue(field: .connection(executor), message: "La connexion de \(executor.title) a été retirée. Choisis-en une autre.")
+            }
+            if !rule.skills.isSubset(of: profile.skills.map(\.id))
+                || !(rule.mcpServers ?? []).isSubset(of: profile.mcpServers.map(\.id)) {
+                return LaunchIssue(field: .resources(executor),
+                                   message: "Un skill ou serveur MCP de \(executor.title) a été retiré. Vérifie les permissions du workflow.")
             }
         }
         return nil

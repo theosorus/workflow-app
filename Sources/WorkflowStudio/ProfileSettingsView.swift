@@ -3,7 +3,12 @@ import UniformTypeIdentifiers
 
 struct ProfileSettingsView: View {
     @Binding var profiles: HarnessProfiles
-    @State private var selection: Harness = .claude
+    @State private var selection: Harness
+
+    init(profiles: Binding<HarnessProfiles>, initialHarness: Harness = .claude) {
+        _profiles = profiles
+        _selection = State(initialValue: initialHarness == .fake ? .claude : initialHarness)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
