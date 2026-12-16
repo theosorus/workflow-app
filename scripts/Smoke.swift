@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 #if STUDIO_TEST_HOST
 @testable import WorkflowStudio
 #endif
@@ -15,6 +16,7 @@ struct Smoke {
             try checkArguments()
             try checkResultOutline()
             try checkAgentReport()
+            try checkResultExport()
             try checkRunState()
             try checkArchiveRecovery()
             try await checkWorkflow(runtime)
@@ -198,6 +200,29 @@ struct Smoke {
             try check(ResultPreview(raw, structured: false) == nil, "Le rapport doit afficher le texte intégral sans conversion.")
         }
         try check(ResultPreview(markdown, structured: true) == nil, "Un JSON incomplet ne doit pas être lu en Markdown.")
+    }
+
+    private static func checkResultExport() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        for (text, structured, ext) in [
+            ("# Bilan\r\n\r\n- e\u{0301}té ✅\r\n", false, "md"),
+            (#"{"clé":[true,null,"↩︎"]}"#, true, "json"),
+            (#"{"clé":"simple chaîne"}"#, false, "txt"),
+            (String(repeating: "é😀\n", count: 10_000), false, "txt")
+        ] {
+            let type = ResultDocument.type(structured: structured, preview: ResultPreview(text, structured: structured))
+            let name = ResultDocument.suggestedName("   ../Livraison : \n parcours  ", type: type)
+            try check(name == "Livraison parcours." + ext, "Nom ou extension incorrects pour l’export du bilan.")
+            let target = directory.appendingPathComponent(name)
+            try ResultDocument(text).contents.write(to: target, options: .atomic, originalContentsURL: nil)
+            let bytes = try Data(contentsOf: target)
+            try check(bytes.elementsEqual(text.utf8), "L’export a altéré ou coupé le résultat.")
+        }
+        let long = ResultDocument.suggestedName(String(repeating: "🏝️", count: 200), type: .plainText)
+        try check(long.utf8.count <= 164 && ResultDocument.suggestedName("..", type: .plainText) == "Résultat.txt",
+                  "Le nom proposé ne convient pas à un fichier local.")
     }
 
     private static func checkRunState() throws {

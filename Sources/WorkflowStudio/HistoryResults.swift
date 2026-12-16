@@ -85,7 +85,8 @@ struct HistoryResults: View {
                     overview
                     warnings
                     if let result = receipt?.result {
-                        ResultCard(title: "Résultat du workflow", value: result, target: "history.copy-result",
+                        ResultCard(kind: .workflow, subject: run.workflow ?? run.id,
+                                   value: result, target: "history.copy-result",
                                    structured: receipt?.structuredResult == true)
                     } else if studio.displayedStatus(for: run) == "completed" {
                         Text(receipt == nil ? "Aucun bilan local pour cette exécution. Les réponses disponibles figurent dans le journal."
@@ -236,8 +237,9 @@ struct HistoryResults: View {
                         RunNotice(message: gap.element.message)
                     }
                     if let value = entry.value?.formatted {
-                        ResultCard(title: "Réponse de l’agent", value: value, target: "history.copy-agent." + entry.id,
-                                   structured: entry.value?.isContainer == true, accent: Palette.sky)
+                        ResultCard(kind: .agent, subject: entry.label,
+                                   value: value, target: "history.copy-agent." + entry.id,
+                                   structured: entry.value?.isContainer == true)
                     }
                     if let message = entry.error?.description {
                         RunNotice(message: message, icon: "xmark.circle", tint: Palette.rose)

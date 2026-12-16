@@ -107,11 +107,13 @@ enum ResultPreview {
 }
 
 struct ResultCard: View {
-    let title: String
+    enum Kind { case workflow, agent }
+    let kind: Kind
+    let subject: String
     let value: String
     let target: String
     let structured: Bool
-    var accent = Palette.mint
+    private var title: String { kind == .workflow ? "Résultat du workflow" : "Réponse de l’agent" }
     @Environment(\.resultPasteboard) private var pasteboard
     @State private var expanded = false
     @State private var copied: Bool?
@@ -124,24 +126,33 @@ struct ResultCard: View {
         let canExpand = expanded || preview.utf8.count < value.utf8.count
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 9) {
-                Image(systemName: "text.alignleft").foregroundStyle(accent).accessibilityHidden(true)
-                Text(title).font(.system(size: 15, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
+                Image(systemName: "text.alignleft").foregroundStyle(kind == .workflow ? Palette.mint : Palette.sky)
+                    .accessibilityHidden(true)
+                ViewThatFits(in: .horizontal) {
+                    Text(title).fixedSize()
+                    Text(kind == .workflow ? "Résultat" : "Réponse")
+                }
+                .font(.system(size: 15, weight: .semibold)).layoutPriority(1)
+                .accessibilityLabel(title).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
                 if formatted != nil {
                     Button { showSource.toggle() } label: {
                         Label(showSource ? "Lecture" : structured ? "JSON" : "Source",
                               systemImage: showSource ? "list.bullet" : structured ? "curlybraces" : "text.alignleft")
                     }
                     .buttonStyle(StudioButton())
+                    .fixedSize()
                     .help(showSource ? "Lire le résultat mis en forme" : "Afficher le texte original")
                     .feedbackTarget(target + ".toggle")
                 }
+                ExportResultButton(value: value, subject: subject,
+                                   type: ResultDocument.type(structured: structured, preview: formatted), target: target)
                 Button(action: copy) {
                     Label(copied == true ? "Copié" : "Copier",
                           systemImage: copied == true ? "checkmark" : "doc.on.doc")
                 }
                 .buttonStyle(StudioButton())
+                .fixedSize()
                 .feedbackTarget(target)
                 .accessibilityLabel(copied == true ? "Copié" : "Copier le contenu de « \(title) »")
                 .help("Copier le texte intégral")
