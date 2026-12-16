@@ -2,6 +2,8 @@ import SwiftUI
 
 /// Shared colors for the studio, the editor chrome and the native sheets.
 enum Palette {
+    static let disabledOpacity = 0.8
+    static let selectionOpacity = 0.14
     static let background = rgb(0x0E1018)
     static let sidebar = rgb(0x141620)
     static let panel = rgb(0x191C28)
@@ -60,7 +62,7 @@ struct StudioButton: ButtonStyle {
                         .allowsHitTesting(false)
                 }
                 .contentShape(shape)
-                .opacity(!enabled ? 0.65 : pressed ? 0.76 : 1)
+                .opacity(!enabled ? Palette.disabledOpacity : pressed ? 0.76 : 1)
                 .onHover { hovered = $0 }
         }
     }
@@ -87,11 +89,11 @@ struct StudioPlainButton: ButtonStyle {
             label
                 .foregroundStyle(selected ? tint : (hovered && enabled ? Palette.ink : Palette.muted))
                 .background {
-                    let fill = selected ? tint.opacity(0.14) : hovered && enabled ? Color.white.opacity(0.06) : .clear
+                    let fill = selected ? tint.opacity(Palette.selectionOpacity) : hovered && enabled ? Color.white.opacity(0.06) : .clear
                     RoundedRectangle(cornerRadius: 8, style: .continuous).fill(fill)
                 }
                 .contentShape(Rectangle())
-                .opacity(!enabled ? 0.5 : pressed ? 0.7 : 1)
+                .opacity(!enabled ? Palette.disabledOpacity : pressed ? 0.8 : 1)
                 .onHover { hovered = $0 }
         }
     }
@@ -112,6 +114,7 @@ struct StudioIconButton: View {
         .buttonStyle(StudioPlainButton(selected: selected))
         .help(label)
         .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -157,5 +160,92 @@ struct MonospaceBlock: View {
             .lineSpacing(2)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(11).background(Palette.background, in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+extension View {
+    func studioTab(selected: Bool) -> some View {
+        buttonStyle(StudioPlainButton(selected: selected))
+            .overlay(alignment: .bottom) {
+                if selected {
+                    Capsule().fill(Palette.accent).frame(height: 2)
+                        .padding(.horizontal, 9)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    func studioProseField(_ name: String) -> some View {
+        modifier(ProseNavigation(name: name))
+    }
+}
+
+/// Buttons on the main Tab path also activate with Space when full keyboard access is off.
+struct StudioKeyButton<Label: View>: View {
+    var inTabOrder = true
+    let action: () -> Void
+    @ViewBuilder var label: () -> Label
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Button(action: action, label: label)
+            .overlay { FocusOutline() }
+            .focusable(inTabOrder && enabled)
+            .focusEffectDisabled()
+            .onKeyPress(keys: [.space, .return]) { event in
+                guard inTabOrder, enabled, event.modifiers.isEmpty else { return .ignored }
+                action()
+                return .handled
+            }
+    }
+
+    private struct FocusOutline: View {
+        @Environment(\.isFocused) private var focused
+        var body: some View {
+            if focused {
+                RoundedRectangle(cornerRadius: 9).strokeBorder(Palette.accent, lineWidth: 2)
+                    .padding(-3).allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+/// Resolve the containing window locally, even in a sheet or a second Studio window.
+/// Code editors intentionally keep the default indentation behavior.
+private struct ProseNavigation: ViewModifier {
+    let name: String
+    @State private var anchor = WindowAnchor()
+
+    func body(content: Content) -> some View {
+        content
+            .background { Anchor(owner: anchor).allowsHitTesting(false).accessibilityHidden(true) }
+            .onKeyPress(keys: [.tab, KeyEquivalent("\u{19}")], phases: [.down, .repeat]) { event in
+                guard event.modifiers.isDisjoint(with: [.command, .control, .option]),
+                      let window = anchor.view?.window else { return .ignored }
+                if event.modifiers.contains(.shift) || event.key.character == "\u{19}" {
+                    window.selectPreviousKeyView(nil)
+                } else {
+                    window.selectNextKeyView(nil)
+                }
+                return .handled
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(name)
+    }
+
+    private final class WindowAnchor {
+        weak var view: NSView?
+    }
+
+    private struct Anchor: NSViewRepresentable {
+        let owner: WindowAnchor
+        func makeNSView(context: Context) -> NSView {
+            let view = NSView()
+            owner.view = view
+            return view
+        }
+        func updateNSView(_ view: NSView, context: Context) {}
     }
 }

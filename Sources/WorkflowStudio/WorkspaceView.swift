@@ -1,5 +1,15 @@
 import SwiftUI
 
+extension Studio.Tab {
+    var shortcut: KeyEquivalent {
+        switch self {
+        case .graph: "1"
+        case .code: "2"
+        case .run: "3"
+        }
+    }
+}
+
 struct WorkspaceView: View {
     let studio: Studio
     let scriptSession: ScriptEditorSession
@@ -38,6 +48,7 @@ struct WorkspaceView: View {
                         Text(tab.rawValue)
                         if tab == .run && studio.visibleRun?.status == "running" {
                             Circle().fill(Palette.mint).frame(width: 6, height: 6)
+                                .accessibilityLabel("Exécution en cours")
                         } else if studio.graphError != nil && tab == (studio.graphNeedsRuntimeSetup ? .graph : .code) {
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.amber)
                                 .accessibilityLabel(studio.graphNeedsRuntimeSetup ? "Moteur indisponible" : "Erreur de script")
@@ -46,8 +57,9 @@ struct WorkspaceView: View {
                     .font(.system(size: 13, weight: active ? .semibold : .medium))
                     .padding(.horizontal, 10).frame(height: 32)
                 }
-                .buttonStyle(StudioPlainButton(selected: active))
-                .accessibilityAddTraits(active ? .isSelected : [])
+                .studioTab(selected: active)
+                .keyboardShortcut(tab.shortcut)
+                .help("\(tab.rawValue)  ⌘\(String(tab.shortcut.character))")
                 .feedbackTarget("workflow.tab.\(tab.rawValue)")
             }
             if studio.analyzing {

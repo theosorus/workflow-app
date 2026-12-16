@@ -145,6 +145,7 @@ struct StudioView: View {
                     Text(studio.graph?.meta.name ?? file.title).font(.system(size: 16, weight: .semibold))
                         .lineLimit(1).truncationMode(.middle)
                         .help(studio.graph?.meta.description ?? file.title)
+                        .accessibilityAddTraits(.isHeader)
                     if studio.dirty {
                         Circle().fill(Palette.amber).frame(width: 6, height: 6)
                             .accessibilityLabel("Modifications non enregistrées")
@@ -167,6 +168,7 @@ struct StudioView: View {
         } else {
             HStack(spacing: 9) {
                 Text(studio.area.rawValue).font(.system(size: 17, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
                 if studio.inBuilder {
                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .medium))
                         .foregroundStyle(Palette.muted).accessibilityHidden(true)

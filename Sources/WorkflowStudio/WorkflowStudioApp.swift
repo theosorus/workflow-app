@@ -35,9 +35,9 @@ struct WorkflowStudioApp: App {
                 Button("Historique") { studio.loadHistory() }.keyboardShortcut("h", modifiers: [.command, .shift])
                 Divider()
                 Group {
-                    Button("Graphe") { studio.showTab(.graph) }.keyboardShortcut("1")
-                    Button("Script") { studio.showTab(.code) }.keyboardShortcut("2")
-                    Button("Activité") { studio.showTab(.run) }.keyboardShortcut("3")
+                    ForEach(Studio.Tab.allCases, id: \.self) { tab in
+                        Button(tab.rawValue) { studio.showTab(tab) }.keyboardShortcut(tab.shortcut)
+                    }
                     Button("Réglages du workflow") { studio.showWorkflowSettings() }
                     Button("Modifier avec le Builder") { studio.showBuilder(usingCurrentScript: true) }
                         .disabled(studio.builder.busy)
