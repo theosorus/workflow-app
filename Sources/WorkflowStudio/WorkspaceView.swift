@@ -72,7 +72,9 @@ struct WorkspaceView: View {
         if let graph = studio.graph {
             GeometryReader { viewport in
                 HStack(spacing: 0) {
-                    WorkflowCanvas(graph: graph, selection: Binding(get: { studio.nodeID }, set: studio.selectNode))
+                    WorkflowCanvas(graph: graph, selection: Binding(get: { studio.nodeID }, set: studio.selectNode),
+                                   defaultHarness: studio.selectedFile?.launch?.harness ?? .fake,
+                                   openScript: { studio.showTab(.code) }, navigation: studio.nodeNavigation)
                         .id(studio.selectedFile?.id)
                     if studio.inspectorOpen, let node = graph.flattened.first(where: { $0.id == studio.nodeID }) {
                         Divider().overlay(Palette.line)
@@ -152,7 +154,7 @@ struct WorkspaceView: View {
                 if studio.agentDrafts.count > 1 {
                     Menu {
                         ForEach(studio.graph?.flattened.filter { studio.agentDrafts[$0.id] != nil } ?? []) { item in
-                            Button(item.title) { studio.selectNode(item.id) }
+                            Button(item.title) { studio.revealNode(item.id) }
                         }
                     } label: { Text("Modifications") }
                     .menuStyle(.borderlessButton).fixedSize()

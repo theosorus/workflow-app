@@ -450,8 +450,10 @@ struct Feedback {
             runs.append(await verifyCreation(runtime: runtime, storage: work, output: output, size: size))
             runs.append(await multiQuestions(runtime: runtime, storage: work, output: output, size: size))
             runs.append(await resumeComposer(runtime: runtime, storage: work, output: output, size: size))
+            runs.append(await verifyGraph(runtime: runtime, storage: work, output: output, size: size))
             runs.append(await recover(runtime: runtime, storage: work, output: output, size: size))
         }
+        runs.append(await verifyGraphNavigation(runtime: runtime, storage: work, output: output))
         let fixture = RuntimeSettings(cli: arguments[5])
         let policy = WorkflowPolicyScenario(runtime: fixture, storage: work, output: output)
         runs.append(await policy.run())

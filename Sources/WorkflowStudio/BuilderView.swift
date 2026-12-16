@@ -564,7 +564,10 @@ private struct BuilderPreview: View {
             if !preview, let draft = builder.conversation.draft {
                 JavaScriptEditor(text: .constant(draft), readOnly: true, line: node?.line)
             } else if let graph = builder.graph {
-                WorkflowCanvas(graph: graph, selection: $selectedNode)
+                let file = studio.library.files.first { $0.path == builder.conversation.origin }
+                WorkflowCanvas(graph: graph, selection: $selectedNode,
+                               defaultHarness: builder.conversation.hasProposal ? builder.conversation.proposalAuthor?.harness : file?.launch?.harness ?? .fake,
+                               openScript: { preview = false })
             } else if builder.analyzing {
                 ProgressView("Analyse du script…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

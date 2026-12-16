@@ -135,6 +135,7 @@ final class Studio {
     var analyzing = false
     var revision = 0
     var nodeID: String?
+    var nodeNavigation = 0
     var tab: Tab = .graph
     private(set) var area: Area = .library
     private(set) var returnArea: Area = .library
@@ -238,6 +239,11 @@ final class Studio {
     func selectNode(_ id: String?) {
         nodeID = id
         if id != nil { inspectorOpen = true }
+    }
+
+    func revealNode(_ id: String) {
+        selectNode(id)
+        nodeNavigation += 1
     }
 
     func select(_ file: WorkflowFile) {

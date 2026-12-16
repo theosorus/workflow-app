@@ -28,7 +28,7 @@ struct StudioSearch: View {
                 Result(id: node.id, title: node.title, details: "\(file.title) · ligne \(node.line)", icon: "sparkles") {
                     studio.select(file)
                     studio.showTab(.graph)
-                    studio.selectNode(node.id)
+                    studio.revealNode(node.id)
                 }
             }
         }
