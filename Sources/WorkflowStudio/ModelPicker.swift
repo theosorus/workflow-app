@@ -22,7 +22,8 @@ struct ModelList: View {
     var body: some View {
         let state = studio.modelCatalog.state(for: key)
         let missing = providerID.map { id in !studio.profiles[harness].providers.contains { $0.id == id } } ?? false
-        let models = missing ? [] : choices(state)
+        let catalog = choices(state)
+        let models = missing ? [] : catalog.models
         let search = query.trimmed
         let canFilter = multiple && !selected.isEmpty && (models.count > 3 || selectedOnly)
         let checked = Set(selected)
@@ -116,7 +117,8 @@ struct ModelList: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 4) {
                             ForEach(filtered) { model in
-                                row(model, focused: searching && candidate?.id == model.id)
+                                row(model, focused: searching && candidate?.id == model.id,
+                                    unlisted: catalog.unlisted.contains(model.id))
                             }
                         }
                         .padding(.trailing, 4)
@@ -175,7 +177,7 @@ struct ModelList: View {
         selectedOnly = false
     }
 
-    private func row(_ model: CatalogModel, focused: Bool) -> some View {
+    private func row(_ model: CatalogModel, focused: Bool, unlisted: Bool) -> some View {
         let checked = selected.contains(model.id)
         let symbol = multiple ? (checked ? "checkmark.square.fill" : "square") : (checked ? "checkmark.circle.fill" : "circle")
         return Button {
@@ -198,6 +200,13 @@ struct ModelList: View {
                     }
                 }
                 Spacer(minLength: 0)
+                if unlisted {
+                    Label("Hors catalogue", systemImage: "exclamationmark.triangle")
+                        .font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.amber)
+                        .fixedSize()
+                        .help("Modèle enregistré, absent du dernier catalogue de cette connexion.")
+                        .feedbackTarget(target("unlisted") + "." + model.id)
+                }
                 if model.id == workflowDefault {
                     Text("Par défaut")
                         .font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.accent)
@@ -223,13 +232,14 @@ struct ModelList: View {
         "\(multiple ? "workflow" : "builder").catalog.\(action)"
     }
 
-    private func choices(_ state: ModelCatalog.State?) -> [CatalogModel] {
-        let listed: [CatalogModel]
-        if case let .loaded(models)? = state { listed = models }
-        else { listed = [] }
+    private func choices(_ state: ModelCatalog.State?) -> (models: [CatalogModel], unlisted: Set<String>) {
+        guard case let .loaded(listed)? = state else {
+            return (selected.map { CatalogModel(id: $0) }, [])
+        }
         let available = Set(listed.map(\.id))
-        // Checking a row should not move its neighbors while selecting several models.
-        return selected.filter { !available.contains($0) }.map { CatalogModel(id: $0) } + listed
+        // A saved model can still work even when the provider no longer advertises it.
+        let unlisted = selected.filter { !available.contains($0) }
+        return (unlisted.map { CatalogModel(id: $0) } + listed, Set(unlisted))
     }
 
     private func refresh(reload: Bool = false) {
