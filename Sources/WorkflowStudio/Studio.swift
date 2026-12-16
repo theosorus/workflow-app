@@ -121,11 +121,13 @@ final class Studio {
     var library = Library(files: [], selected: nil, settings: RuntimeSettings())
     var runtime: RuntimeClient { RuntimeClient(settings: library.settings) }
     var selectedFile: WorkflowFile? { library.files.first { $0.id == library.selected } }
-    var dirty: Bool { Data(source.utf8) != savedData }
+    var dirty: Bool { !agentDrafts.isEmpty || Data(source.utf8) != savedData }
+    private(set) var agentDrafts: [String: AgentDraft] = [:]
     var source = ""
     private var savedData = Data()
     var graph: WorkflowGraph?
     var graphError: String?
+    var graphErrorLine: Int?
     var analyzing = false
     var revision = 0
     var nodeID: String?
@@ -134,6 +136,7 @@ final class Studio {
     var inBuilder = false
     var notice: String?
     var runSetup = false
+    private var pendingLaunchPath: String?
     var workflowSettingsOpen = false
     var resumeRun: HistoryRun?
     var settingsOpen = false
@@ -214,10 +217,13 @@ final class Studio {
         if selected {
             analysisTask?.cancel()
             library.selected = nil
+            agentDrafts.removeAll()
             savedData = Data()
             source = ""
             graph = nil
             graphError = nil
+            graphErrorLine = nil
+            pendingLaunchPath = nil
             analyzing = false
             nodeID = nil
             if let replacement = library.files.first { open(replacement) }
@@ -230,11 +236,14 @@ final class Studio {
             let data = try Data(contentsOf: file.url)
             guard let text = String(data: data, encoding: .utf8) else { throw StudioError("Le fichier doit être encodé en UTF-8.") }
             library.selected = file.id
+            agentDrafts.removeAll()
             savedData = data
             source = text
             graph = nil
             nodeID = nil
             graphError = nil
+            graphErrorLine = nil
+            pendingLaunchPath = nil
             tab = .graph
             editorLine = nil
             inHistory = false
@@ -276,6 +285,7 @@ final class Studio {
 
     func showBuilder(usingCurrentScript: Bool = false) {
         if usingCurrentScript, let file = selectedFile {
+            guard !builder.busy, applyAgentDrafts() else { return }
             let digest = BuilderConversation.digest(source)
             if let existing = builder.conversations.first(where: { $0.origin == file.path && $0.originDigest == digest }) {
                 if existing.id != builder.selectedID { builder.select(existing.id, runtime: runtime) }
@@ -339,7 +349,8 @@ final class Studio {
                 guard allowSwitch() else { return }
                 open(file)
             }
-            guard selectedFile?.path == file.path, conversation.originDigest == BuilderConversation.digest(self.source) else {
+            guard selectedFile?.path == file.path, agentDrafts.isEmpty,
+                  conversation.originDigest == BuilderConversation.digest(self.source) else {
                 notice = "Le script d’origine a changé. Enregistre la proposition comme nouveau workflow."
                 return
             }
@@ -420,9 +431,24 @@ final class Studio {
     }
 
     func revealAgentSource(line: Int) {
+        guard applyAgentDrafts() else { return }
         editorLine = line
         editorNavigation += 1
         tab = .code
+    }
+
+    func showTab(_ next: Tab) {
+        guard next != .code || applyAgentDrafts() else { return }
+        tab = next
+    }
+
+    func prepareLaunch() {
+        guard !running, let file = selectedFile, graphError == nil, applyAgentDrafts() else { return }
+        if analyzing {
+            pendingLaunchPath = file.path
+        } else if graph != nil {
+            runSetup = true
+        }
     }
 
     func availableModels(for harness: Harness?) -> [String] {
@@ -466,6 +492,7 @@ final class Studio {
     func save() -> Bool {
         guard let file = selectedFile else { return false }
         guard dirty else { return true }
+        guard applyAgentDrafts() else { return false }
         do {
             try verifyDisk(file)
             let data = Data(source.utf8)
@@ -489,32 +516,32 @@ final class Studio {
     }
 
     func edit(_ source: String) {
+        guard agentDrafts.isEmpty else { return }
         self.source = source
         analyze()
     }
 
-    func applyAgentEdits(node: GraphNode, prompt: String, options: String) {
-        guard !analyzing, graphError == nil, let agent = node.agent else { return }
-        var edits: [(NSRange, String)] = []
-        if let span = agent.prompt, let original = span.text, original != prompt, let range = span.range(in: source) {
-            edits.append((range, JSONValue.literal(prompt)))
+    func changeAgent(_ id: String, _ change: (inout AgentDraft) -> Void) {
+        guard !analyzing, graphError == nil else { return }
+        var draft = agentDrafts[id] ?? AgentDraft()
+        change(&draft)
+        agentDrafts[id] = draft.isEmpty ? nil : draft
+    }
+
+    @discardableResult
+    func applyAgentDrafts() -> Bool {
+        guard !agentDrafts.isEmpty else { return true }
+        guard !analyzing, let graph else { return false }
+        do {
+            let updated = try AgentDraft.applying(agentDrafts, to: source, graph: graph)
+            agentDrafts.removeAll()
+            source = updated
+            analyze(immediate: true, preservingNode: true)
+            return true
+        } catch {
+            notice = error.localizedDescription
+            return false
         }
-        if let span = agent.options, options != span.contents(in: source), let range = span.range(in: source) {
-            let trimmed = options.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                let replacement = span.insert == true ? ", " + trimmed : trimmed
-                edits.append((range, replacement))
-            } else if span.insert != true {
-                notice = "Pour retirer le deuxième argument, modifie l’appel dans le script."
-                return
-            }
-        }
-        guard !edits.isEmpty else { return }
-        let updated = NSMutableString(string: source)
-        for (range, text) in edits.sorted(by: { $0.0.location > $1.0.location }) {
-            updated.replaceCharacters(in: range, with: text)
-        }
-        edit(updated as String)
     }
 
     func configure(_ settings: RuntimeSettings) {
@@ -526,13 +553,18 @@ final class Studio {
         if inHistory { loadHistory() }
     }
 
-    func analyze(immediate: Bool = false) {
+    func analyze(immediate: Bool = false, preservingNode: Bool = false) {
         analysisTask?.cancel()
         guard let file = selectedFile else { return }
         let source = self.source
         let runtime = self.runtime
+        // The CLI identifies a node by its UTF-16 offset. Edits to a preceding
+        // agent can change all subsequent IDs without changing the structure.
+        let previous = preservingNode ? graph?.flattened ?? [] : []
+        let position = previous.firstIndex { $0.id == nodeID }
         analyzing = true
         graphError = nil
+        graphErrorLine = nil
         analysisTask = Task {
             do {
                 if !immediate { try await Task.sleep(for: .milliseconds(380)) }
@@ -545,15 +577,28 @@ final class Studio {
                     persist()
                 }
                 let nodes = latest.flattened
-                if !nodes.contains(where: { $0.id == nodeID }) {
+                if let position, previous.map(\.kind) == nodes.map(\.kind) {
+                    nodeID = nodes[position].id
+                    if tab == .code, editorLine == previous[position].line { editorLine = nodes[position].line }
+                } else if !nodes.contains(where: { $0.id == nodeID }) {
                     nodeID = nodes.first(where: { $0.kind == .agent })?.id
                 }
                 revision += 1
                 analyzing = false
+                if pendingLaunchPath == file.path {
+                    pendingLaunchPath = nil
+                    runSetup = true
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 graph = nil
                 graphError = error.localizedDescription
+                graphErrorLine = (error as? StudioError)?.line
+                if pendingLaunchPath == file.path {
+                    pendingLaunchPath = nil
+                    resumeRun = nil
+                    tab = .graph
+                }
                 analyzing = false
             }
         }
@@ -574,7 +619,7 @@ final class Studio {
         }
         guard selectedFile?.path == setup.path else { return }
         resumeRun = run
-        runSetup = true
+        prepareLaunch()
     }
 
     func canResume(_ run: HistoryRun) -> Bool {
@@ -584,7 +629,7 @@ final class Studio {
 
     func launch(_ configuration: LaunchOptions, acknowledgeUnconfirmed: Bool = false, simulateOnly: Bool = false) throws {
         guard !running, let file = selectedFile else { return }
-        guard graph != nil, !analyzing else { throw StudioError("Attends la validation du script avant le lancement.") }
+        guard graph != nil, !analyzing, agentDrafts.isEmpty else { throw StudioError("Applique les modifications et attends la validation du script avant le lancement.") }
         let savedOptions = configuration.migrated(using: profiles)
         var options = savedOptions
         if simulateOnly && resumeRun == nil { options.harness = .fake }

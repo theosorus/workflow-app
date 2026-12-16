@@ -92,6 +92,7 @@ struct Smoke {
         let studio = Studio(storage: storage)
         studio.configure(RuntimeSettings(cli: cli.path, node: ""))
         try await checkProfiles(storage)
+        try await checkDrafts(runtime: cli, directory: storage.appendingPathComponent("drafts", isDirectory: true))
 
         try await wait("analyse du script") { !studio.analyzing }
         guard let graph = studio.graph else { throw StudioError(studio.graphError ?? "Graphe absent.") }
@@ -106,7 +107,9 @@ struct Smoke {
                                                           .executor: "claude-code", .model: "haiku-fixture"])
         try check(optionsText != span.contents(in: studio.source), "L’inspecteur n’a pas modifié les options.")
         try check(optionsText.contains("allow: [\"read\", \"glob\", \"grep\"]"), "La liste d’outils existante a été perdue.")
-        studio.applyAgentEdits(node: agent, prompt: edited, options: optionsText)
+        studio.changeAgent(agent.id) { $0.prompt = edited; $0.rawOptions = optionsText }
+        try check(studio.dirty && !studio.source.contains(edited), "L’inspecteur doit signaler la modification avant de l’appliquer.")
+        try check(studio.applyAgentDrafts(), "L’inspecteur n’a pas appliqué les changements.")
         try await wait("analyse après modification") { !studio.analyzing }
         try check(studio.dirty, "L’édition de l’agent n’a pas changé le script.")
         try check(studio.graph?.flattened.first { $0.id == agent.id }?.agent?.prompt?.text == edited,
@@ -202,6 +205,45 @@ struct Smoke {
         catalog.load(key, runtime: RuntimeClient(settings: settings), profiles: loaded)
         try await wait("catalogue du fournisseur") { catalog.state(for: key) != .loading }
         try check(catalog.model("local/test", for: key)?.title == "Test local", "L’app n’a pas lu les modèles découverts.")
+    }
+
+    private static func checkDrafts(runtime cli: URL, directory: URL) async throws {
+        let studio = Studio(storage: directory)
+        studio.configure(RuntimeSettings(cli: cli.path))
+        try await wait("analyse des brouillons") { !studio.analyzing }
+        guard let graph = studio.graph, let file = studio.selectedFile else { throw StudioError("Exemple absent.") }
+        let agents = graph.flattened.filter { $0.kind == .agent }
+        let inMemory = studio.source
+        studio.nodeID = agents[1].id
+        studio.changeAgent(agents[0].id) { $0.prompt = "Premier prompt avec 🌿 et \"guillemets\"." }
+        studio.changeAgent(agents[1].id) { $0.fields[.label] = "Deuxième 🖌️" }
+        try check(studio.source == inMemory && studio.agentDrafts.count == 2 && studio.dirty,
+                  "Les deux agents n’ont pas gardé leurs saisies indépendantes.")
+        try check(studio.save(), studio.notice ?? "Échec de l’enregistrement des agents.")
+        try await wait("graphe des deux agents") { !studio.analyzing }
+        let saved = try String(contentsOf: file.url, encoding: .utf8)
+        try check(studio.graph?.flattened.first(where: { $0.id == studio.nodeID })?.title == "Deuxième 🖌️",
+                  "Un changement de longueur du premier prompt a déplacé la sélection.")
+        try check(saved == studio.source && saved.contains("Premier prompt avec 🌿") && saved.contains("Deuxième 🖌️")
+                  && studio.graph != nil && !studio.dirty, "Enregistrer a perdu des saisies de l’inspecteur.")
+        studio.changeAgent(agents[0].id) { $0.prompt = "Dernière saisie avant lancement" }
+        studio.prepareLaunch()
+        try check(!studio.runSetup, "Le lancement a précédé la validation.")
+        try await wait("validation avant lancement") { !studio.analyzing }
+        try check(studio.runSetup && studio.source.contains("Dernière saisie avant lancement")
+                  && studio.agentDrafts.isEmpty, "La nouvelle consigne n’atteint pas la feuille de lancement.")
+        studio.runSetup = false
+        studio.changeAgent(agents[0].id) { $0.rawOptions = "" }
+        try check(!studio.applyAgentDrafts() && studio.agentDrafts.count == 1 && studio.notice != nil,
+                  "Des options incomplètes ne doivent pas effacer le brouillon.")
+        studio.changeAgent(agents[0].id) { $0 = AgentDraft() }
+        studio.notice = nil
+        guard let current = studio.nodeID else { throw StudioError("La sélection a disparu.") }
+        studio.changeAgent(current) { $0.prompt = "Consigne avant ouverture du code" }
+        studio.showTab(.code)
+        try check(studio.tab == .code && studio.source.contains("Consigne avant ouverture du code"),
+                  "Le passage au code n’a pas récupéré la modification.")
+        try await wait("validation de la dernière modification") { !studio.analyzing }
     }
 
     private struct TestPolicy: Decodable {
@@ -342,6 +384,10 @@ struct Smoke {
             studio.builder.input = "Avec des exemples."
             studio.sendToBuilder()
             try await wait("affectation des agents depuis le Builder") { !studio.builder.busy && !studio.builder.analyzing }
+            let answer = studio.builder.conversation.messages[2]
+            try check(answer.displayContent == "1. Tout le projet\n2. Une synthèse\n\nAvec des exemples."
+                      && answer.requestContent.contains("Quel périmètre ?"),
+                      "L’affichage des choix a perdu leur contexte ou leur position.")
             let routes = studio.builder.graph?.flattened.compactMap { $0.agent?.executor }
             try check(routes == ["codex", "codex", "opencode"], studio.builder.error ?? "Codex n’a pas été affecté aux agents.")
             let path = directory.appendingPathComponent("codex-workflow.js")

@@ -4,117 +4,179 @@ struct AgentInspector: View {
     let studio: Studio
     let node: GraphNode
     private let parameters: AgentParameters?
-
-    @State private var prompt: String
-    @State private var options: String
-    @State private var fields: [AgentField: String] = [:]
-    @State private var advanced = false
-    @State private var error: String?
-    private let originalPrompt: String
-    private let originalOptions: String
+    @State private var advanced: Bool
 
     init(studio: Studio, node: GraphNode) {
         self.studio = studio
         self.node = node
-        let prompt = node.agent?.prompt?.text ?? ""
-        let options = node.agent?.options?.contents(in: studio.source) ?? ""
-        originalPrompt = prompt
-        originalOptions = options
-        _prompt = State(initialValue: prompt)
-        _options = State(initialValue: options)
         parameters = node.agent.map { AgentParameters(source: studio.source, agent: $0) }
+        _advanced = State(initialValue: studio.agentDrafts[node.id]?.rawOptions != nil)
     }
+
+    private var draft: AgentDraft { studio.agentDrafts[node.id] ?? AgentDraft() }
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(alignment: .top, spacing: 9) {
-                        Image(systemName: node.icon).foregroundStyle(node.tint)
-                            .frame(width: 32, height: 32)
-                            .background(node.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(node.title).font(.system(size: 15, weight: .semibold))
-                            Text("Ligne \(node.line)").font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(Palette.muted)
-                        }
-                    }
-                    if let agent = node.agent {
+                VStack(alignment: .leading, spacing: 15) {
+                    identity
+                    if let agent = node.agent, let parameters {
+                        if parameters.available && !advanced { parameter(.label, in: parameters) }
                         promptEditor(agent)
-                        if let parameters, agent.options != nil {
-                            if parameters.available {
-                                Picker("Édition des options", selection: $advanced) {
-                                    Text("Paramètres").tag(false)
-                                    Text("JavaScript").tag(true)
-                                }
-                                .pickerStyle(.segmented).labelsHidden()
-                            }
-                            if advanced || !parameters.available {
-                                SectionCaption(text: "Options JavaScript")
-                                editor($options, label: "Options JavaScript de l’agent", height: 145)
-                            } else {
-                                form(parameters)
-                            }
-                        }
-                    } else if let detail = node.detail {
-                        Text(detail).font(.system(size: 12)).foregroundStyle(Palette.muted)
+                        if agent.options != nil { optionsEditor(parameters) }
+                    } else {
+                        Text(node.detail ?? explanation)
+                            .lineSpacing(3)
+                            .foregroundStyle(Palette.muted)
                     }
                 }
-                .padding(15)
+                .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .disabled(studio.analyzing)
             }
             Divider().overlay(Palette.line)
             actions
         }
         .frame(maxHeight: .infinity)
+        .font(.system(size: 13))
+    }
+
+    private var identity: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: node.icon).foregroundStyle(node.tint)
+                .font(.system(size: 15, weight: .semibold))
+                .frame(width: 36, height: 36)
+                .background(node.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(node.title).font(.system(size: 15, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 6) {
+                    Text("Ligne \(node.line)").foregroundStyle(Palette.muted)
+                    if !draft.isEmpty {
+                        Text("Modifié").foregroundStyle(Palette.amber)
+                    }
+                }
+                .font(.system(size: 11, weight: .medium))
+            }
+        }
+    }
+
+    private var explanation: String {
+        switch node.kind {
+        case .phase: return "Cette phase regroupe les appels qui suivent dans le journal d’exécution."
+        case .parallel: return "Les branches s’exécutent en parallèle. La suite attend leur fin."
+        case .pipeline: return "Chaque entrée avance dans ses étapes indépendamment des autres."
+        case .condition: return "La condition du script détermine quelle branche sera exécutée."
+        case .loop: return "Le script détermine combien de fois répéter ces étapes."
+        case .function: return "La fonction s’exécute à chaque appel depuis le script."
+        case .workflow: return "Le script lance un workflow imbriqué à cet endroit."
+        case .lane: return "Cette branche regroupe les étapes d’un même chemin."
+        case .agent: return "Cet appel est défini dans le script."
+        }
     }
 
     private var actions: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let error { Text(error).foregroundStyle(Palette.amber).font(.system(size: 11)) }
+        let count = studio.agentDrafts.count
+        return VStack(alignment: .leading, spacing: 9) {
+            if count > 0 {
+                HStack {
+                    Text(count == 1 ? "1 agent modifié" : "\(count) agents modifiés")
+                        .font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.amber)
+                    Spacer()
+                    if !draft.isEmpty {
+                        Button("Rétablir cet agent") {
+                            studio.changeAgent(node.id) { $0 = AgentDraft() }
+                            advanced = false
+                        }
+                        .font(.system(size: 11)).buttonStyle(.plain).foregroundStyle(Palette.muted)
+                        .feedbackTarget("agent.reset")
+                    }
+                }
+            }
             HStack(spacing: 8) {
                 Button {
                     studio.revealAgentSource(line: node.line)
                 } label: { Label("Voir la ligne", systemImage: "chevron.left.forwardslash.chevron.right") }
                     .buttonStyle(StudioButton())
                     .help("Ouvrir le script à la ligne \(node.line)")
+                    .feedbackTarget("agent.reveal")
                 Spacer(minLength: 0)
-                if node.agent != nil {
-                    Button(action: apply) {
-                        Label("Appliquer", systemImage: "checkmark")
+                if node.agent != nil || count > 0 {
+                    Button { studio.applyAgentDrafts() } label: {
+                        Label(count > 1 ? "Tout appliquer" : "Appliquer", systemImage: "checkmark")
                     }
-                    .buttonStyle(StudioButton(prominent: hasChanges && !studio.analyzing))
-                    .help("Appliquer les modifications au script")
-                    .disabled(studio.analyzing || !hasChanges)
+                    .buttonStyle(StudioButton(prominent: count > 0))
+                    .help("Reporter les modifications dans le script sans écrire le fichier")
+                    .feedbackTarget("agent.apply")
+                    .disabled(studio.analyzing || count == 0)
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(12)
         .background(Palette.panel)
     }
 
     @ViewBuilder
     private func promptEditor(_ agent: AgentSource) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            SectionCaption(text: "Prompt")
+            SectionCaption(text: "Consigne")
             if let span = agent.prompt {
-                if span.text != nil {
-                    editor($prompt, label: "Prompt", height: 87)
+                if let original = span.text {
+                    let prompt = Binding(get: { draft.prompt ?? original }, set: { text in
+                        studio.changeAgent(node.id) { $0.prompt = text.utf8.elementsEqual(original.utf8) ? nil : text }
+                    })
+                    editor(prompt, label: "Consigne de l’agent", height: 100)
+                        .feedbackTarget("agent.prompt")
                 } else {
                     MonospaceBlock(text: span.contents(in: studio.source))
-                    Text("Expression et entrées modifiables dans le script.")
-                        .font(.system(size: 11)).foregroundStyle(Palette.muted)
+                    Text("Cette consigne dépend des entrées du script. Utilise « Voir la ligne » pour la modifier.")
+                        .font(.system(size: 12)).foregroundStyle(Palette.muted)
                 }
             } else {
-                Text("Arguments calculés").font(.system(size: 11)).foregroundStyle(Palette.muted)
+                Text("Le script calcule les arguments.").font(.system(size: 12)).foregroundStyle(Palette.muted)
             }
         }
     }
 
     @ViewBuilder
+    private func optionsEditor(_ parameters: AgentParameters) -> some View {
+        if parameters.available {
+            Picker("Édition des options", selection: $advanced) {
+                Text("Paramètres").tag(false)
+                Text("JavaScript").tag(true)
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            .disabled(draft.rawOptions != nil)
+            .feedbackTarget("agent.mode")
+        }
+        if advanced || !parameters.available {
+            switch Result(catching: { try parameters.options(changes: draft.fields) }) {
+            case let .success(generated):
+                let raw = Binding(get: { draft.rawOptions ?? generated }, set: { value in
+                    studio.changeAgent(node.id) { $0.rawOptions = value.utf8.elementsEqual(generated.utf8) ? nil : value }
+                })
+                editor(raw, label: "Options JavaScript de l’agent", height: 158)
+                if draft.rawOptions != nil && parameters.available {
+                    Text("Applique les options JavaScript pour mettre à jour les champs.")
+                        .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                    Button("Annuler les changements JavaScript") {
+                        studio.changeAgent(node.id) { $0.rawOptions = nil }
+                        advanced = false
+                    }
+                    .buttonStyle(.plain).foregroundStyle(Palette.accent).font(.system(size: 12))
+                }
+            case let .failure(error):
+                Text(error.localizedDescription).foregroundStyle(Palette.amber)
+            }
+        } else {
+            form(parameters)
+        }
+    }
+
+    @ViewBuilder
     private func form(_ parameters: AgentParameters) -> some View {
-        parameter(.label, in: parameters)
+
         if parameters.canEdit(.executor) {
             HStack {
                 SectionCaption(text: "Harnais")
@@ -125,7 +187,7 @@ struct AgentInspector: View {
                     Text(inheritedLabel(.executor, in: parameters)).tag("")
                     ForEach(allowed) { Text($0.title).tag($0.rawValue) }
                     if !harness.wrappedValue.isEmpty, !allowed.contains(where: { $0.rawValue == harness.wrappedValue }) {
-                        Text(harness.wrappedValue + " · hors sélection").tag(harness.wrappedValue)
+                        Text((Harness(rawValue: harness.wrappedValue)?.title ?? harness.wrappedValue) + " · hors sélection").tag(harness.wrappedValue)
                     }
                 }.labelsHidden()
             }
@@ -197,10 +259,15 @@ struct AgentInspector: View {
     }
 
     private func inheritedLabel(_ field: AgentField, in parameters: AgentParameters) -> String {
-        if fields[field] == nil, let span = parameters.span(for: field), span.text == nil {
+        if draft.fields[field] == nil, let span = parameters.span(for: field), span.text == nil {
             return "Expression du script"
         }
-        return "Au lancement"
+        let fallback = studio.selectedFile?.launch?.harness ?? .fake
+        if field == .executor { return "\(fallback.title) · par défaut" }
+        let explicit = value(.executor, in: parameters).wrappedValue
+        let selected = Harness(rawValue: explicit) ?? fallback
+        if let name = studio.selectedFile?.launch?.rules[selected]?.effectiveModel { return "\(name) · par défaut" }
+        return selected == .fake ? "Simulation" : "Modèle par défaut"
     }
 
     @ViewBuilder
@@ -218,30 +285,18 @@ struct AgentInspector: View {
     }
 
     private func value(_ field: AgentField, in parameters: AgentParameters) -> Binding<String> {
-        Binding(get: { fields[field] ?? parameters.text(for: field) }, set: { fields[field] = $0 })
-    }
-
-    private var hasChanges: Bool {
-        if prompt != originalPrompt { return true }
-        if advanced || parameters?.available != true { return options != originalOptions }
-        return fields.contains { key, value in value != parameters?.text(for: key) }
-    }
-
-    private func apply() {
-        do {
-            let updated = !advanced && parameters?.available == true ? try parameters?.options(changes: fields) ?? options : options
-            studio.applyAgentEdits(node: node, prompt: prompt, options: updated)
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
-        }
+        Binding(get: { draft.fields[field] ?? parameters.text(for: field) }, set: { text in
+            studio.changeAgent(node.id) { edit in
+                edit.fields[field] = text == parameters.text(for: field) ? nil : text
+            }
+        })
     }
 
     private func editor(_ text: Binding<String>, label: String, height: CGFloat) -> some View {
         TextEditor(text: text)
-            .font(.system(size: 11, design: .monospaced))
+            .font(.system(size: 12, design: .monospaced))
             .scrollContentBackground(.hidden)
-            .padding(5)
+            .padding(7)
             .frame(height: height)
             .background(Palette.background, in: RoundedRectangle(cornerRadius: 7))
             .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Palette.line).allowsHitTesting(false) }

@@ -1,5 +1,49 @@
 import Foundation
 
+/// Holds only unsaved input. Source ranges still belong to the most recently
+/// validated JavaScript, never to the mutable text of another inspector.
+struct AgentDraft: Equatable {
+    var prompt: String?
+    var rawOptions: String?
+    var fields: [AgentField: String] = [:]
+    var isEmpty: Bool { prompt == nil && rawOptions == nil && fields.isEmpty }
+
+    static func applying(_ drafts: [String: AgentDraft], to source: String, graph: WorkflowGraph) throws -> String {
+        let stale = StudioError("Le script a changé. Rouvre l’agent pour vérifier ses paramètres.")
+        var edits: [(NSRange, String)] = []
+        var remaining = drafts
+        for node in graph.flattened {
+            guard let draft = remaining.removeValue(forKey: node.id) else { continue }
+            guard let agent = node.agent else { throw stale }
+            if let prompt = draft.prompt {
+                guard let span = agent.prompt, span.text != nil, let range = span.range(in: source) else { throw stale }
+                edits.append((range, JSONValue.literal(prompt)))
+            }
+            if draft.rawOptions != nil || !draft.fields.isEmpty {
+                guard let span = agent.options, let range = span.range(in: source) else { throw stale }
+                let parameters = AgentParameters(source: source, agent: agent)
+                let value = try draft.rawOptions ?? parameters.options(changes: draft.fields)
+                if value == span.contents(in: source) { continue }
+                guard !value.trimmed.isEmpty else {
+                    throw StudioError("Pour retirer les options de « \(node.title) », modifie l’appel dans le script.")
+                }
+                edits.append((range, (span.insert == true ? ", " : "") + value.trimmed))
+            }
+        }
+        guard remaining.isEmpty else { throw stale }
+        let updated = NSMutableString(string: source)
+        var nextLocation = updated.length
+        for (range, text) in edits.sorted(by: { $0.0.location > $1.0.location }) {
+            guard NSMaxRange(range) <= nextLocation else {
+                throw StudioError("Deux modifications concernent la même partie du script. Applique-les séparément.")
+            }
+            updated.replaceCharacters(in: range, with: text)
+            nextLocation = range.location
+        }
+        return updated as String
+    }
+}
+
 enum AgentField: String, CaseIterable {
     case label
     case model

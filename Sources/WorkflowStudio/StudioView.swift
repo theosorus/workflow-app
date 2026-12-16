@@ -83,7 +83,7 @@ struct StudioView: View {
                     .disabled(studio.stopping)
             } else if studio.selectedFile != nil && !studio.inBuilder && !studio.inHistory {
                 let simulation = (studio.selectedFile?.launch?.harness ?? .fake) == .fake
-                Button { studio.runSetup = true } label: { Label(simulation ? "Simuler" : "Lancer", systemImage: "play.fill") }
+                Button { studio.prepareLaunch() } label: { Label(simulation ? "Simuler" : "Lancer", systemImage: "play.fill") }
                     .buttonStyle(StudioButton(prominent: true))
                     .disabled(studio.graph == nil || studio.analyzing)
             }
@@ -216,7 +216,7 @@ struct StudioView: View {
                 }
                 HStack(spacing: 6) {
                     ForEach(Studio.Tab.allCases, id: \.self) { tab in
-                        Button { studio.tab = tab } label: {
+                        Button { studio.showTab(tab) } label: {
                             Label(tab.rawValue, systemImage: tab.icon)
                                 .font(.system(size: 12, weight: .medium))
                                 .padding(.horizontal, 10).frame(height: 30)

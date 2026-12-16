@@ -2,7 +2,11 @@ import Foundation
 
 struct StudioError: LocalizedError {
     let message: String
-    init(_ message: String) { self.message = message }
+    let line: Int?
+    init(_ message: String, line: Int? = nil) {
+        self.message = message
+        self.line = line
+    }
     var errorDescription: String? { message }
 }
 
@@ -81,7 +85,7 @@ struct RuntimeClient {
             try Task.checkCancellation()
             if status != 0 {
                 if let failure = try? JSONDecoder().decode(Failure.self, from: output), let error = failure.error {
-                    throw StudioError(error.description)
+                    throw StudioError(error.description, line: error.issues?.compactMap(\.line).first)
                 }
                 throw StudioError(diagnostics.isEmpty ? "dw s’est arrêté avec le code \(status)." : diagnostics)
             }
