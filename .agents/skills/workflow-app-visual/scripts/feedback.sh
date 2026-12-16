@@ -3,10 +3,11 @@ set -euo pipefail
 
 usage() {
     cat <<'HELP'
-feedback.sh [--suite all|library|navigation|documents|builder|graph|inspector|script|arguments|execution|history|history-volume|models] [--output DOSSIER] [--size LARGEURxHAUTEUR] [-- options SwiftPM]
+feedback.sh [--suite all|library|navigation|documents|builder|graph|inspector|script|arguments|execution|history|history-volume|runtime-errors|models] [--output DOSSIER] [--size LARGEURxHAUTEUR] [-- options SwiftPM]
 Rejoue les parcours de l’app dans une bibliothèque isolée. Écrit un rapport JSON et des PNG.
 Les tailles par défaut sont 940x570 et 1200x780 points.
 La suite facultative history-volume crée 87 journaux en simulation par taille. Elle est distincte de all.
+La suite facultative runtime-errors teste le moteur, les interruptions et la relance sans fournisseur.
 HELP
 }
 
