@@ -224,11 +224,11 @@ struct AgentInspector: View {
                 .disabled(blocked)
                 Spacer(minLength: 0)
                 if node.agent != nil || count > 0 {
-                    Button { studio.applyAgentDrafts() } label: {
+                    Button { studio.save() } label: {
                         Label(count > 1 ? "Tout appliquer" : "Appliquer", systemImage: "checkmark")
                     }
                     .buttonStyle(StudioButton(prominent: count > 0))
-                    .help("Reporter les modifications dans le script sans écrire le fichier")
+                    .help("Reporter les modifications dans le script et enregistrer le fichier")
                     .feedbackTarget("agent.apply")
                     .disabled(blocked || count == 0)
                 }
