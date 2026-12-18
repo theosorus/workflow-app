@@ -6,10 +6,12 @@ runtime="$project/../workflow-runtime"
 scratch="$project/.build"
 destination="${WORKFLOW_APP_OUTPUT_DIR:-$project/dist}"
 
-if [[ ! -d "$runtime/node_modules" ]]; then
-    npm --prefix "$runtime" ci
+if [[ -z "${WORKFLOW_SKIP_RUNTIME_BUILD:-}" ]]; then
+    if [[ ! -d "$runtime/node_modules" ]]; then
+        npm --prefix "$runtime" ci
+    fi
+    npm --prefix "$runtime" run build
 fi
-npm --prefix "$runtime" run build
 
 mkdir -p "$scratch/clang-cache"
 export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$scratch/clang-cache}"
@@ -23,6 +25,10 @@ output="$stage/Dynamic Workflow.app"
 mkdir -p "$output/Contents/MacOS" "$output/Contents/Resources"
 cp "$bin/WorkflowStudio" "$output/Contents/MacOS/"
 cp "$project/Sources/WorkflowStudio/Resources/"*.js "$output/Contents/Resources/"
+swift "$project/scripts/ExportLocalization.swift" "$project/Sources/WorkflowStudio/Resources/Localizable.xcstrings" "$output/Contents/Resources"
+test -s "$output/Contents/Resources/Localizable.xcstrings"
+test -s "$output/Contents/Resources/fr.lproj/Localizable.strings"
+test -s "$output/Contents/Resources/en.lproj/Localizable.strings"
 swiftc -parse-as-library "$project/Sources/WorkflowStudio/StudioMark.swift" "$project/scripts/AppIcon.swift" -o "$stage/generate"
 "$stage/generate" "$stage/AppIcon.iconset"
 iconutil -c icns -o "$output/Contents/Resources/AppIcon.icns" "$stage/AppIcon.iconset"
@@ -37,6 +43,9 @@ cat > "$output/Contents/Info.plist" <<'PLIST'
     <key>CFBundleExecutable</key><string>WorkflowStudio</string>
     <key>CFBundleIconFile</key><string>AppIcon.icns</string>
     <key>CFBundleIdentifier</key><string>local.dynamic-workflow.studio</string>
+    <key>CFBundleDevelopmentRegion</key><string>fr</string>
+    <key>CFBundleLocalizations</key>
+    <array><string>fr</string><string>en</string></array>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleDocumentTypes</key>
     <array>

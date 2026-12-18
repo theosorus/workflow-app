@@ -15,6 +15,7 @@ struct LiveAgent: Identifiable {
     /// A refused or failed edit changed nothing: wait for the outcome of each call.
     private(set) var pendingEdits: [String: [String]] = [:]
     var gaps: [String] = []
+    private(set) var gapDescriptors: [RuntimeError] = []
     var attempts: Int?
     var actualModel: String?
     private mutating func recordEdits(_ activity: RunEvent.Activity) {
@@ -41,9 +42,20 @@ struct LiveAgent: Identifiable {
     var result: String?
     var structuredResult = false
     var error: String?
+    private(set) var failure: RuntimeError?
     private(set) var errorDetail: String?
     private(set) var connectionProblem = false
     private(set) var errorCode: String?
+    var displayError: String? {
+        failure?.explained(by: call.harness) ?? error.map { AppLocalization.appMessage($0) }
+    }
+    var displayErrorDetail: String? {
+        errorDetail.map(AppLocalization.original)
+    }
+    var displayGaps: [String] {
+        guard gapDescriptors.count == gaps.count else { return gaps.map { AppLocalization.appMessage($0) } }
+        return gapDescriptors.map(\.localizedDescription)
+    }
     var id: String { call.callId }
 
     mutating func consume(_ event: RunEvent) {
@@ -56,6 +68,9 @@ struct LiveAgent: Identifiable {
             cachedFrom = event.source
             for gap in event.originalPermissionGaps ?? [] where !gaps.contains(gap.message) {
                 gaps.append(gap.message)
+                gapDescriptors.append(RuntimeError(code: gap.code ?? "PERMISSION_GAP", message: gap.message,
+                                                   localizedMessage: gap.localizedMessage, messageKey: gap.messageKey,
+                                                   params: gap.params, origin: gap.origin, locale: gap.locale))
             }
         case "agent.end":
             if let outcome = event.status, outcome == "ok" || outcome == "skipped" {
@@ -65,7 +80,8 @@ struct LiveAgent: Identifiable {
             }
         case "agent.error":
             status = "error"
-            error = event.error?.explained(by: call.harness) ?? "Le moteur n’a pas précisé la cause de l’échec."
+            failure = event.error
+            error = event.error?.description ?? AppLocalization.text("Le moteur n’a pas précisé la cause de l’échec.")
             errorDetail = event.error.flatMap { $0.advice(for: call.harness) == nil ? nil : $0.description }
             connectionProblem = event.error?.code == "AUTH"
             errorCode = event.error?.code
@@ -80,8 +96,13 @@ struct LiveAgent: Identifiable {
             }
         case "permission.gap":
             let message = event.message?.trimmed ?? ""
-            let detail = message.isEmpty ? "Le moteur a signalé une limite de permissions sans la décrire." : message
-            if !gaps.contains(detail) { gaps.append(detail) }
+            let detail = message.isEmpty ? AppLocalization.text("Le moteur a signalé une limite de permissions sans la décrire.") : message
+            if !gaps.contains(detail) {
+                gaps.append(detail)
+                gapDescriptors.append(RuntimeError(code: event.code ?? "PERMISSION_GAP", message: detail,
+                                                   localizedMessage: event.localizedMessage, messageKey: event.messageKey,
+                                                   params: event.params, origin: event.origin, locale: event.locale))
+            }
         default: break
         }
         if let model = event.harness?.model { actualModel = model }
@@ -117,9 +138,24 @@ struct LiveRun {
     var result: String?
     private(set) var structuredResult = false
     var error: String?
+    private(set) var failure: RuntimeError?
     var errorLine: Int?
     var diagnostics = ""
     var warnings: [String] = []
+    private(set) var warningDescriptors: [RuntimeError] = []
+    private(set) var warningSuffixKeys: [String?] = []
+    var displayError: String? {
+        failure?.explained(by: harness.isReal ? harness : nil) ?? error.map { AppLocalization.appMessage($0) }
+    }
+    var displayWarnings: [String] {
+        guard warningDescriptors.count == warnings.count, warningSuffixKeys.count == warnings.count else {
+            return warnings.map { AppLocalization.appMessage($0) }
+        }
+        return warnings.indices.map { index in
+            let suffix = warningSuffixKeys[index].map { AppLocalization.text($0) } ?? ""
+            return warningDescriptors[index].localizedDescription + suffix
+        }
+    }
     var logs: [String] = []
     private(set) var agents: [LiveAgent] = []
     private var agentIndex: [String: Int] = [:]
@@ -130,6 +166,7 @@ struct LiveRun {
     private var terminal: RunEvent?
     private var orderedResult: String?
     private var streamIssue: String?
+    private var streamIssueDescriptor: RuntimeError?
     private(set) var recovery: Recovery?
     var journalID: String? { id ?? resuming }
     var reused: Int { agents.lazy.filter { $0.status == "cached" }.count }
@@ -206,13 +243,23 @@ struct LiveRun {
         } catch {
             let issue = error as? StudioError
             if issue?.needsRuntimeSetup == true { recovery = .runtime }
-            noteIssue(issue?.message ?? "Une partie du suivi de dw est illisible.")
+            noteIssue(issue?.message ?? "Une partie du suivi de dw est illisible.", descriptor: issue?.diagnostic)
             return nil
         }
     }
 
-    private mutating func noteIssue(_ message: String) {
-        if streamIssue == nil { streamIssue = message }
+    private mutating func noteIssue(_ message: String, descriptor: RuntimeError? = nil) {
+        if streamIssue == nil {
+            streamIssue = message
+            streamIssueDescriptor = descriptor
+        }
+    }
+
+    mutating func appendWarning(_ message: String, descriptor: RuntimeError? = nil, suffixKey: String? = nil) {
+        warnings.append(message)
+        let key = AppLocalization.has(message, language: .fr) ? message : nil
+        warningDescriptors.append(descriptor ?? RuntimeError(message: message, messageKey: key))
+        warningSuffixKeys.append(suffixKey)
     }
 
     mutating func consume(_ event: RunEvent) {
@@ -237,15 +284,19 @@ struct LiveRun {
                 finalUsage = true
             }
             if let failure = event.error {
-                error = failure.explained(by: harness.isReal ? harness : nil)
-                if error != failure.description, failure.code != "PARTIAL_FAILURE" { diagnostics = [diagnostics, failure.description].filter { !$0.isEmpty }.joined(separator: "\n") }
+                self.failure = failure
+                error = failure.description
+                if failure.explained(by: harness.isReal ? harness : nil) != failure.description, failure.code != "PARTIAL_FAILURE" { diagnostics = [diagnostics, failure.description].filter { !$0.isEmpty }.joined(separator: "\n") }
                 errorLine = failure.issues?.compactMap(\.line).first { $0 > 0 }
             }
             if event.type == "run.result" {
                 status = event.status ?? "failed"
                 result = orderedResult ?? event.result?.formatted
                 structuredResult = event.result?.isContainer == true
-                warnings = (event.issues ?? []).compactMap { $0.error?.description }
+                let issues = (event.issues ?? []).compactMap(\.error)
+                warnings = issues.map(\.description)
+                warningDescriptors = issues
+                warningSuffixKeys = Array(repeating: nil, count: issues.count)
                 if (event.exitCode ?? 0) != 0 && status == "completed" { status = "partial" }
             }
         default: break
@@ -288,7 +339,7 @@ struct LiveRun {
             if terminal.error?.code == "STOP_UNCONFIRMED" {
                 if journalID != nil { recovery = .history }
                 status = "unconfirmed"
-                warnings.append("Vérifie les modifications du projet et l’historique avant toute reprise.")
+                appendWarning("Vérifie les modifications du projet et l’historique avant toute reprise.")
             }
             self.terminal = nil
         } else if status == "running" {
@@ -297,7 +348,7 @@ struct LiveRun {
             status = stopping ? "unconfirmed" : endStatus == "completed" ? "partial" : "failed"
             if journalID != nil, recovery == nil, errorLine == nil { recovery = .history }
             if stopping {
-                if let error { warnings.append(error) }
+                if let error { appendWarning(error, descriptor: failure) }
                 error = harness == .fake
                     ? "Le moteur n’a pas confirmé l’arrêt de la simulation. Consulte l’historique avant de relancer."
                     : "Le moteur n’a pas confirmé l’arrêt des agents. Vérifie les modifications du projet avant de reprendre."
@@ -313,7 +364,8 @@ struct LiveRun {
         if let streamIssue {
             if status == "completed" { status = "partial" }
             if journalID != nil, recovery == nil, errorLine == nil { recovery = .history }
-            warnings.append(streamIssue + (journalID == nil ? "" : " Vérifie les appels enregistrés."))
+            appendWarning(streamIssue + (journalID == nil ? "" : " Vérifie les appels enregistrés."), descriptor: streamIssueDescriptor,
+                          suffixKey: journalID == nil ? nil : "runtime.checkRecordedCalls")
         }
         if durationMs == nil { durationMs = max(0, Date().timeIntervalSince(startedAt) * 1_000) }
         for index in agents.indices where agents[index].status == "running" {

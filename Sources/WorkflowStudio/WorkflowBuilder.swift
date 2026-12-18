@@ -5,12 +5,13 @@ enum WorkflowSize: String, Codable, CaseIterable, Identifiable {
     case unrestricted, small, medium, large
     var id: String { rawValue }
     var title: String {
-        switch self {
+        let key = switch self {
         case .unrestricted: "Libre"
         case .small: "Petit"
         case .medium: "Moyen"
         case .large: "Grand"
         }
+        return AppLocalization.text(key)
     }
 }
 
@@ -18,18 +19,20 @@ enum BuilderConstraint: String, Codable, CaseIterable, Identifiable {
     case inputs, verification, readOnly
     var id: String { rawValue }
     var title: String {
-        switch self {
+        let key = switch self {
         case .inputs: "Paramétrer les entrées"
         case .verification: "Prévoir une vérification"
         case .readOnly: "Lecture seule"
         }
+        return AppLocalization.text(key)
     }
     var instruction: String {
-        switch self {
+        let key = switch self {
         case .inputs: "Utiliser args pour les paramètres fournis au lancement."
         case .verification: "Ajouter une étape de vérification du résultat avant de le retourner."
         case .readOnly: "Tous les agents doivent demander la lecture seule via dw.permissions.mode."
         }
+        return AppLocalization.text(key)
     }
 }
 
@@ -42,6 +45,8 @@ struct BuilderMessage: Codable, Identifiable {
     var questions: [BuilderQuestion]? = nil
     var diagnostics: [String]? = nil
     var permissionWarnings: [String]? = nil
+    var diagnosticIssues: [RuntimeError.Issue]? = nil
+    var permissionWarningDescriptors: [RuntimeError]? = nil
     var displayContent: String? = nil
     /// What the Builder read or searched in the project folder for this reply.
     var consulted: [String]? = nil
@@ -66,8 +71,10 @@ struct BuilderModel: Codable, Equatable {
 
     var title: String {
         if let model { return "\(harness.title) · \(model)" }
-        if harness == .fake { return "Simulation" }
-        return providerID == nil ? "\(harness.title) · modèle par défaut" : "\(harness.title) · Choisir un modèle"
+        if harness == .fake { return AppLocalization.text("Simulation") }
+        return providerID == nil
+            ? AppLocalization.text("builder.defaultModel", params: ["harness": harness.title])
+            : AppLocalization.text("builder.chooseModel", params: ["harness": harness.title])
     }
 }
 
@@ -134,8 +141,8 @@ struct BuilderEvent: Decodable {
             var steps: [AgentStep] = []
             if let activity { AgentStep.append(activity, to: &steps) }
             guard let step = steps.first, step.kind != .notice else { return nil }
-            if step.kind == .waiting { return "En attente du fournisseur · \(step.output ?? "")" }
-            return step.kind == .text ? "Écrit sa réponse" : step.headline
+            if step.kind == .waiting { return AppLocalization.text("En attente du fournisseur", params: ["message": step.displayOutput ?? ""]) }
+            return step.kind == .text ? AppLocalization.text("Écrit sa réponse") : step.headline
         default: return nil
         }
     }
@@ -147,7 +154,7 @@ struct BuilderReply: Decodable {
     let script: String?
     let usage: RunUsage?
     let issues: [RuntimeError.Issue]?
-    let warnings: [String]?
+    let warnings: [RuntimeNotice]?
     let questions: [BuilderQuestion]?
     var model: String? = nil
 }
@@ -188,7 +195,7 @@ struct BuilderConversation: Codable, Identifiable {
         }
         if let origin { return URL(fileURLWithPath: origin).lastPathComponent }
         if let text = unsentText?.trimmed, !text.isEmpty { return String(text.prefix(58)) }
-        return "Nouvelle conversation"
+        return AppLocalization.text("Nouvelle conversation")
     }
 
     /// A folder written in the request is where the agents should work.
@@ -247,8 +254,8 @@ final class WorkflowBuilder {
     var selectedAnswers: [Int: String] { conversation.unsentAnswers ?? [:] }
     var issue: StudioError?
     private(set) var graphIssue: StudioError?
-    var error: String? { issue?.message }
-    var graphError: String? { graphIssue?.message }
+    var error: String? { issue?.displayMessage }
+    var graphError: String? { graphIssue?.displayMessage }
     var graph: WorkflowGraph?
     var analyzing = false
     var busy: Bool { requestTask != nil }
@@ -416,7 +423,9 @@ final class WorkflowBuilder {
                 update { active in
                     active.messages.append(BuilderMessage(role: .assistant, content: reply.message, author: author,
                                                           questions: reply.questions, diagnostics: diagnostics,
-                                                          permissionWarnings: reply.warnings,
+                                                          permissionWarnings: reply.warnings?.map { $0.error.message },
+                                                          diagnosticIssues: reply.issues,
+                                                          permissionWarningDescriptors: reply.warnings?.map(\.error),
                                                           consulted: lookups.isEmpty ? nil : lookups))
                     if let script = reply.script {
                         active.draft = script

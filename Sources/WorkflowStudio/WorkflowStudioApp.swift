@@ -10,6 +10,7 @@ struct WorkflowStudioApp: App {
     var body: some Scene {
         Window("Dynamic Workflow", id: "workspace") {
             StudioView(studio: studio)
+                .environment(\.locale, AppLocalization.locale)
                 // AppKit adds the title bar's safe area to the minimum frame.
                 // Studio already leaves room for the three window controls.
                 .frame(minWidth: 940, minHeight: max(0, 570 - titleBarInset))
@@ -22,39 +23,40 @@ struct WorkflowStudioApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1200, height: 770)
         .commands {
+            let _ = studio.languageRevision
             CommandGroup(replacing: .newItem) {
-                Button("Nouveau workflow avec le Builder") { studio.newBuilder() }.keyboardShortcut("n").disabled(studio.builder.busy)
-                Button("Écrire un script…") { studio.createScript() }.keyboardShortcut("n", modifiers: [.command, .shift])
-                Button("Ouvrir un script…") { studio.openScript() }.keyboardShortcut("o")
-                Button("Ouvrir le Builder") { studio.showBuilder() }.keyboardShortcut("b", modifiers: [.command, .shift])
+                Button(AppLocalization.text("Nouveau workflow avec le Builder")) { studio.newBuilder() }.keyboardShortcut("n").disabled(studio.builder.busy)
+                Button(AppLocalization.text("Écrire un script…")) { studio.createScript() }.keyboardShortcut("n", modifiers: [.command, .shift])
+                Button(AppLocalization.text("Ouvrir un script…")) { studio.openScript() }.keyboardShortcut("o")
+                Button(AppLocalization.text("Ouvrir le Builder")) { studio.showBuilder() }.keyboardShortcut("b", modifiers: [.command, .shift])
                 Divider()
-                Button("Enregistrer") { studio.save() }.keyboardShortcut("s").disabled(!studio.dirty || studio.fileIssue != nil)
-                Button("Enregistrer une copie…") { studio.saveCopy() }.keyboardShortcut("s", modifiers: [.command, .shift])
+                Button(AppLocalization.text("Enregistrer")) { studio.save() }.keyboardShortcut("s").disabled(!studio.dirty || studio.fileIssue != nil)
+                Button(AppLocalization.text("Enregistrer une copie…")) { studio.saveCopy() }.keyboardShortcut("s", modifiers: [.command, .shift])
                     .disabled(studio.area != .workflow || studio.selectedFile == nil)
             }
             CommandGroup(replacing: .appSettings) {
-                Button("Connexions…") { studio.showConnections() }.keyboardShortcut(",")
+                Button(AppLocalization.text("Connexions…")) { studio.showConnections() }.keyboardShortcut(",")
             }
-            CommandMenu("Workflow") {
-                Button("Rechercher…") { studio.searchOpen = true }.keyboardShortcut("k")
-                Button("Tableau") { studio.showLibrary() }.keyboardShortcut("l", modifiers: [.command, .shift])
-                Button("Historique") { studio.loadHistory() }.keyboardShortcut("h", modifiers: [.command, .shift])
+            CommandMenu(AppLocalization.text("Workflow")) {
+                Button(AppLocalization.text("Rechercher…")) { studio.searchOpen = true }.keyboardShortcut("k")
+                Button(AppLocalization.text("Tableau")) { studio.showLibrary() }.keyboardShortcut("l", modifiers: [.command, .shift])
+                Button(AppLocalization.text("Historique")) { studio.loadHistory() }.keyboardShortcut("h", modifiers: [.command, .shift])
                 Divider()
                 Group {
                     ForEach(Studio.Tab.allCases, id: \.self) { tab in
-                        Button(tab.rawValue) { studio.showTab(tab) }.keyboardShortcut(tab.shortcut)
+                        Button(tab.title) { studio.showTab(tab) }.keyboardShortcut(tab.shortcut)
                     }
-                    Button("Réglages du workflow") { studio.showWorkflowSettings() }
-                    Button("Modifier avec le Builder") { studio.showBuilder(usingCurrentScript: true) }
+                    Button(AppLocalization.text("Réglages du workflow")) { studio.showWorkflowSettings() }
+                    Button(AppLocalization.text("Modifier avec le Builder")) { studio.showBuilder(usingCurrentScript: true) }
                         .disabled(studio.builder.busy)
-                    Button("Préparer le lancement…") { studio.prepareLaunch() }
+                    Button(AppLocalization.text("Préparer le lancement…")) { studio.prepareLaunch() }
                         .keyboardShortcut("r").disabled(!studio.canLaunch)
                 }
                 .disabled(studio.area != .workflow)
                 if studio.running {
                     Divider()
-                    Button("Afficher l’exécution en cours") { studio.showActiveRun() }
-                    Button("Arrêter l’exécution") { studio.stop() }.disabled(studio.stopping)
+                    Button(AppLocalization.text("Afficher l’exécution en cours")) { studio.showActiveRun() }
+                    Button(AppLocalization.text("Arrêter l’exécution")) { studio.stop() }.disabled(studio.stopping)
                 }
             }
         }

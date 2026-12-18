@@ -67,7 +67,7 @@ struct WorkflowArguments: Equatable {
         guard let fields else { return nil }
         for input in inputs {
             if let text = fields[input.name], input.parse(text) == nil {
-                return LaunchIssue(field: .input(input.name), message: "Saisis un nombre valide pour « \(input.title) » ou rétablis la valeur par défaut.")
+                return LaunchIssue(field: .input(input.name), message: AppLocalization.text("validation.inputNumber", params: ["name": input.title]))
             }
         }
         return nil

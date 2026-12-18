@@ -6,6 +6,7 @@ struct ProfileSettingsView: View {
     @Binding var pane: ConnectionPane
     @Binding var settings: RuntimeSettings
     @Binding var issue: ProfileIssue?
+    let language: AppLocalization.Language
     @State private var selection: Harness
     @State private var editing: [Harness: UUID]
 
@@ -13,11 +14,13 @@ struct ProfileSettingsView: View {
          initialConnection: ConnectionSelection = .automatic,
          pane: Binding<ConnectionPane> = .constant(.profiles),
          settings: Binding<RuntimeSettings> = .constant(RuntimeSettings()),
-         issue: Binding<ProfileIssue?> = .constant(nil)) {
+         issue: Binding<ProfileIssue?> = .constant(nil),
+         language: AppLocalization.Language = AppLocalization.language) {
         _profiles = profiles
         _pane = pane
         _settings = settings
         _issue = issue
+        self.language = language
         let initial = initialHarness == .fake ? .claude : initialHarness
         _selection = State(initialValue: initial)
         var editing: [Harness: UUID] = [:]
@@ -35,13 +38,14 @@ struct ProfileSettingsView: View {
     var body: some View {
         Group {
             if pane == .runtime {
-                RuntimePaths(settings: $settings)
+                RuntimePaths(settings: $settings, language: language)
             } else {
                 HStack(spacing: 0) {
                     sidebar
                     Divider().overlay(Palette.line)
                     HarnessProfileSettings(harness: selection, profiles: $profiles, pane: $pane,
-                                           settings: settings, editingProvider: $editing[selection], issue: $issue)
+                                           settings: settings, language: language,
+                                           editingProvider: $editing[selection], issue: $issue)
                         .id(selection)
                 }
             }
@@ -92,7 +96,7 @@ struct ProfileSettingsView: View {
                 issue = nil
                 pane = .runtime
             } label: {
-                let found = RuntimeClient(settings: settings).pathIssue == nil
+                let found = RuntimeClient(settings: settings, language: language).pathIssue == nil
                 HStack(spacing: 8) {
                     Image(systemName: "terminal")
                     VStack(alignment: .leading, spacing: 3) {
@@ -116,12 +120,12 @@ struct ProfileSettingsView: View {
         let profile = profiles[harness]
         if pane == .profiles {
             let count = profile.providers.count
-            if count == 0 { return "Session locale" }
-            return count == 1 ? "1 profil" : "\(count) profils"
+            if count == 0 { return AppLocalization.text("Session locale") }
+            return AppLocalization.plural("profile.profiles", count: count)
         }
         let count = profile.skills.count + profile.mcpServers.count
-        if count == 0 { return "Aucune ressource" }
-        return count == 1 ? "1 ressource" : "\(count) ressources"
+        if count == 0 { return AppLocalization.text("Aucune ressource") }
+        return AppLocalization.plural("profile.resources", count: count)
     }
 }
 
@@ -130,6 +134,7 @@ private struct HarnessProfileSettings: View {
     @Binding var profiles: HarnessProfiles
     @Binding var pane: ConnectionPane
     let settings: RuntimeSettings
+    let language: AppLocalization.Language
     @Binding var editingProvider: UUID?
     @Binding var issue: ProfileIssue?
 
@@ -266,7 +271,7 @@ private struct HarnessProfileSettings: View {
         }
         if selected != nil || editingProvider == nil {
             ConnectionProbe(
-                runtime: RuntimeClient(settings: settings), mode: .catalog(harness, editingProvider, profiles),
+                runtime: RuntimeClient(settings: settings, language: language), mode: .catalog(harness, editingProvider, profiles),
                 configure: {
                     issue = nil
                     pane = .runtime

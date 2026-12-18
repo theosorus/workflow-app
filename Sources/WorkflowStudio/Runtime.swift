@@ -1,20 +1,36 @@
 import Darwin
 import Foundation
 
-struct StudioError: LocalizedError {
+struct StudioError: LocalizedError, Equatable {
     let message: String
     let line: Int?
     let needsRuntimeSetup: Bool
-    init(_ message: String, line: Int? = nil, needsRuntimeSetup: Bool = false) {
+    let diagnostic: RuntimeError?
+    let messageKey: String?
+    let params: [String: String]
+    let origin: String?
+
+    init(_ message: String, line: Int? = nil, needsRuntimeSetup: Bool = false, diagnostic: RuntimeError? = nil,
+         key: String? = nil, params: [String: String] = [:], origin: String? = nil) {
         self.message = message
         self.line = line
         self.needsRuntimeSetup = needsRuntimeSetup
+        self.diagnostic = diagnostic
+        self.messageKey = key
+        self.params = params
+        self.origin = origin
+    }
+    init(_ diagnostic: RuntimeError) {
+        self.init(diagnostic.description, line: diagnostic.issues?.compactMap(\.line).first, diagnostic: diagnostic)
     }
     init(cause: Error) {
         self = cause as? StudioError ?? StudioError(cause.localizedDescription, needsRuntimeSetup: cause is RuntimePathIssue)
     }
 
-    var errorDescription: String? { message }
+    var displayMessage: String {
+        diagnostic?.localizedDescription ?? AppLocalization.appMessage(message, key: messageKey, params: params, origin: origin)
+    }
+    var errorDescription: String? { displayMessage }
 }
 
 struct RuntimeSettings: Codable, Hashable {
@@ -31,17 +47,17 @@ enum RuntimePathIssue: LocalizedError {
 
     var title: String {
         switch self {
-        case .missingCLI: "dw introuvable"
-        case .notExecutable: "dw non exécutable"
-        case .missingNode: "Node.js introuvable"
+        case .missingCLI: AppLocalization.text("dw introuvable")
+        case .notExecutable: AppLocalization.text("dw non exécutable")
+        case .missingNode: AppLocalization.text("Node.js introuvable")
         }
     }
 
     var suggestion: String {
         switch self {
-        case .missingCLI: "Choisis le fichier dw ou dist/cli.js dans le dossier du runtime."
-        case .notExecutable: "Choisis un fichier exécutable ou le script dist/cli.js."
-        case .missingNode: "Choisis l’exécutable node ou rétablis la détection automatique."
+        case .missingCLI: AppLocalization.text("Choisis le fichier dw ou dist/cli.js dans le dossier du runtime.")
+        case .notExecutable: AppLocalization.text("Choisis un fichier exécutable ou le script dist/cli.js.")
+        case .missingNode: AppLocalization.text("Choisis l’exécutable node ou rétablis la détection automatique.")
         }
     }
 
@@ -69,13 +85,17 @@ struct RuntimePayload<Value: Decodable>: Decodable {
 
 struct RuntimeClient {
     let settings: RuntimeSettings
+    let language: AppLocalization.Language
     let location: URL?
     private let environment: [String: String]
 
-    init(settings: RuntimeSettings, roots: [URL] = [Bundle.main.bundleURL, URL(fileURLWithPath: FileManager.default.currentDirectoryPath)]) {
+    init(settings: RuntimeSettings, language: AppLocalization.Language = AppLocalization.language,
+         roots: [URL] = [Bundle.main.bundleURL, URL(fileURLWithPath: FileManager.default.currentDirectoryPath)]) {
         let settings = settings.normalized
         self.settings = settings
+        self.language = language
         var environment = ProcessInfo.processInfo.environment
+        environment.removeValue(forKey: "DW_LANG")
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let paths = [environment["PATH"], "/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin",
                      home + "/.volta/bin", home + "/.asdf/shims", "/usr/bin", "/bin"].compactMap { $0 }
@@ -126,16 +146,18 @@ struct RuntimeClient {
         guard let location else { throw RuntimePathIssue.missingCLI }
 
         let process = Process()
+        let localizedArguments = arguments + ["--lang", language.rawValue]
         process.environment = environment.merging(overrides) { _, override in override }
+        process.environment?["DW_LANG"] = nil
         process.standardInput = FileHandle.nullDevice
         if requiresNode {
             guard let node = nodeLocation else { throw RuntimePathIssue.missingNode }
             process.executableURL = node
-            process.arguments = [location.path] + arguments
+            process.arguments = [location.path] + localizedArguments
         } else {
             guard Self.executableFile(location) else { throw RuntimePathIssue.notExecutable }
             process.executableURL = location
-            process.arguments = arguments
+            process.arguments = localizedArguments
         }
         return try RuntimeJob(process: process)
     }
@@ -159,7 +181,7 @@ struct RuntimeClient {
             try Task.checkCancellation()
             if status != 0 {
                 if let failure = try? JSONDecoder().decode(Failure.self, from: output), let error = failure.error {
-                    throw StudioError(error.description, line: error.issues?.compactMap(\.line).first)
+                    throw StudioError(error)
                 }
                 throw StudioError(diagnostics.isEmpty ? "dw s’est arrêté avec le code \(status)." : diagnostics, needsRuntimeSetup: true)
             }
@@ -210,8 +232,7 @@ struct RuntimeClient {
                                   needsRuntimeSetup: true)
             }
             if let failure = try? JSONDecoder().decode(Failure.self, from: final), let error = failure.error {
-                let advice = error.advice(for: harness)
-                throw StudioError([advice, error.description].compactMap { $0 }.joined(separator: "\n\n"))
+                throw StudioError(error)
             }
             do { return try JSONDecoder().decode(RuntimePayload<BuilderReply>.self, from: final).value }
             catch let error as StudioError { throw error }

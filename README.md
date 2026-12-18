@@ -13,6 +13,12 @@ open "dist/Dynamic Workflow.app"
 
 L’app cherche `workflow-runtime/dist/cli.js` dans le projet, puis `dw` dans le PATH. Si tu déplaces le bundle, sélectionne le CLI sous **Connexions → Runtime local**. Le bundle est signé ad hoc pour un usage local.
 
+## Langue de l’interface
+
+Le bouton **FR / EN** de la barre de titre bascule immédiatement toute l’interface, y compris les menus, les aides et les messages déjà reçus. Le choix est conservé dans `Library.json`. À la première ouverture, **Système** suit la première langue préférée du Mac : français ou anglais, avec repli sur le français pour toute autre langue. Les scripts, conversations et résultats existants ne sont jamais réécrits.
+
+Chaque nouvel appel à `dw` reçoit `--lang fr` ou `--lang en`, jamais `system`. Les descripteurs publics `messageKey`, `params`, `origin`, `locale` et `localizedMessage` permettent de réafficher les messages runtime dans la langue courante sans interrompre un run. Le contrat commun est documenté dans `../workflow-runtime/docs/i18n.md` et la décision locale dans [docs/decisions.md](docs/decisions.md).
+
 ## Connecter un fournisseur
 
 L’app utilise par défaut les sessions déjà ouvertes dans `claude`, `codex` et `opencode`. Ouvre **Connexions** (⌘,) pour enregistrer une clé, un endpoint ou un fournisseur de Claude Code, Codex ou OpenCode. Tu peux aussi utiliser la connexion déjà établie dans le harnais. Les clés et les secrets MCP sont stockés dans le Trousseau. Cet écran sert aussi à ajouter les skills et serveurs MCP réutilisables par les workflows. [Contrat et particularités des harnais](../workflow-runtime/docs/harness-profiles.md)

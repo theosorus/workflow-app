@@ -23,13 +23,15 @@ extension GraphNode {
     }
 
     fileprivate var controlTitle: String {
-        guard kind == .parallel else { return title }
-        return children.count > 1 ? "En parallèle · \(children.count) branches" : "En parallèle"
+        guard kind == .parallel else { return displayTitle }
+        return children.count > 1
+            ? AppLocalization.text("graph.parallelBranches", params: ["count": AppLocalization.number(children.count)])
+            : AppLocalization.text("En parallèle")
     }
 
     fileprivate var decision: String? {
-        guard kind == .loop || kind == .condition, let value = detail?.trimmed,
-              !value.isEmpty, value != "Répétitions selon le script" else { return nil }
+        guard kind == .loop || kind == .condition, let value = displayDetail?.trimmed,
+              !value.isEmpty, value != AppLocalization.text("Répétitions selon le script") else { return nil }
         return value
     }
 
@@ -39,11 +41,11 @@ extension GraphNode {
     }
 
     fileprivate func details(harness: Harness?, source: String?) -> String {
-        guard let agent else { return detail ?? "" }
+        guard let agent else { return displayDetail ?? "" }
         let options = AgentParameters(source: source ?? "", agent: agent)
         let executor = agent.executor.map { Harness(scriptID: $0)?.title ?? $0 }
-            ?? (options.computedExecutor ? "Harnais selon le script" : harness?.title)
-        let model = agent.model ?? (options.computedModel && options.span(for: .model) != nil ? "modèle calculé" : nil)
+            ?? (options.computedExecutor ? AppLocalization.text("Harnais selon le script") : harness?.title)
+        let model = agent.model ?? (options.computedModel && options.span(for: .model) != nil ? AppLocalization.text("modèle calculé") : nil)
         return [executor, model].compactMap { $0 }.joined(separator: " · ")
     }
 
@@ -59,9 +61,11 @@ extension GraphNode {
     fileprivate func access(source: String?, readOnly: Bool) -> (icon: String, title: String)? {
         guard let agent else { return nil }
         let options = AgentParameters(source: source ?? "", agent: agent)
-        if readOnly || options.text(for: .mode) == "read-only" { return ("lock", "Lecture seule") }
-        if options.isExpression(.mode) { return ("curlybraces", "Accès calculé") }
-        return options.text(for: .isolation) == "worktree" ? ("arrow.triangle.branch", "Worktree isolé") : ("pencil", "Peut écrire")
+        if readOnly || options.text(for: .mode) == "read-only" { return ("lock", AppLocalization.text("Lecture seule")) }
+        if options.isExpression(.mode) { return ("curlybraces", AppLocalization.text("Accès calculé")) }
+        return options.text(for: .isolation) == "worktree"
+            ? ("arrow.triangle.branch", AppLocalization.text("Worktree isolé"))
+            : ("pencil", AppLocalization.text("Peut écrire"))
     }
 }
 
@@ -93,7 +97,7 @@ struct GraphLayout {
     struct Branch {
         let index: Int
         let count: Int
-        var title: String { "Branche \(index)" }
+        var title: String { AppLocalization.text("graph.branch", params: ["index": AppLocalization.number(index)]) }
     }
 
     struct Card: Identifiable {
@@ -112,8 +116,10 @@ struct GraphLayout {
     init() {}
 
     init(nodes: [GraphNode], width: CGFloat) {
-        let entry = GraphNode(id: "entry", kind: .phase, title: "Entrée", line: 0, children: [], detail: nil, agent: nil)
-        let exit = GraphNode(id: "exit", kind: .phase, title: "Résultat", line: 0, children: [], detail: nil, agent: nil)
+        let entry = GraphNode(id: "entry", kind: .phase, title: "Entrée", line: 0, children: [], detail: nil, agent: nil,
+                              titleKey: "Entrée", detailKey: nil, params: nil)
+        let exit = GraphNode(id: "exit", kind: .phase, title: "Résultat", line: 0, children: [], detail: nil, agent: nil,
+                             titleKey: "Résultat", detailKey: nil, params: nil)
         self = Self.sequence([entry] + nodes + [exit], width: width)
     }
 
@@ -153,13 +159,13 @@ struct GraphLayout {
         let card: CGSize
         switch node.kind {
         case .agent:
-            let agentWidth = min(248, max(node.title.count > 55 ? 200 : 184, floor(width)))
-            let lines = CardMetrics.lines(node.title, width: agentWidth - GraphCard.textInset)
+            let agentWidth = min(248, max(node.displayTitle.count > 55 ? 200 : 184, floor(width)))
+            let lines = CardMetrics.lines(node.displayTitle, width: agentWidth - GraphCard.textInset)
             card = CGSize(width: agentWidth, height: 68 + 16 * CGFloat(lines))
         case .phase where node.line == 0: card = CGSize(width: 100, height: 22)
-        case .phase: card = CGSize(width: min(320, max(210, width)), height: node.title.count > 30 ? 42 : 26)
+        case .phase: card = CGSize(width: min(320, max(210, width)), height: node.displayTitle.count > 30 ? 42 : 26)
         case .lane:
-            let labelWidth = CGFloat(node.title.count) * 7.5 + 44
+            let labelWidth = CGFloat(node.displayTitle.count) * 7.5 + 44
             card = CGSize(width: min(260, max(112, labelWidth)), height: 26)
         case .condition, .loop:
             if let detail = node.decision {
@@ -172,7 +178,7 @@ struct GraphLayout {
             } else {
                 card = CGSize(width: node.kind == .condition ? 138 : 108, height: 26)
             }
-        default: card = CGSize(width: min(260, max(184, floor(width))), height: node.detail == nil ? 26 : 48)
+        default: card = CGSize(width: min(260, max(184, floor(width))), height: node.displayDetail == nil ? 26 : 48)
         }
         let loop = node.kind == .loop && children.size.height > 0
         var layout = GraphLayout()
@@ -618,7 +624,7 @@ struct WorkflowCanvas: View {
 
     @ViewBuilder
     private func harnessMenu(_ node: GraphNode, current: Harness?, route: @escaping (GraphNode, Harness?) -> Void) -> some View {
-        Section("Harnais de « \(node.title) »") {
+        Section(AppLocalization.text("graph.harnessSection", params: ["agent": node.displayTitle])) {
             ForEach(HarnessProfiles.supported) { harness in
                 Button { route(node, harness) } label: {
                     Text(harness.title + (harness == current ? "  ✓" : ""))
@@ -645,10 +651,10 @@ struct WorkflowCanvas: View {
                 let node = card.node
                 Group {
                     if node.line > 0 {
-                        let title = node.kind == .agent ? "Agent, \(node.title)" : node.controlTitle
+                        let title = node.kind == .agent ? AppLocalization.text("graph.agentAccessibility", params: ["agent": node.displayTitle]) : node.controlTitle
                         let details = node.details(harness: defaultHarness, source: graph.source)
                         let harness = node.visibleHarness(inheriting: defaultHarness, source: graph.source)
-                        let line = "Ligne \(node.line)"
+                        let line = AppLocalization.text("runtime.lineNumber", params: ["line": AppLocalization.number(node.line)])
                         StudioKeyButton(inTabOrder: selection == node.id) { select(node.id, reveal: false) } label: {
                             GraphCard(node: node, selected: selection == node.id, details: details, harness: harness,
                                       access: node.access(source: graph.source, readOnly: harness.map(readOnly.contains) ?? false),
@@ -666,7 +672,7 @@ struct WorkflowCanvas: View {
                         .contextMenu { if node.kind == .agent, let route { harnessMenu(node, current: harness, route: route) } }
                         .feedbackTarget("graph.node.\(node.id)")
                     } else {
-                        Label(node.title, systemImage: node.id == "entry" ? "arrow.down.to.line" : "arrow.down.circle")
+                        Label(node.displayTitle, systemImage: node.id == "entry" ? "arrow.down.to.line" : "arrow.down.circle")
                             .font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
                             .frame(width: card.frame.width, height: card.frame.height)
                     }
@@ -695,7 +701,8 @@ private struct GraphCard: View, Equatable {
     // A run refreshes the graph for every event. Only redraw the card it concerns.
     nonisolated static func == (a: GraphCard, b: GraphCard) -> Bool {
         MainActor.assumeIsolated {
-            a.node.id == b.node.id && a.node.title == b.node.title && a.node.detail == b.node.detail && a.node.line == b.node.line
+            a.node.id == b.node.id && a.node.title == b.node.title && a.node.displayTitle == b.node.displayTitle
+                && a.node.detail == b.node.detail && a.node.displayDetail == b.node.displayDetail && a.node.line == b.node.line
                 && a.node.children.count == b.node.children.count
                 && a.selected == b.selected && a.details == b.details && a.harness == b.harness && a.access?.title == b.access?.title
                 && a.run?.active == b.run?.active && a.run?.phase == b.run?.phase
@@ -723,7 +730,7 @@ private struct GraphCard: View, Equatable {
             HStack(alignment: .top, spacing: 10) {
                 HarnessLogo(harness: harness ?? .fake, size: 20).padding(.top, 1)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(node.title).font(Font(CardMetrics.font)).foregroundStyle(Palette.ink)
+                    Text(node.displayTitle).font(Font(CardMetrics.font)).foregroundStyle(Palette.ink)
                         .lineLimit(4).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     Text(details).font(.system(size: 11.5)).foregroundStyle(Palette.muted)
                         .lineLimit(1).truncationMode(.middle)
@@ -786,7 +793,7 @@ private struct GraphCard: View, Equatable {
             Rectangle().fill(Palette.line).frame(height: 1)
             HStack(spacing: 6) {
                 Image(systemName: node.icon).font(.system(size: 11))
-                Text(node.title).lineLimit(2).font(.system(size: 13, weight: .semibold)).multilineTextAlignment(.center)
+                Text(node.displayTitle).lineLimit(2).font(.system(size: 13, weight: .semibold)).multilineTextAlignment(.center)
             }
             .foregroundStyle(run?.active == true && run?.phase == node.title ? Palette.sky : selected || hovered ? Palette.ink : Palette.muted)
             .padding(.horizontal, 7).frame(maxHeight: .infinity)
@@ -842,7 +849,7 @@ private struct GraphCard: View, Equatable {
                 shape.fill(activeFill)
             }
             .overlay { shape.strokeBorder(node.tint.opacity(selected || hovered ? 0.9 : 0.2)) }
-            if node.kind != .loop, node.kind != .condition, let detail = node.detail {
+            if node.kind != .loop, node.kind != .condition, let detail = node.displayDetail {
                 Text(detail).font(.system(size: 11)).lineLimit(1).foregroundStyle(Palette.muted)
                     .feedbackTarget("graph.detail.\(node.id)")
             }

@@ -9,7 +9,7 @@ final class AgentDraftReview {
         case idle
         case checking
         case accepted(WorkflowGraph)
-        case rejected(String, agentID: String?)
+        case rejected(StudioError, agentID: String?)
     }
 
     private var state = State.idle
@@ -26,7 +26,7 @@ final class AgentDraftReview {
     }
 
     var error: String? {
-        if case let .rejected(message, _) = state { return message }
+        if case let .rejected(issue, _) = state { return issue.displayMessage }
         return nil
     }
 
@@ -57,9 +57,10 @@ final class AgentDraftReview {
                 self?.state = .accepted(fresh)
             } catch {
                 guard !Task.isCancelled else { return }
-                let agent = preview?.agentID(at: (error as? StudioError)?.line)
+                let issue = StudioError(cause: error)
+                let agent = preview?.agentID(at: issue.line)
                     ?? (editable.count == 1 ? editable.keys.first : nil)
-                self?.state = .rejected(error.localizedDescription, agentID: agent)
+                self?.state = .rejected(issue, agentID: agent)
             }
         }
     }

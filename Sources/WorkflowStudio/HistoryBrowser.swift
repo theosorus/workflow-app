@@ -10,8 +10,8 @@ final class HistoryBrowser {
     private(set) var receipt: RunReceipt?
     private(set) var issue: StudioError?
     private(set) var inspectionIssue: StudioError?
-    var error: String? { issue?.message }
-    var inspectionError: String? { inspectionIssue?.message }
+    var error: String? { issue?.displayMessage }
+    var inspectionError: String? { inspectionIssue?.displayMessage }
     private(set) var receiptError: String?
     private(set) var loading = false
     private(set) var inspecting = false

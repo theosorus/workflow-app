@@ -1,13 +1,24 @@
 import Foundation
 
-struct LaunchIssue: LocalizedError {
+struct LaunchIssue: LocalizedError, Equatable {
     enum Field: Hashable {
         case directory, args, input(String), budget, concurrency, timeoutMs, models(Harness), connection(Harness), resources(Harness), script
     }
 
     let field: Field
-    let message: String
+    private let originalMessage: String
+    private let key: String?
+    private let params: [String: String]
+
+    var message: String { AppLocalization.appMessage(originalMessage, key: key, params: params) }
     var errorDescription: String? { message }
+
+    init(field: Field, message: String, key: String? = nil, params: [String: String] = [:]) {
+        self.field = field
+        self.originalMessage = message
+        self.key = key
+        self.params = params
+    }
 }
 
 /// Present a saved CLI timeout in the largest lossless whole unit. The
@@ -19,11 +30,12 @@ struct WorkflowTimeout: Equatable {
         case minutes = "min", seconds = "s", milliseconds = "ms"
 
         var name: String {
-            switch self {
+            let key = switch self {
             case .minutes: "minutes"
             case .seconds: "secondes"
             case .milliseconds: "millisecondes"
             }
+            return AppLocalization.text(key)
         }
 
         var factor: Int {
@@ -55,7 +67,10 @@ struct WorkflowTimeout: Equatable {
         guard !text.isEmpty else { return "" }
         let max = Self.maximum / unit.factor
         guard let number = Int(text), (1...max).contains(number) else {
-            throw LaunchIssue(field: .timeoutMs, message: "Indique un nombre entier de 1 à \(max.formatted()) \(unit.name), ou laisse le délai vide.")
+            throw LaunchIssue(field: .timeoutMs, message: AppLocalization.text("validation.timeoutRange", params: [
+                "max": AppLocalization.number(max),
+                "unit": unit.name,
+            ]))
         }
         return String(number * unit.factor)
     }
@@ -125,7 +140,7 @@ struct WorkflowHarness: Codable, Equatable {
         var rules: [String: Rule] = [:]
         for (harness, policy) in harnesses {
             guard policy.automatic || policy.effectiveModel != nil else {
-                throw StudioError("Coche au moins un modèle pour \(harness.title).")
+                throw StudioError(AppLocalization.text("validation.modelRequired", params: ["harness": harness.title]))
             }
             rules[harness.rawValue] = Rule(models: policy.models, defaultModel: policy.effectiveModel)
         }
@@ -283,16 +298,16 @@ struct LaunchOptions: Codable, Equatable {
         guard harness != .fake, !simulateOnly else { return nil }
         for executor in orderedHarnesses {
             guard let rule = activeRules[executor], rule.automatic || rule.effectiveModel != nil else {
-                return LaunchIssue(field: .models(executor), message: "Choisis au moins un modèle pour \(executor.title).")
+                return LaunchIssue(field: .models(executor), message: AppLocalization.text("validation.modelRequired", params: ["harness": executor.title]))
             }
             let profile = profiles[executor]
             if let id = rule.providerID, !profile.providers.contains(where: { $0.id == id }) {
-                return LaunchIssue(field: .connection(executor), message: "La connexion de \(executor.title) a été retirée. Choisis-en une autre.")
+                return LaunchIssue(field: .connection(executor), message: AppLocalization.text("validation.connectionRemoved", params: ["harness": executor.title]))
             }
             if !rule.skills.isSubset(of: profile.skills.map(\.id))
                 || !(rule.mcpServers ?? []).isSubset(of: profile.mcpServers.map(\.id)) {
                 return LaunchIssue(field: .resources(executor),
-                                   message: "Un skill ou serveur MCP de \(executor.title) a été retiré. Vérifie les permissions du workflow.")
+                                   message: AppLocalization.text("validation.resourceRemoved", params: ["harness": executor.title]))
             }
         }
         return nil
@@ -305,7 +320,10 @@ struct LaunchOptions: Codable, Equatable {
         guard let graph, let agent = graph.flattened.first(where: { $0.agent?.isolation == "worktree" }),
               !Self.insideGitRepository(directory) else { return nil }
         let name = URL(fileURLWithPath: directory).lastPathComponent
-        return LaunchIssue(field: .directory, message: "L’agent « \(agent.title) » demande un worktree, mais « \(name) » n’est pas un dépôt Git.")
+        return LaunchIssue(field: .directory, message: AppLocalization.text("validation.worktree", params: [
+            "agent": agent.title,
+            "name": name,
+        ]))
     }
 
     static func insideGitRepository(_ path: String) -> Bool {
@@ -326,10 +344,17 @@ struct LaunchOptions: Codable, Equatable {
             let options = AgentParameters(source: graph.source ?? "", agent: agent)
             guard let executor = options.resolvedHarness(inheriting: harness) else { continue }
             guard let rule = activeRules[executor] else {
-                return LaunchIssue(field: .models(executor), message: "« \(node.title) » demande \(executor.title), désactivé pour ce workflow.")
+                return LaunchIssue(field: .models(executor), message: AppLocalization.text("validation.harnessDisabled", params: [
+                    "agent": node.title,
+                    "harness": executor.title,
+                ]))
             }
             if let model = agent.model, !rule.allows(model) {
-                return LaunchIssue(field: .models(executor), message: "« \(node.title) » demande \(model), hors des modèles autorisés de \(executor.title).")
+                return LaunchIssue(field: .models(executor), message: AppLocalization.text("validation.modelNotAllowed", params: [
+                    "agent": node.title,
+                    "model": model,
+                    "harness": executor.title,
+                ]))
             }
         }
         return nil

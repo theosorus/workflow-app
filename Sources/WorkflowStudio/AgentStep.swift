@@ -13,8 +13,16 @@ struct AgentStep: Identifiable, Equatable {
     var output: String?
     var ok: Bool?
     fileprivate var call: String?
+    var localizationKey: String? = nil
+    var descriptor: RuntimeError? = nil
+    var outputDescriptor: RuntimeError? = nil
 
-    var headline: String { [title, target].compactMap { $0 }.joined(separator: " ") }
+    var displayTitle: String {
+        if let localizationKey { return AppLocalization.text(localizationKey) }
+        return descriptor?.localizedDescription ?? title
+    }
+    var displayOutput: String? { outputDescriptor?.localizedDescription ?? output }
+    var headline: String { [displayTitle, target].compactMap { $0 }.joined(separator: " ") }
 
     static func append(_ activity: RunEvent.Activity, to steps: inout [AgentStep]) {
         let next = (steps.last?.id ?? -1) + 1
@@ -24,7 +32,8 @@ struct AgentStep: Identifiable, Equatable {
             steps.append(AgentStep(id: next, kind: .text, icon: "text.alignleft", title: text))
         case "tool-call":
             let action = action(activity.tool ?? "", input: activity.input)
-            steps.append(AgentStep(id: next, kind: .tool, icon: action.icon, title: action.verb, target: action.target, call: activity.id))
+            steps.append(AgentStep(id: next, kind: .tool, icon: action.icon, title: action.verb, target: action.target,
+                                   call: activity.id, localizationKey: action.verb))
         case "tool-result":
             let output = activity.output?.trimmed
             if let id = activity.id, let index = steps.lastIndex(where: { $0.call == id }) {
@@ -32,21 +41,20 @@ struct AgentStep: Identifiable, Equatable {
                 steps[index].output = output
             } else {
                 let action = action(activity.tool ?? "", input: nil)
-                steps.append(AgentStep(id: next, kind: .tool, icon: action.icon, title: action.verb, output: output, ok: activity.ok))
+                steps.append(AgentStep(id: next, kind: .tool, icon: action.icon, title: action.verb, output: output,
+                                       ok: activity.ok, call: nil, localizationKey: action.verb))
             }
         default:
             guard let message = activity.message?.trimmed, !message.isEmpty else { return }
             // A provider that throttles an agent looks exactly like work otherwise.
             if activity.code == "API_RETRY" {
                 if steps.last?.kind == .waiting { steps.removeLast() }
-                let attempt = message.range(of: #"\d+/\d+"#, options: .regularExpression).map { "nouvelle tentative \(message[$0])" }
-                let offline = message.range(of: "cannot connect|unable to connect|socket|connection|certificate", options: [.regularExpression, .caseInsensitive]) != nil
-                let count = message.range(of: #"(?<=retry |attempt )\d+"#, options: .regularExpression).map { ", tentative \(message[$0])" } ?? ""
-                let reason = message.hasPrefix("Reconnecting") ? attempt ?? message
-                    : offline ? "connexion au fournisseur interrompue" + count : message
-                steps.append(AgentStep(id: next, kind: .waiting, icon: "hourglass", title: "En attente", output: reason))
+                steps.append(AgentStep(id: next, kind: .waiting, icon: "hourglass", title: "En attente",
+                                       output: message, call: nil, localizationKey: "En attente",
+                                       outputDescriptor: activity.descriptor))
             } else {
-                steps.append(AgentStep(id: next, kind: .notice, icon: activity.level == "warning" ? "exclamationmark.circle" : "info.circle", title: message))
+                steps.append(AgentStep(id: next, kind: .notice, icon: activity.level == "warning" ? "exclamationmark.circle" : "info.circle",
+                                       title: message, descriptor: activity.descriptor))
             }
         }
         if steps.count > 400 { steps.removeFirst(steps.count - 400) }
@@ -69,7 +77,10 @@ struct AgentStep: Identifiable, Equatable {
                     return shortPath(path)
                 }
                 guard let first = paths.first else { return nil }
-                return paths.count == 1 ? first : "\(first) et \(paths.count - 1) autre\(paths.count > 2 ? "s" : "")"
+                return paths.count == 1 ? first : AppLocalization.text("agent.moreFiles", params: [
+                    "file": first,
+                    "count": AppLocalization.number(paths.count - 1),
+                ])
             }
             return field("file_path", "filePath", "path", "notebook_path").map(shortPath)
         }
@@ -127,13 +138,13 @@ extension LiveAgent {
     /// The latest thing worth showing on a card, never a wall of model text.
     var headline: String? {
         guard let step = steps.last(where: { $0.kind != .notice }) else { return nil }
-        return step.kind == .text ? "Rédige sa réponse" : step.headline
+        return step.kind == .text ? AppLocalization.text("Rédige sa réponse") : step.headline
     }
 
     /// The provider refuses or delays this agent right now.
     var blocked: String? {
         guard status == "running", let step = steps.last, step.kind == .waiting else { return nil }
-        return step.output ?? step.title
+        return step.displayOutput ?? step.displayTitle
     }
 }
 

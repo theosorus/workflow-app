@@ -53,6 +53,7 @@ final class FeedbackHost {
         view = NSHostingView(rootView: AnyView(
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .environment(\.locale, AppLocalization.locale)
                 .environment(\.colorScheme, .dark)
                 .collectFeedbackControls { frames.controls = $0 }
         ))
@@ -443,6 +444,47 @@ private func verifyBuilderModel(runtime: RuntimeSettings, storage: URL, output: 
     return trace.result(scenario: "builder.modele")
 }
 
+@MainActor
+private func verifyLocalization(runtime: RuntimeSettings, storage: URL, output: URL, size: CGSize) async -> FeedbackRun {
+    let resolution = "\(Int(size.width))x\(Int(size.height))"
+    let trace = FeedbackTrace(output: output, relativeOutput: "\(resolution)/localization", size: resolution)
+    let directory = storage.appendingPathComponent("localization-\(resolution)", isDirectory: true)
+    let studio = Studio(storage: directory)
+    studio.configure(runtime)
+    studio.setLanguage(.fr)
+    let host = FeedbackHost(studio: studio, size: size)
+    defer { host.close() }
+    do {
+        try trace.setup()
+        try await wait("l’exemple avant la bascule") { !studio.analyzing && studio.graph != nil }
+        try await trace.record("langue-fr", expecting: "L’interface française et son bouton sont visibles", host: host) {
+            guard studio.language == .fr, !host.rejectsMissingControl("language.toggle") else {
+                throw StudioError("La langue française ou le bouton FR / EN est absent.")
+            }
+            return "fr · bouton présent"
+        }
+        try await trace.record("bascule-en", expecting: "La bascule est immédiate et conserve les vues ouvertes", host: host) {
+            try await host.click("language.toggle")
+            try await wait("la langue anglaise") { studio.language == .en }
+            try await host.refreshFrames()
+            guard studio.languagePreference == .en, !host.rejectsMissingControl("language.toggle") else {
+                throw StudioError("La bascule anglaise n’a pas actualisé la vue.")
+            }
+            return "en · vue et bouton actualisés"
+        }
+        let reopened = Studio(storage: directory)
+        try await trace.record("langue-persistee", expecting: "Le choix anglais est relu dans Library.json", host: host) {
+            guard reopened.languagePreference == .en && reopened.language == .en else {
+                throw StudioError("La préférence anglaise n’a pas été persistée.")
+            }
+            return "en · préférence relue"
+        }
+    } catch {
+        trace.recordPreparationError(error)
+    }
+    return trace.result(scenario: "interface.localization")
+}
+
 @main
 @MainActor
 struct Feedback {
@@ -502,6 +544,7 @@ struct Feedback {
                 runs.append(await verifyAccessibility(runtime: fixture, storage: work, output: output, size: size))
             }
             if enabled("navigation") {
+                runs.append(await verifyLocalization(runtime: fixture, storage: work, output: output, size: size))
                 runs.append(await verifyNavigation(runtime: fixture, storage: work, output: output, size: size))
             }
             if enabled("documents") {

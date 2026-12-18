@@ -88,7 +88,7 @@ enum AgentField: String, CaseIterable {
     case deny = "dw.permissions.tools.deny"
 
     var title: String {
-        switch self {
+        let key = switch self {
         case .label: "Nom"
         case .model: "Modèle"
         case .agentType: "Type d’agent"
@@ -102,6 +102,7 @@ enum AgentField: String, CaseIterable {
         case .allow: "Outils autorisés"
         case .deny: "Outils refusés"
         }
+        return AppLocalization.text(key)
     }
 
     // "undefined" can be shadowed by a local variable in a workflow.

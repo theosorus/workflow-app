@@ -10,19 +10,21 @@ enum WorkflowTemplate: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 
     var title: String {
-        switch self {
+        let key = switch self {
         case .audit: "Audit d’un parcours"
         case .release: "Préparer une livraison"
         case .notes: "Synthèse de notes"
         }
+        return AppLocalization.text(key)
     }
 
     var detail: String {
-        switch self {
+        let key = switch self {
         case .audit: "Croiser usage et accessibilité, puis prioriser les corrections."
         case .release: "Préparer les contrôles et une note de version."
         case .notes: "Extraire les décisions et vérifier le compte rendu."
         }
+        return AppLocalization.text(key)
     }
 
     var icon: String {
@@ -33,14 +35,15 @@ enum WorkflowTemplate: String, CaseIterable, Identifiable {
         }
     }
 
-    var resource: URL? { Self.resource(rawValue) }
+    var resource: URL? { Self.resource(rawValue, language: AppLocalization.language) }
 
-    static func resource(_ name: String) -> URL? {
-        if let file = Bundle.main.url(forResource: name, withExtension: "js") { return file }
+    static func resource(_ name: String, language: AppLocalization.Language = AppLocalization.language) -> URL? {
+        let localized = language == .en ? name + ".en" : name
+        if let file = Bundle.main.url(forResource: localized, withExtension: "js") { return file }
         // A packaged app uses Contents/Resources. SwiftPM's generated accessor
         // traps if a distribution without a separate SwiftPM bundle calls it.
         guard Bundle.main.bundleURL.pathExtension != "app" else { return nil }
-        return Bundle.module.url(forResource: name, withExtension: "js", subdirectory: "Resources")
+        return Bundle.module.url(forResource: localized, withExtension: "js", subdirectory: "Resources")
     }
 
     static func destination(in storage: URL, named title: String) throws -> URL {

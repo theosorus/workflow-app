@@ -216,13 +216,19 @@ struct ProfileIssue: LocalizedError, Equatable {
 
     let harness: Harness
     let field: Field
-    let message: String
+    private let originalMessage: String
+    private let key: String?
+    private let params: [String: String]
+
+    var message: String { AppLocalization.appMessage(originalMessage, key: key, params: params) }
     var errorDescription: String? { message }
 
-    init(_ harness: Harness, _ field: Field, _ message: String) {
+    init(_ harness: Harness, _ field: Field, _ message: String, key: String? = nil, params: [String: String] = [:]) {
         self.harness = harness
         self.field = field
-        self.message = message
+        self.originalMessage = message
+        self.key = key
+        self.params = params
     }
 }
 
@@ -297,16 +303,17 @@ enum ProfilePermissionMode: String, Codable, CaseIterable, Identifiable {
     case readOnly = "read-only"
     var id: String { rawValue }
     var title: String {
-        switch self {
+        let key = switch self {
         case .inherit: "Selon le script"
         case .readOnly: "Lecture seule"
         }
+        return AppLocalization.text(key)
     }
 }
 
 struct HarnessProvider: Codable, Equatable, Identifiable {
     var id = UUID()
-    var name = "Nouveau fournisseur"
+    var name = AppLocalization.text("Nouveau fournisseur")
     var identifier = ""
     var baseURL = ""
     var adapter: ProviderAdapter = .openAICompatible
@@ -334,11 +341,12 @@ enum ProviderAdapter: String, Codable, CaseIterable, Identifiable {
     case anthropic
     var id: String { rawValue }
     var title: String {
-        switch self {
+        let key = switch self {
         case .openAICompatible: "Compatible OpenAI"
         case .openAI: "OpenAI"
         case .anthropic: "Anthropic"
         }
+        return AppLocalization.text(key)
     }
 }
 
@@ -346,7 +354,7 @@ enum ProviderAPIKeyMode: String, Codable, CaseIterable, Identifiable {
     case apiKey = "api-key"
     case bearer
     var id: String { rawValue }
-    var title: String { self == .apiKey ? "Clé API" : "Jeton Bearer" }
+    var title: String { AppLocalization.text(self == .apiKey ? "Clé API" : "Jeton Bearer") }
 }
 
 struct HarnessSkill: Codable, Equatable, Identifiable {
@@ -377,7 +385,7 @@ enum MCPTransport: String, Codable, CaseIterable, Identifiable {
     case stdio
     case http
     var id: String { rawValue }
-    var title: String { self == .stdio ? "Commande locale" : "HTTP distant" }
+    var title: String { AppLocalization.text(self == .stdio ? "Commande locale" : "HTTP distant") }
 }
 
 private enum ProfileKeychain {

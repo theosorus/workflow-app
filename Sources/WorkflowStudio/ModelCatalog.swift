@@ -32,7 +32,7 @@ final class ModelCatalog {
     enum State: Equatable {
         case loading
         case loaded([CatalogModel])
-        case failed(String)
+        case failed(StudioError)
     }
 
     private struct Payload: Decodable {
@@ -68,7 +68,7 @@ final class ModelCatalog {
                 entries[key] = .loaded(unique)
             } catch {
                 guard !Task.isCancelled else { return }
-                entries[key] = .failed(error.localizedDescription)
+                entries[key] = .failed(StudioError(cause: error))
             }
         }
     }
@@ -82,7 +82,7 @@ final class ModelCatalog {
                                               environment: environment)
         try Task.checkCancellation()
         guard response.version == 1, response.executor == key.harness.rawValue else {
-            throw StudioError("Le catalogue de modèles demande une version compatible de dw.")
+            throw StudioError(AppLocalization.text("Le catalogue de modèles demande une version compatible de dw."))
         }
         var seen: Set<String> = []
         return response.models.filter { !$0.id.isEmpty && seen.insert($0.id).inserted }

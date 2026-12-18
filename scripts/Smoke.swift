@@ -21,8 +21,11 @@ struct Smoke {
             try checkResultExport()
             try checkRunState()
             try checkArchiveRecovery()
+            try checkLocalization()
+            try await checkRuntimeLanguage()
             try await checkWorkflow(runtime)
-            print("Flux NDJSON, connexions, catalogue, politiques par workflow, inspecteur, builder, simulation et reprise vérifiés.")
+            try await checkLanguagePersistence(runtime)
+            print("Flux NDJSON, connexions, catalogue, politiques par workflow, inspecteur, builder, simulation, reprise et localisation vérifiés.")
         } catch {
             FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
             exit(1)
@@ -151,6 +154,122 @@ struct Smoke {
                   "Une sélection manquante masque toute la conversation.")
     }
 
+    private static func checkLocalization() throws {
+        let previous = AppLocalization.preference
+        defer { AppLocalization.configure(previous) }
+        try check(AppLocalization.resolve(.system, preferredLanguages: ["fr-CA", "en"]) == .fr
+                  && AppLocalization.resolve(.system, preferredLanguages: ["en-GB", "fr"]) == .en
+                  && AppLocalization.resolve(.system, preferredLanguages: ["de", "en"]) == .fr
+                  && AppLocalization.resolve(.en, preferredLanguages: ["fr"]) == .en,
+                  "La résolution system ou explicite ne suit pas la première langue du Mac.")
+        let problems = AppLocalization.catalogProblems()
+        try check(problems.isEmpty, "Catalogue FR/EN invalide: \(problems.joined(separator: ", "))")
+        for key in ["graph.branch", "builder.permissionWarnings.one", "builder.permissionWarnings.other",
+                    "duration.minutes", "duration.hours", "archive.unreadable", "validation.timeoutRange",
+                    "runtime.checkRecordedCalls", "agent.moreFiles"] {
+            try check(AppLocalization.has(key, language: .fr) && AppLocalization.has(key, language: .en),
+                      "La clé de localisation \(key) est absente.")
+        }
+        AppLocalization.configure(.en, preferredLanguages: ["fr"])
+        try check(AppLocalization.text("Tableau") == "Board", "Le catalogue anglais n’est pas chargé.")
+        try check(AppLocalization.number(1_234.5, fractionDigits: 1) == "1,234.5", "Le nombre anglais est mal formaté.")
+        let englishDate = AppLocalization.date(Date(timeIntervalSince1970: 0), dateStyle: .short, timeStyle: .none)
+        let one = AppLocalization.plural("builder.permissionWarnings", count: 1)
+        let other = AppLocalization.plural("builder.permissionWarnings", count: 2)
+        try check(one.contains("warning") && !one.contains("warnings") && other.contains("warnings"),
+                  "Les pluriels anglais sont incorrects.")
+        let data = Data("""
+        {"code":"AUTH","message":"Provider raw text","localizedMessage":"Connexion refusée","messageKey":"error.AUTH","params":{"harness":"OpenCode"},"origin":"harness","locale":"fr"}
+        """.utf8)
+        let failure = try JSONDecoder().decode(RuntimeError.self, from: data)
+        let english = failure.localizedDescription
+        try check(english.contains("OpenCode rejected") && english.contains("Provider raw text")
+                  && english.contains("Original harness text"), "Le descripteur runtime ne bascule pas en anglais.")
+        AppLocalization.configure(.fr, preferredLanguages: ["en"])
+        try check(failure.localizedDescription.contains("OpenCode refuse"), "Le même descripteur ne revient pas en français.")
+        try check(AppLocalization.number(1_234.5, fractionDigits: 1)
+            .replacingOccurrences(of: "\u{202F}", with: "").replacingOccurrences(of: "\u{00A0}", with: "") == "1234,5",
+                  "Le nombre français est mal formaté.")
+        let frenchDate = AppLocalization.date(Date(timeIntervalSince1970: 0), dateStyle: .short, timeStyle: .none)
+        try check(frenchDate != englishDate, "Les dates ne suivent pas la langue.")
+        try check(!AppLocalization.plural("builder.permissionWarnings", count: 0).contains("avertissements"),
+                  "Le pluriel français de zéro est incorrect.")
+        let graph = try JSONDecoder().decode(GraphNode.self, from: Data("""
+        {"id":"branch","kind":"parallel","title":"Branche 2","line":1,"children":[],"titleKey":"graph.branch","params":{"index":2}}
+        """.utf8))
+        try check(graph.displayTitle == "Branche 2", "Le titre du graphe français est incorrect.")
+        AppLocalization.configure(.en)
+        try check(graph.displayTitle == "Branch 2", "Le titre du graphe ne bascule pas sans nouvelle analyse.")
+        let legacy = try JSONDecoder().decode(RuntimeError.self, from: Data("{\"message\":\"Ancien message\"}".utf8))
+        try check(legacy.localizedDescription.contains("Ancien message")
+                  && legacy.localizedDescription.contains("Original untranslated text"),
+                  "Un ancien message doit rester identifiable comme texte d’origine.")
+    }
+
+    private static func checkRuntimeLanguage() async throws {
+        let previous = AppLocalization.preference
+        defer { AppLocalization.configure(previous) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let executable = root.appendingPathComponent("dw-fixture")
+        try Data("""
+        #!/bin/sh
+        for argument in "$@"; do printf '%s\\n' "$argument"; done
+        printf 'DW_LANG=%s\\n' "${DW_LANG-unset}"
+        """.utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        AppLocalization.configure(.en)
+        try check(RuntimeClient(settings: RuntimeSettings(cli: executable.path)).language == .en,
+                  "Un client direct ne reprend pas la langue courante.")
+        let families = [["graph", "workflow.js"], ["models"], ["builder"], ["runs"], ["inspect", "run-id"], ["run", "workflow.js"]]
+        for language in AppLocalization.Language.allCases {
+            let client = RuntimeClient(settings: RuntimeSettings(cli: executable.path), language: language)
+            for arguments in families {
+                let job = try client.start(arguments, environment: ["DW_LANG": "fr"])
+                var lines: [String] = []
+                var status: Int32?
+                for await record in job.records {
+                    switch record {
+                    case let .line(data): lines.append(String(decoding: data, as: UTF8.self))
+                    case let .exit(code): status = code
+                    default: break
+                    }
+                }
+                try check(status == 0 && lines.count >= 4 && lines[lines.count - 3] == "--lang"
+                          && lines[lines.count - 2] == language.rawValue && lines.last == "DW_LANG=unset"
+                          && !lines.contains("system"),
+                          "La langue n’est pas transmise correctement à \(arguments.joined(separator: " ")).")
+            }
+        }
+    }
+
+    private static func checkLanguagePersistence(_ cli: URL) async throws {
+        let previous = AppLocalization.preference
+        defer { AppLocalization.configure(previous) }
+        let storage = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: storage) }
+        let studio = Studio(storage: storage)
+        studio.configure(RuntimeSettings(cli: cli.path))
+        try await wait("l’exemple avant persistance") { !studio.analyzing && studio.graph != nil }
+        try check(studio.languagePreference == .system, "Une nouvelle archive ne commence pas avec system.")
+        guard let file = studio.selectedFile else { throw StudioError("Exemple absent pour le test de langue.") }
+        let original = try Data(contentsOf: file.url)
+        studio.setLanguage(.en)
+        try await wait("l’analyse après bascule") { !studio.analyzing }
+        try check(try Data(contentsOf: file.url) == original, "La bascule a réécrit le script utilisateur.")
+        let archiveURL = storage.appendingPathComponent("Library.json")
+        let archive = try JSONDecoder().decode(Studio.Library.self, from: Data(contentsOf: archiveURL))
+        try check(archive.language == .en, "Le choix explicite n’est pas dans Library.json.")
+        let reopened = Studio(storage: storage)
+        try check(reopened.languagePreference == .en && reopened.language == .en, "Le choix n’est pas restauré.")
+        var object = try JSONSerialization.jsonObject(with: Data(contentsOf: archiveURL)) as? [String: Any]
+        object?.removeValue(forKey: "language")
+        try JSONSerialization.data(withJSONObject: object ?? [:]).write(to: archiveURL)
+        let legacy = Studio(storage: storage)
+        try check(legacy.languagePreference == .system, "Une ancienne archive sans langue n’utilise pas system.")
+    }
+
     private static func checkArguments() throws {
         let title = WorkflowInput(name: "titrePublic", defaultValue: .text("Exemple"))
         let count = WorkflowInput(name: "ratio", defaultValue: .number(1))
@@ -265,7 +384,7 @@ struct Smoke {
         defer { try? FileManager.default.removeItem(at: workspace) }
         try check(!LaunchOptions.insideGitRepository(workspace.path) && LaunchOptions.insideGitRepository(workspace.appendingPathComponent("app").path),
                   "Un espace de travail qui contient des dépôts n’est pas lui-même un dépôt.")
-        try check(refused.errorCode == "MODEL" && !refused.connectionProblem && refused.error?.contains("Ta clé n’est pas en cause") == true,
+        try check(refused.errorCode == "MODEL" && !refused.connectionProblem && refused.displayError?.contains("Ta clé n’est pas en cause") == true,
                   "Un modèle refusé par l’abonnement ne doit pas renvoyer vers la connexion.")
     }
 
@@ -572,7 +691,7 @@ struct Smoke {
         let studio = Studio(storage: directory)
         studio.configure(RuntimeSettings(cli: cli.path))
         try await wait("analyse des brouillons") { !studio.analyzing }
-        guard let graph = studio.graph, let file = studio.selectedFile else { throw StudioError("Exemple absent.") }
+        guard let graph = studio.graph, let file = studio.selectedFile else { throw StudioError("Exemple absent. \(studio.graphError ?? "") \(studio.library.files.map(\.title))") }
         let agents = graph.flattened.filter { $0.kind == .agent }
         let inMemory = studio.source
         studio.nodeID = agents[1].id

@@ -13,7 +13,7 @@ struct ScriptImport {
         var issues: [String] = []
         for url in urls {
             guard url.isFileURL, Self.extensions.contains(url.pathExtension.lowercased()) else {
-                issues.append("Choisis un fichier local au format .js, .mjs ou .cjs.")
+                issues.append(AppLocalization.text("Choisis un fichier local au format .js, .mjs ou .cjs."))
                 continue
             }
             let fileURL = url.standardizedFileURL.resolvingSymlinksInPath()
@@ -31,7 +31,7 @@ struct ScriptImport {
             }
         }
         if let first = issues.first {
-            warning = issues.count == 1 ? first : "\(issues.count) éléments ignorés. " + first
+            warning = issues.count == 1 ? first : AppLocalization.text("import.ignored", params: ["count": AppLocalization.number(issues.count)]) + first
         }
     }
 }

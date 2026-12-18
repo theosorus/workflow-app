@@ -15,6 +15,11 @@ codesign --verify --deep --strict "$source_app"
 for resource in "$project/Sources/WorkflowStudio/Resources/"*.js; do
     cmp "$resource" "$source_app/Contents/Resources/${resource##*/}"
 done
+cmp "$project/Sources/WorkflowStudio/Resources/Localizable.xcstrings" "$source_app/Contents/Resources/Localizable.xcstrings"
+test -s "$source_app/Contents/Resources/fr.lproj/Localizable.strings"
+test -s "$source_app/Contents/Resources/en.lproj/Localizable.strings"
+[[ "$(plutil -extract CFBundleLocalizations json "$source_app/Contents/Info.plist" -o -)" == *'"fr"'* ]]
+[[ "$(plutil -extract CFBundleLocalizations json "$source_app/Contents/Info.plist" -o -)" == *'"en"'* ]]
 
 ditto "$source_app" "$app"
 plutil -replace CFBundleIdentifier -string "$id" "$app/Contents/Info.plist"

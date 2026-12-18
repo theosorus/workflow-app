@@ -4,11 +4,12 @@ enum ConnectionPane: String, CaseIterable {
     case profiles, resources, runtime
 
     var title: String {
-        switch self {
+        let key = switch self {
         case .profiles: "Profils"
         case .resources: "Ressources"
         case .runtime: "Moteur local"
         }
+        return AppLocalization.text(key)
     }
 }
 
@@ -49,7 +50,8 @@ struct RuntimeSheet: View {
             header
             Divider().overlay(Palette.line)
             ProfileSettingsView(profiles: $profiles, initialHarness: initialHarness,
-                                initialConnection: initialConnection, pane: $pane, settings: $settings, issue: $issue)
+                                initialConnection: initialConnection, pane: $pane, settings: $settings, issue: $issue,
+                                language: studio.language)
             Divider().overlay(Palette.line)
             footer
         }
@@ -130,7 +132,7 @@ struct RuntimeSheet: View {
     private func save() {
         let draft = settings.normalized
         // Missing automatic detection must not prevent preparing profiles on a new Mac.
-        if draft != studio.library.settings, let pathIssue = RuntimeClient(settings: draft).pathIssue,
+        if draft != studio.library.settings, let pathIssue = RuntimeClient(settings: draft, language: studio.language).pathIssue,
            !draft.cli.isEmpty || !draft.node.isEmpty {
             pane = .runtime
             issue = nil
@@ -157,6 +159,7 @@ struct RuntimeSheet: View {
 
 struct RuntimePaths: View {
     @Binding var settings: RuntimeSettings
+    let language: AppLocalization.Language
     @FocusState private var focus: Path?
 
     private enum Path: String {
@@ -164,7 +167,7 @@ struct RuntimePaths: View {
     }
 
     var body: some View {
-        let runtime = RuntimeClient(settings: settings)
+        let runtime = RuntimeClient(settings: settings, language: language)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 ConnectionProbe(runtime: runtime)
@@ -241,7 +244,7 @@ struct ConnectionProbe: View {
     var report: ((ProfileIssue) -> Void)?
 
     private enum Result {
-        case idle, stopped, success(String), empty, failure(String)
+        case idle, stopped, success(String), empty, failure(StudioError)
     }
 
     private struct Status {
@@ -328,9 +331,9 @@ struct ConnectionProbe: View {
             return Status(id: "empty", title: "Catalogue vide",
                           detail: "Aucun modèle renvoyé. Vérifie la connexion ou l’adresse et réessaie.",
                           icon: "exclamationmark.triangle.fill", tint: Palette.amber, retry: true)
-        case let .failure(message):
+        case let .failure(error):
             return Status(id: "failed", title: mode == .runtime ? "Échec du test du moteur" : "Catalogue indisponible",
-                          detail: message, icon: "exclamationmark.triangle.fill", tint: Palette.amber, retry: true)
+                          detail: error.displayMessage, icon: "exclamationmark.triangle.fill", tint: Palette.amber, retry: true)
         }
     }
 
@@ -348,7 +351,7 @@ struct ConnectionProbe: View {
                 let key = ModelCatalog.Key(harness: harness, providerID: providerID,
                                            revision: profiles.revision, runtime: runtime.settings)
                 let models = try await ModelCatalog.fetch(key, runtime: runtime, profiles: profiles)
-                outcome = models.isEmpty ? .empty : .success(models.count == 1 ? "1 modèle trouvé" : "\(models.count) modèles trouvés")
+                outcome = models.isEmpty ? .empty : .success(AppLocalization.plural("runtime.modelsFound", count: models.count))
             case .runtime:
                 _ = try await runtime.graph(of: #"export const meta = {name:"Test",description:"Test local"}; return true;"#)
                 outcome = .success("Moteur opérationnel")
@@ -358,7 +361,7 @@ struct ConnectionProbe: View {
             report?(issue)
             outcome = .idle
         } catch {
-            outcome = .failure(error.localizedDescription)
+            outcome = .failure(StudioError(cause: error))
         }
         guard id == request, !Task.isCancelled else { return }
         result = outcome

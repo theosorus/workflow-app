@@ -35,7 +35,10 @@ final class StudioArchive<Value: Codable> {
         } catch {
             needsRecovery = true
             let directory = url.deletingLastPathComponent().appendingPathComponent("Recovery")
-            throw StudioError("Impossible de lire \(url.lastPathComponent). Avant le prochain enregistrement, l’original sera conservé dans \(directory.path).")
+            throw StudioError(AppLocalization.text("archive.unreadable", params: [
+                "file": url.lastPathComponent,
+                "directory": directory.path,
+            ]))
         }
     }
 
@@ -52,7 +55,9 @@ final class StudioArchive<Value: Codable> {
                 try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy.path)
                 needsRecovery = false
             } catch {
-                throw StudioError("Copie de récupération impossible. \(url.lastPathComponent) est intact. Les changements restent en mémoire.")
+                throw StudioError(AppLocalization.text("archive.recoveryFailed", params: [
+                    "file": url.lastPathComponent,
+                ]))
             }
         }
         try LocalStorage.write(value, to: url)

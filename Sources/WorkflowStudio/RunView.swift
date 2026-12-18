@@ -145,12 +145,12 @@ struct RunView: View {
         if run.status == "aborted" {
             RunNotice(message: "Exécution arrêtée. Tu peux reprendre depuis l’historique pour retrouver les appels réutilisables.",
                       icon: "stop.circle")
-        } else if let error = run.error {
+        } else if let error = run.displayError {
             RunNotice(message: error, icon: "exclamationmark.circle", tint: run.status == "partial" ? Palette.amber : Palette.rose)
             FailedAgents(studio: studio, run: run)
         }
-        if !run.warnings.isEmpty {
-            ForEach(Array(run.warnings.enumerated()), id: \.offset) { warning in
+        if !run.displayWarnings.isEmpty {
+            ForEach(Array(run.displayWarnings.enumerated()), id: \.offset) { warning in
                 RunNotice(message: warning.element)
             }
         }
@@ -280,14 +280,14 @@ struct RunView: View {
             RunNotice(message: rerunDescription(rerun),
                       icon: "arrow.clockwise", tint: rerun.effectsUncertain == true ? Palette.amber : Palette.sky)
         }
-        if let error = agent.error {
+        if let error = agent.displayError {
             RunNotice(message: error, icon: "exclamationmark.circle", tint: Palette.rose)
             HStack(spacing: 8) {
                 if agent.connectionProblem, run.harness.isReal, let harness = agent.call.harness { LoginButton(studio: studio, harness: harness) }
                 if run.status != "running" { RetryMenu(studio: studio, title: "Relancer cet agent", agents: [agent]) }
             }
-            if let detail = agent.errorDetail {
-                DisclosureGroup("Message d’origine") { MonospaceBlock(text: detail).padding(.top, 6) }
+            if let detail = agent.displayErrorDetail {
+                DisclosureGroup(AppLocalization.text("Message d’origine")) { MonospaceBlock(text: detail).padding(.top, 6) }
                     .font(.system(size: 12)).foregroundStyle(Palette.muted)
             }
         }
@@ -317,9 +317,9 @@ struct RunView: View {
             }
             AgentTimeline(steps: agent.steps, running: agent.status == "running")
         }
-        if !agent.gaps.isEmpty {
+        if !agent.displayGaps.isEmpty {
             SectionCaption(text: agent.status == "cached" ? "Permissions de l’appel initial" : "Limites de permissions")
-            ForEach(Array(agent.gaps.enumerated()), id: \.offset) { gap in RunNotice(message: gap.element, icon: "lock", tint: Palette.muted) }
+            ForEach(Array(agent.displayGaps.enumerated()), id: \.offset) { gap in RunNotice(message: gap.element, icon: "lock", tint: Palette.muted) }
         }
         Text("Appel · \(agent.call.slot)").font(.system(size: 11, design: .monospaced))
             .foregroundStyle(Palette.muted).textSelection(.enabled)
@@ -355,7 +355,7 @@ private struct FailedAgents: View {
 
     var body: some View {
         let failed = run.agents.filter { $0.error != nil }
-        let causes = Dictionary(grouping: failed, by: { $0.error ?? "" }).sorted { $0.value.count > $1.value.count }
+        let causes = Dictionary(grouping: failed, by: { $0.displayError ?? "" }).sorted { $0.value.count > $1.value.count }
         ForEach(causes, id: \.key) { cause, agents in
             VStack(alignment: .leading, spacing: 11) {
                 ForEach(agents.prefix(5)) { agent in
@@ -651,12 +651,12 @@ struct AgentTimeline: View {
             ForEach(steps) { step in
                 switch step.kind {
                 case .text:
-                    AgentProse(text: step.title).padding(.vertical, 6).padding(.leading, 28)
+                    AgentProse(text: step.displayTitle).padding(.vertical, 6).padding(.leading, 28)
                 case .notice:
-                    Label(step.title, systemImage: step.icon).font(.system(size: 12)).foregroundStyle(Palette.muted)
+                    Label(step.displayTitle, systemImage: step.icon).font(.system(size: 12)).foregroundStyle(Palette.muted)
                         .padding(.vertical, 4).padding(.leading, 4)
                 case .waiting:
-                    RunNotice(message: "\(step.title). \(step.output ?? "")", icon: step.icon).padding(.vertical, 4)
+                    RunNotice(message: "\(step.displayTitle). \(step.displayOutput ?? "")", icon: step.icon).padding(.vertical, 4)
                 case .tool: tool(step)
                 }
             }
@@ -673,7 +673,7 @@ struct AgentTimeline: View {
 
     private func tool(_ step: AgentStep) -> some View {
         let open = opened.contains(step.id)
-        let expandable = step.output?.isEmpty == false
+        let expandable = step.displayOutput?.isEmpty == false
         return VStack(alignment: .leading, spacing: 6) {
             Button {
                 if open { opened.remove(step.id) } else { opened.insert(step.id) }
@@ -681,7 +681,7 @@ struct AgentTimeline: View {
                 HStack(spacing: 10) {
                     Image(systemName: step.ok == false ? "exclamationmark.circle" : step.icon).font(.system(size: 12))
                         .foregroundStyle(step.ok == false ? Palette.rose : Palette.muted).frame(width: 18)
-                    Text(step.title).foregroundStyle(Palette.muted)
+                    Text(step.displayTitle).foregroundStyle(Palette.muted)
                     if let target = step.target {
                         Text(target).font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.ink)
                             .lineLimit(1).truncationMode(.middle)
@@ -696,7 +696,7 @@ struct AgentTimeline: View {
             }
             .buttonStyle(StudioPlainButton()).disabled(!expandable)
             .accessibilityLabel(step.headline).accessibilityValue(step.ok == false ? "Échec" : "")
-            if open, let output = step.output { MonospaceBlock(text: String(output.prefix(8_000))).padding(.leading, 28) }
+            if open, let output = step.displayOutput { MonospaceBlock(text: String(output.prefix(8_000))).padding(.leading, 28) }
         }
     }
 }

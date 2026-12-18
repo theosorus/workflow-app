@@ -28,32 +28,19 @@ extension Harness {
 /// dw reports why a harness refused an agent as a stable code. Say what to do
 /// about it, and keep the original wording for whoever needs the details.
 extension RuntimeError {
-    func explained(by harness: Harness?) -> String { advice(for: harness) ?? description }
+    func explained(by harness: Harness?) -> String {
+        advice(for: harness) ?? localizedDescription
+    }
 
     /// Only for a problem the user can settle in the settings of that harness.
     var concernsConnection: Bool { ["AUTH", "BILLING", "MODEL"].contains(code) }
 
     func advice(for harness: Harness?) -> String? {
-        let name = harness?.title ?? "Le harnais"
-        switch code {
-        case "AUTH":
-            let login = switch harness {
-            case .claude: "Lance « claude » puis /login"
-            case .codex: "Lance « codex login »"
-            case .opencode: "Lance « opencode auth login »"
-            default: "Reconnecte-toi"
-            }
-            return "\(name) refuse la session ou la clé enregistrée. \(login) dans un terminal, ou choisis une autre connexion."
-        case "USAGE_LIMIT": return "La limite d’utilisation de \(name) est atteinte. Change le harnais de cet agent ou reprends plus tard."
-        case "BILLING": return "Le compte utilisé par \(name) n’a plus de crédit."
-        case "MODEL": return "Ce modèle n’est pas accessible avec ton compte chez ce fournisseur, ou \(name) ne le connaît pas. Ta clé n’est pas en cause : choisis un autre modèle pour cet agent."
-        case "PROVIDER": return "\(name) n’arrive pas à joindre son fournisseur. Vérifie ta connexion, puis relance cet agent."
-        case "CONTEXT": return "La consigne et ses données dépassent ce que le modèle peut lire. Découpe cette étape."
-        case "RUN_TIMEOUT": return "Le délai maximal est dépassé. Augmente-le au lancement si les agents ont besoin de plus de temps."
-        case "PARTIAL_FAILURE": return "Au moins un agent n’a pas abouti. Le résultat des autres est conservé."
-        case "STRUCTURED_OUTPUT": return "Le modèle de \(name) n’a pas répondu au format attendu, même après une nouvelle tentative. Réessaie, ou choisis un modèle plus fiable pour cette étape."
-        case "WORKTREE": return "Cet agent doit travailler dans un worktree Git, mais le dossier de travail n’est pas un dépôt Git. Choisis un dépôt comme dossier, ou retire l’isolation de cet agent, puis relance-le."
-        default: return nil
-        }
+        guard let code, AppLocalization.has("error.\(code)", language: AppLocalization.language) else { return nil }
+        var params = self.params ?? [:]
+        if params["harness"] == nil { params["harness"] = .text(harness?.title ?? AppLocalization.text("Le harnais")) }
+        return AppLocalization.runtimeMessage(code: code, key: messageKey, params: params,
+                                              localizedMessage: localizedMessage, locale: locale,
+                                              origin: origin, original: message)
     }
 }

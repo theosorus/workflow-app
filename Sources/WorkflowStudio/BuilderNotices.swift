@@ -17,13 +17,19 @@ struct BuilderNotices: View {
                     entries: consulted, target: "builder.consulted.\(message.id)")
         }
         if let warnings = message.permissionWarnings, !warnings.isEmpty {
-            let title = warnings.count == 1 ? "1 limite de permissions" : "\(warnings.count) limites de permissions"
+            let entries = message.permissionWarningDescriptors?.map(\.localizedDescription)
+                ?? warnings.map(AppLocalization.original)
+            let title = AppLocalization.plural("builder.permissionWarnings", count: warnings.count)
             Details(title: title, symbol: "lock", tint: Palette.muted,
-                    entries: warnings, target: "builder.permissions.\(message.id)")
+                    entries: entries, target: "builder.permissions.\(message.id)")
         }
         if let diagnostics = message.diagnostics, !diagnostics.isEmpty {
-            Details(title: "Diagnostics du Builder", symbol: "info.circle", tint: Palette.muted,
-                    entries: diagnostics, target: "builder.diagnostics.\(message.id)")
+            let entries = message.diagnosticIssues?.map { issue in
+                let text = issue.localized(parentCode: nil)
+                return issue.line.map { AppLocalization.text("runtime.line", String($0), text) } ?? text
+            } ?? diagnostics.map(AppLocalization.original)
+            Details(title: AppLocalization.text("Diagnostics du Builder"), symbol: "info.circle", tint: Palette.muted,
+                    entries: entries, target: "builder.diagnostics.\(message.id)")
         }
     }
 

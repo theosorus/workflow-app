@@ -9,6 +9,8 @@ struct HistoryView: View {
 
     private enum Filter: String, CaseIterable {
         case all = "Tout", simulated = "Simulations", real = "Réelles", attention = "À vérifier"
+
+        var title: String { AppLocalization.viewText(rawValue) }
     }
 
     private var browser: HistoryBrowser { studio.historyBrowser }
@@ -136,7 +138,7 @@ struct HistoryView: View {
             .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(searching ? Palette.accent : Palette.line).allowsHitTesting(false) }
             HStack {
                 Picker("Filtrer l’historique", selection: $filter) {
-                    ForEach(Filter.allCases, id: \.self) { value in Text(value.rawValue).tag(value) }
+                    ForEach(Filter.allCases, id: \.self) { value in Text(value.title).tag(value) }
                 }
                 .labelsHidden().fixedSize()
                 .studioControlLabel("Filtrer l’historique")
@@ -146,7 +148,7 @@ struct HistoryView: View {
                     ProgressView().controlSize(.small)
                         .accessibilityLabel(searchingArchive ? "Recherche dans les journaux précédents" : "Actualisation")
                 } else if browser.error == nil {
-                    Text("\(items.count)\(browser.hasMore ? "+" : "") \(items.count == 1 ? "résultat" : "résultats")")
+                    Text(AppLocalization.plural("history.results", count: items.count) + (browser.hasMore ? "+" : ""))
                         .font(.system(size: 11)).foregroundStyle(Palette.muted)
                 }
             }
@@ -161,7 +163,7 @@ struct HistoryView: View {
                     if browser.error != nil {
                         Text("Liste indisponible.").font(.system(size: 12)).foregroundStyle(Palette.muted).padding(7)
                     } else if items.isEmpty && !browser.loading && !searchingArchive {
-                        Text(studio.history.isEmpty ? "Aucune exécution disponible." : "Aucun résultat pour ces critères.")
+                        Text(AppLocalization.viewText(studio.history.isEmpty ? "Aucune exécution disponible." : "Aucun résultat pour ces critères."))
                             .font(.system(size: 12)).foregroundStyle(Palette.muted).padding(7)
                     }
                     ForEach(items) { run in
@@ -231,13 +233,13 @@ struct HistoryView: View {
     }
 
     private func mode(_ run: HistoryRun) -> String {
-        guard let simulated = simulated(run) else { return run.error == nil ? "Mode inconnu" : "" }
-        if simulated { return "Simulation" }
-        return studio.library.previousRuns?[run.id]?.options.harness.title ?? "Exécution réelle"
+        guard let simulated = simulated(run) else { return run.error == nil ? AppLocalization.text("Mode inconnu") : "" }
+        if simulated { return AppLocalization.text("Simulation") }
+        return studio.library.previousRuns?[run.id]?.options.harness.title ?? AppLocalization.text("Exécution réelle")
     }
 
     private func when(_ run: HistoryRun) -> String {
-        run.date.formatted(date: .abbreviated, time: .standard)
+        AppLocalization.date(run.date, dateStyle: .short, timeStyle: .short)
     }
 
     private var storageOptions: some View {
@@ -331,7 +333,7 @@ struct HistoryView: View {
                     .id(run.id)
                 } else if let snapshot = browser.inspection {
                     if let failure = snapshot.generations.last?.failure ?? run.failure, ["failed", "partial"].contains(studio.displayedStatus(for: run)) {
-                        RunNotice(message: failure.description, icon: "exclamationmark.circle", tint: Palette.rose)
+                        RunNotice(message: failure.localizedDescription, icon: "exclamationmark.circle", tint: Palette.rose)
                             .padding(.horizontal, 16).padding(.top, 14)
                             .feedbackTarget("history.failure")
                     }

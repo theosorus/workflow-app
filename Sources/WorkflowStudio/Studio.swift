@@ -8,10 +8,12 @@ import UniformTypeIdentifiers
 final class Studio {
     enum Area: String {
         case library = "Tableau", workflow = "Workflow", builder = "Builder", history = "Historique"
+        var title: String { AppLocalization.text(rawValue) }
     }
 
     enum Tab: String, CaseIterable {
         case graph = "Graphe", code = "Script", run = "Activité"
+        var title: String { AppLocalization.text(rawValue) }
         var icon: String {
             switch self {
             case .graph: "point.3.connected.trianglepath.dotted"
@@ -27,6 +29,7 @@ final class Studio {
         var settings: RuntimeSettings
         var previousRuns: [String: RunSetup]? = nil
         var keepReceipts: Bool? = nil
+        var language: AppLocalization.Preference? = nil
     }
 
     struct RunSetup: Codable {
@@ -44,7 +47,10 @@ final class Studio {
     var profiles = HarnessProfiles()
     var journal: URL { storage.appendingPathComponent("Runs", isDirectory: true) }
     var library = Library(files: [], selected: nil, settings: RuntimeSettings())
-    var runtime: RuntimeClient { RuntimeClient(settings: library.settings) }
+    var runtime: RuntimeClient { RuntimeClient(settings: library.settings, language: AppLocalization.language) }
+    private(set) var languageRevision = 0
+    var languagePreference: AppLocalization.Preference { AppLocalization.preference }
+    var language: AppLocalization.Language { AppLocalization.language }
     var selectedFile: WorkflowFile? { library.files.first { $0.id == library.selected } }
     var dirty: Bool { !agentDrafts.isEmpty || sourceChanged }
     private(set) var agentDrafts: [String: AgentDraft] = [:]
@@ -71,7 +77,8 @@ final class Studio {
             && !validatingAgentDrafts && agentDraftError == nil
     }
     var graph: WorkflowGraph?
-    var graphError: String?
+    private(set) var graphIssue: StudioError?
+    var graphError: String? { graphIssue?.displayMessage }
     var graphErrorLine: Int?
     private(set) var graphNeedsRuntimeSetup = false
     var analyzing = false
@@ -88,7 +95,11 @@ final class Studio {
     var sidebarExpanded: Bool?
     var inspectorOpen = true
     var searchOpen = false
-    var notice: String?
+    private var noticeIssue: StudioError?
+    var notice: String? {
+        get { noticeIssue?.displayMessage }
+        set { noticeIssue = newValue.map { StudioError($0) } }
+    }
     var runSetup = false {
         didSet { if !runSetup { resumeRun = nil; resumesFailedAgents = false } }
     }
@@ -155,22 +166,31 @@ final class Studio {
         libraryArchive = StudioArchive(directory: self.storage, filename: "Library.json")
         builder = WorkflowBuilder(storage: self.storage)
         do { profiles = try HarnessProfiles.load(from: self.storage) }
-        catch { notice = error.localizedDescription }
+        catch { noticeIssue = StudioError(cause: error) }
         do {
             try FileManager.default.createDirectory(at: self.storage, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
             let saved = try libraryArchive.load()
+            AppLocalization.configure(saved?.language ?? .system)
+            if let value = ProcessInfo.processInfo.environment["DW_VISUAL_LANG"] {
+                guard let preference = AppLocalization.Preference(rawValue: value), preference != .system else {
+                    throw StudioError("Langue de capture invalide: \(value).")
+                }
+                AppLocalization.configure(preference)
+                library.language = preference
+            }
             if let saved {
                 library = saved
             } else {
                 let path = self.storage.appendingPathComponent("prise-en-main.js")
                 if !FileManager.default.fileExists(atPath: path.path),
-                   let sample = WorkflowTemplate.resource("prise-en-main") {
+                   let sample = WorkflowTemplate.resource("prise-en-main", language: AppLocalization.language) {
                     try FileManager.default.copyItem(at: sample, to: path)
                 }
                 if FileManager.default.isReadableFile(atPath: path.path) {
-                    library.files = [WorkflowFile(path: path.path, title: "Prise en main d’un projet")]
+                    library.files = [WorkflowFile(path: path.path, title: AppLocalization.text("Prise en main d’un projet"))]
                     library.selected = path.path
+                    library.language = .system
                     persist()
                 }
             }
@@ -182,13 +202,32 @@ final class Studio {
             }
             if saved == nil { showLibrary() }
         } catch {
-            notice = error.localizedDescription
+            noticeIssue = StudioError(cause: error)
         }
     }
 
     private func persist() {
         do { try libraryArchive.save(library) }
-        catch { notice = error.localizedDescription }
+        catch { noticeIssue = StudioError(cause: error) }
+    }
+
+    func setLanguage(_ preference: AppLocalization.Preference) {
+        AppLocalization.configure(preference)
+        library.language = preference
+        languageRevision += 1
+        persist()
+        modelCatalog.clear()
+        switch area {
+        case .library: refreshRecentRuns()
+        case .workflow: if selectedFile != nil { analyze(immediate: true) }
+        case .builder: builder.analyze(runtime: runtime)
+        case .history: loadHistory()
+        }
+        prepareBuilderCatalogs()
+    }
+
+    func toggleLanguage() {
+        setLanguage(AppLocalization.language == .fr ? .en : .fr)
     }
 
     func showLibrary() {
@@ -290,7 +329,7 @@ final class Studio {
             savedData = Data()
             source = ""
             graph = nil
-            graphError = nil
+            graphIssue = nil
             graphErrorLine = nil
             pendingLaunch = nil
             runSetup = false
@@ -319,7 +358,7 @@ final class Studio {
             observe(file)
             graph = nil
             nodeID = nil
-            graphError = nil
+            graphIssue = nil
             graphErrorLine = nil
             pendingLaunch = nil
             runSetup = false
@@ -330,7 +369,7 @@ final class Studio {
             analyze(immediate: true)
         } catch let issue as ScriptFileIssue {
             notice = issue.message(for: file)
-        } catch { notice = error.localizedDescription }
+        } catch { noticeIssue = StudioError(cause: error) }
     }
 
     private func observe(_ file: WorkflowFile) {
@@ -434,22 +473,22 @@ final class Studio {
     func createScript() {
         guard allowSwitch() else { return }
         let url: URL
-        do { url = try WorkflowTemplate.destination(in: storage, named: "nouveau workflow") }
-        catch { notice = error.localizedDescription; return }
-        let name = JSONValue.literal("Nouveau workflow")
+        do { url = try WorkflowTemplate.destination(in: storage, named: AppLocalization.text("nouveau workflow")) }
+        catch { noticeIssue = StudioError(cause: error); return }
+        let name = JSONValue.literal(AppLocalization.text("Nouveau workflow"))
         let source = """
         export const meta = {
           name: \(name),
-          description: "Décris le but du workflow.",
+          description: \(JSONValue.literal(AppLocalization.text("Décris le but du workflow."))),
         };
 
-        phase("Préparation");
-        return await agent("Prépare une première synthèse.", { label: "Synthétiser" });
+        phase(\(JSONValue.literal(AppLocalization.text("Préparation"))));
+        return await agent(\(JSONValue.literal(AppLocalization.text("Prépare une première synthèse."))), { label: \(JSONValue.literal(AppLocalization.text("Synthétiser"))) });
         """
         do {
             try Data((source + "\n").utf8).write(to: url, options: .withoutOverwriting)
             remember(url)
-        } catch { notice = error.localizedDescription }
+        } catch { noticeIssue = StudioError(cause: error) }
     }
 
     func showBuilder(usingCurrentScript: Bool = false) {
@@ -545,7 +584,7 @@ final class Studio {
             guard panel.runModal() == .OK, let url = panel.url, allowSwitch() else { return }
             do {
                 try saveBuilderProposal(to: url)
-            } catch { notice = error.localizedDescription }
+            } catch { noticeIssue = StudioError(cause: error) }
         } else {
             guard let file = library.files.first(where: { $0.path == conversation.origin }) else {
                 notice = "Rouvre le script d’origine ou enregistre la proposition comme nouveau workflow."
@@ -587,7 +626,7 @@ final class Studio {
               allowSwitch() else { return }
         do {
             try saveBuilderProposal(to: WorkflowTemplate.destination(in: storage, named: graph.meta.name))
-        } catch { notice = error.localizedDescription }
+        } catch { noticeIssue = StudioError(cause: error) }
     }
 
     func createWorkflow(from template: WorkflowTemplate) {
@@ -604,7 +643,7 @@ final class Studio {
             var options = LaunchOptions(directory: file.url.deletingLastPathComponent().path)
             options.requestReadOnly()
             storeLaunch(options, for: file)
-        } catch { notice = error.localizedDescription }
+        } catch { noticeIssue = StudioError(cause: error) }
     }
 
     private func rememberBuilderLaunch(_ proposal: BuilderConversation, graph: WorkflowGraph?, for file: WorkflowFile) {
@@ -730,7 +769,7 @@ final class Studio {
             }
             return true
         } catch {
-            notice = error.localizedDescription
+            noticeIssue = StudioError(cause: error)
             return false
         }
     }
@@ -818,7 +857,7 @@ final class Studio {
             analyze(immediate: true, preservingNode: true)
             return true
         } catch {
-            notice = error.localizedDescription
+            noticeIssue = StudioError(cause: error)
             return false
         }
     }
@@ -842,7 +881,7 @@ final class Studio {
         // agent can change all subsequent IDs without changing the structure.
         let previous = preservingNode ? graph?.flattened ?? [] : []
         analyzing = true
-        graphError = nil
+        graphIssue = nil
         graphErrorLine = nil
         graphNeedsRuntimeSetup = false
         analysisTask = Task {
@@ -863,7 +902,7 @@ final class Studio {
                 guard !Task.isCancelled else { return }
                 graph = nil
                 let issue = StudioError(cause: error)
-                graphError = issue.message
+                graphIssue = issue
                 graphErrorLine = issue.line
                 graphNeedsRuntimeSetup = issue.needsRuntimeSetup
                 if pendingLaunch?.path == file.path {
@@ -1051,7 +1090,7 @@ final class Studio {
                 }
                 if keepReceipts {
                     do { try await receipt.save(in: storage) }
-                    catch { liveRun?.warnings.append("Bilan local non enregistré. \(error.localizedDescription)") }
+                    catch { liveRun?.appendWarning("Bilan local non enregistré. \(error.localizedDescription)") }
                 }
             }
             stopping = false

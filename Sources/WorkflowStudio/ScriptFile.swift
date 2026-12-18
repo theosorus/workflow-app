@@ -5,22 +5,24 @@ enum ScriptFileIssue: Error {
     case modified, missing, unreadable, invalidEncoding
 
     var title: String {
-        switch self {
+        let key = switch self {
         case .modified: "Ce fichier a changé sur le disque"
         case .missing: "Le fichier a été déplacé ou supprimé"
         case .unreadable: "Impossible de lire le fichier"
         case .invalidEncoding: "Le fichier n’est plus encodé en UTF-8"
         }
+        return AppLocalization.text(key)
     }
 
     func message(for file: WorkflowFile) -> String {
         let name = file.url.lastPathComponent
-        return switch self {
-        case .modified: "« \(name) » a été modifié ailleurs. Recharge le fichier ou conserve tes changements dans une copie."
-        case .missing: "« \(name) » est introuvable. Si tu l’as déplacé, ouvre-le à son nouvel emplacement."
-        case .unreadable: "Vérifie que tu as accès à « \(name) » et que le fichier est disponible sur ce Mac."
-        case .invalidEncoding: "Enregistre « \(name) » en UTF-8 avant de le rouvrir."
+        let key = switch self {
+        case .modified: "script.modified"
+        case .missing: "script.missing"
+        case .unreadable: "script.unreadable"
+        case .invalidEncoding: "script.invalidEncoding"
         }
+        return AppLocalization.text(key, params: ["name": name])
     }
 }
 

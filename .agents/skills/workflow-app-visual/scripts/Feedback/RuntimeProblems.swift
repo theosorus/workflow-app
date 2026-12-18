@@ -102,7 +102,7 @@ func verifyRuntimeErrors(runtime: RuntimeSettings, storage: URL, output: URL, si
             let expectation = "État \(check.status)" + (check.contains.isEmpty ? "" : " avec « \(check.contains) »")
             try await trace.record(String(format: "%02d-", index + 3) + mode, expecting: expectation, host: host) {
                 let live = try await run(mode, stop: ["no-confirmation", "stop"].contains(mode))
-                let details = ([live.error].compactMap { $0 } + live.warnings).joined(separator: " ")
+                let details = ([live.error, live.displayError].compactMap { $0 } + live.displayWarnings).joined(separator: " ")
                 let hasResult = ["completed", "partial"].contains(check.status) && !["wrong-result", "invalid-final"].contains(mode)
                 guard live.status == check.status, check.contains.isEmpty ? details.isEmpty : details.contains(check.contains),
                       !live.agents.contains(where: { $0.status == "running" }),

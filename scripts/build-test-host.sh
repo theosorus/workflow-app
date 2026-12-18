@@ -32,6 +32,7 @@ build_test_host() {
         done < "$object_list"
         if swiftc -parse-as-library -D STUDIO_TEST_HOST -I "$bin/Modules" \
                 -o "$executable" "${entries[@]}" "${sources[@]}"; then
+            swift "$project/scripts/ExportLocalization.swift" "$project/Sources/WorkflowStudio/Resources/Localizable.xcstrings" "$(dirname "$executable")"
             return
         fi
         printf 'Compilation directe du pilote et des sources Swift.\n' >&2
@@ -45,4 +46,5 @@ build_test_host() {
     done
     swiftc -parse-as-library -o "$executable" "${entries[@]}" "${sources[@]}" \
         "$bin/WorkflowStudio.build/DerivedSources/resource_bundle_accessor.swift"
+    swift "$project/scripts/ExportLocalization.swift" "$project/Sources/WorkflowStudio/Resources/Localizable.xcstrings" "$(dirname "$executable")"
 }

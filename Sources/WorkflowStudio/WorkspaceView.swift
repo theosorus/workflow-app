@@ -64,7 +64,7 @@ struct WorkspaceView: View {
                         } else {
                             Image(systemName: tab.icon).font(.system(size: 12))
                         }
-                        Text(tab.rawValue)
+                        Text(tab.title)
                         if studio.graphError != nil && tab == (studio.graphNeedsRuntimeSetup ? .graph : .code) {
                             Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Palette.rose)
                                 .accessibilityLabel(studio.graphNeedsRuntimeSetup ? "Moteur indisponible" : "Erreur de script")
@@ -75,7 +75,7 @@ struct WorkspaceView: View {
                 }
                 .studioTab(selected: active)
                 .keyboardShortcut(tab.shortcut)
-                .help("\(tab.rawValue)  ⌘\(String(tab.shortcut.character))")
+                .help("\(tab.title)  ⌘\(String(tab.shortcut.character))")
                 .feedbackTarget("workflow.tab.\(tab.rawValue)")
             }
             if studio.analyzing {
@@ -164,7 +164,7 @@ struct WorkspaceView: View {
     private var code: some View {
         let documentID = studio.documentID
         let line = studio.graphError == nil ? studio.runErrorLine : studio.graphErrorLine
-        let failure = studio.graphError ?? (studio.runErrorLine != nil ? studio.visibleRun?.error : nil)
+        let failure = studio.graphError ?? (studio.runErrorLine != nil ? studio.visibleRun?.displayError : nil)
         return VStack(spacing: 0) {
             if let error = failure {
                 HStack(spacing: 9) {

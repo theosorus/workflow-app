@@ -49,7 +49,7 @@ struct StudioSidebar: View {
                     action("Ouvrir un script", "folder") { studio.openScript() }
                         .feedbackTarget("sidebar.open")
                     if let file = studio.selectedFile {
-                        action("Revenir à \(file.title)", "doc.text", selected: studio.area == .workflow) { studio.select(file) }
+                        action(AppLocalization.text("Revenir à {title}", params: ["title": file.title]), "doc.text", selected: studio.area == .workflow) { studio.select(file) }
                             .feedbackTarget("sidebar.current")
                     }
                 }
@@ -77,7 +77,7 @@ struct StudioSidebar: View {
                     } else {
                         Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(Palette.amber)
                     }
-                    Text(problem?.title ?? "Connexions").font(.system(size: 13)).foregroundStyle(Palette.ink).lineLimit(1)
+                    Text(problem?.title ?? AppLocalization.text("Connexions")).font(.system(size: 13)).foregroundStyle(Palette.ink).lineLimit(1)
                         .layoutPriority(1)
                     Spacer(minLength: 0)
                 }
@@ -88,18 +88,21 @@ struct StudioSidebar: View {
         }
         .buttonStyle(StudioPlainButton())
         .padding(.vertical, 8)
-        .help(problem?.errorDescription ?? "Connexions, ressources et runtime  ⌘,\nHarnais détectés : " + (installed.isEmpty ? "aucun" : installed.map(\.title).joined(separator: ", ")))
+        .help(problem?.errorDescription ?? AppLocalization.text("sidebar.connectionsHelp", params: [
+            "harnesses": installed.isEmpty ? AppLocalization.text("sidebar.noHarness") : installed.map(\.title).joined(separator: ", "),
+        ]))
         .accessibilityLabel("Connexions et runtime")
         .feedbackTarget("navigation.settings")
     }
 
     private func action(_ title: String, _ icon: String, selected: Bool = false, busy: Bool = false, hint: String? = nil,
                         _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let text = AppLocalization.viewText(title)
+        return Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: icon).font(.system(size: 13.5)).frame(width: 18)
                 if expanded {
-                    Text(title).font(.system(size: 13)).foregroundStyle(Palette.ink).lineLimit(1)
+                    Text(text).font(.system(size: 13)).foregroundStyle(Palette.ink).lineLimit(1)
                     Spacer(minLength: 0)
                     if busy { WorkSpinner() }
                     if let hint { Text(hint).font(.system(size: 11.5)).foregroundStyle(Palette.muted.opacity(0.8)) }
@@ -112,8 +115,8 @@ struct StudioSidebar: View {
             }
         }
         .buttonStyle(StudioPlainButton(selected: selected))
-        .help(hint.map { title + "  " + $0 } ?? title)
-        .accessibilityLabel(title)
+        .help(hint.map { text + "  " + $0 } ?? text)
+        .accessibilityLabel(text)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -152,7 +155,7 @@ struct StudioSidebar: View {
                             }
                         }
                         if matching.isEmpty {
-                            Text(query.trimmed.isEmpty ? "Aucun workflow enregistré" : "Aucun résultat")
+                            Text(AppLocalization.viewText(query.trimmed.isEmpty ? "Aucun workflow enregistré" : "Aucun résultat"))
                                 .font(.system(size: 12)).foregroundStyle(Palette.muted).padding(8)
                         }
                     }
@@ -194,7 +197,7 @@ struct StudioSidebar: View {
                 .frame(width: 18)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(file.title).font(.system(size: 13)).foregroundStyle(Palette.ink).lineLimit(1)
-                    if let detail = qualifier ?? (missing && height > 32 ? "Fichier introuvable" : nil) {
+                    if let detail = qualifier ?? (missing && height > 32 ? AppLocalization.text("Fichier introuvable") : nil) {
                         Text(detail).font(.system(size: 11)).foregroundStyle(missing ? Palette.rose : Palette.muted)
                             .lineLimit(1).truncationMode(.middle)
                     }
@@ -242,7 +245,7 @@ struct StudioSidebar: View {
                     else { Image(systemName: mark.icon).font(.system(size: 11.5)).foregroundStyle(mark.color) }
                 }
                 .frame(width: 18)
-                Text(status == "completed" ? (run.simulated == true ? "Simulation" : "Exécution") : mark.text)
+                Text(AppLocalization.viewText(status == "completed" ? (run.simulated == true ? "Simulation" : "Exécution") : mark.text))
                     .font(.system(size: 12.5)).lineLimit(1)
                 Spacer(minLength: 0)
                 Text(relativeAge(run.date)).font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Palette.muted.opacity(0.8))
@@ -250,8 +253,11 @@ struct StudioSidebar: View {
             .padding(.leading, 23).padding(.trailing, 9).frame(maxWidth: .infinity).frame(height: 28)
         }
         .buttonStyle(StudioPlainButton(selected: current))
-        .help([mark.text, run.failure?.message, run.date.formatted(date: .abbreviated, time: .shortened)].compactMap { $0 }.joined(separator: "\n"))
-        .accessibilityLabel("Exécution \(mark.text), \(relativeAge(run.date))")
+        .help([mark.text, run.displayError, AppLocalization.date(run.date, dateStyle: .short, timeStyle: .short)].compactMap { $0 }.joined(separator: "\n"))
+        .accessibilityLabel(AppLocalization.text("sidebar.runAccessibility", params: [
+            "status": mark.text,
+            "age": relativeAge(run.date),
+        ]))
         .feedbackTarget("sidebar.run.\(run.id)")
     }
 }
@@ -312,6 +318,7 @@ struct SearchField: View {
     @FocusState private var searching: Bool
 
     var body: some View {
+        let placeholder = AppLocalization.viewText(self.placeholder)
         HStack(spacing: 6) {
             if findShortcut {
                 Button { searching = true } label: {

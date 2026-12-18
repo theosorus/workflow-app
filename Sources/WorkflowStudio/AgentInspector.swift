@@ -6,10 +6,10 @@ struct AgentInspector: View {
 
         var title: String {
             switch self {
-            case .details: "Agent"
-            case .access: "Accès"
-            case .options: "Options"
-            case .schema: "Schéma de sortie"
+            case .details: AppLocalization.text("Agent")
+            case .access: AppLocalization.text("Accès")
+            case .options: AppLocalization.text("Options")
+            case .schema: AppLocalization.text("Schéma de sortie")
             case .javascript: "JS"
             }
         }
@@ -83,7 +83,7 @@ struct AgentInspector: View {
                                 case .javascript, .schema: EmptyView()
                                 }
                             } else {
-                                Text(node.detail ?? explanation).lineSpacing(3).foregroundStyle(Palette.muted)
+                                Text(node.displayDetail ?? explanation).lineSpacing(3).foregroundStyle(Palette.muted)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -124,8 +124,8 @@ struct AgentInspector: View {
             VStack(alignment: .leading, spacing: 3) {
                 if let form, form.parameters.available, draft.rawOptions == nil {
                     let name = form.binding(.label)
-                    let fallback = draft.fields[.label] == "" ? "Nom de l’agent" : node.title
-                    let placeholder = form.parameters.isExpression(.label) ? "Nom calculé" : fallback
+                    let fallback = draft.fields[.label] == "" ? AppLocalization.text("Nom de l’agent") : node.displayTitle
+                    let placeholder = form.parameters.isExpression(.label) ? AppLocalization.text("Nom calculé") : fallback
                     HStack(spacing: 5) {
                         AgentTextField(field: .label, placeholder: placeholder, text: name, editing: $renaming)
                             .frame(minWidth: 0, maxWidth: .infinity)
@@ -140,10 +140,10 @@ struct AgentInspector: View {
                         if renaming { Rectangle().fill(Palette.accent).frame(height: 1) }
                     }
                 } else {
-                    Text(node.title).font(.system(size: 14, weight: .semibold)).lineLimit(2).help(node.title)
+                    Text(node.displayTitle).font(.system(size: 14, weight: .semibold)).lineLimit(2).help(node.displayTitle)
                 }
                 HStack(spacing: 7) {
-                    Text("Ligne \(node.line)").foregroundStyle(Palette.muted)
+                    Text(AppLocalization.text("runtime.lineNumber", params: ["line": AppLocalization.number(node.line)])).foregroundStyle(Palette.muted)
                     if !draft.isEmpty { Text("Modifié").foregroundStyle(Palette.amber) }
                 }
                 .font(.system(size: 11, weight: .medium))
@@ -189,17 +189,18 @@ struct AgentInspector: View {
     }
 
     private var explanation: String {
-        switch node.kind {
-        case .phase: return "Cette phase regroupe les appels qui suivent dans le journal d’exécution."
-        case .parallel: return "Les branches s’exécutent en parallèle. La suite attend leur fin."
-        case .pipeline: return "Chaque entrée avance dans ses étapes indépendamment des autres."
-        case .condition: return "La condition du script détermine quelle branche sera exécutée."
-        case .loop: return "Le script détermine combien de fois répéter ces étapes."
-        case .function: return "La fonction s’exécute à chaque appel depuis le script."
-        case .workflow: return "Le script lance un workflow imbriqué à cet endroit."
-        case .lane: return "Cette branche regroupe les étapes d’un même chemin."
-        case .agent: return "Cet appel est défini dans le script."
+        let key = switch node.kind {
+        case .phase: "Cette phase regroupe les appels qui suivent dans le journal d’exécution."
+        case .parallel: "Les branches s’exécutent en parallèle. La suite attend leur fin."
+        case .pipeline: "Chaque entrée avance dans ses étapes indépendamment des autres."
+        case .condition: "La condition du script détermine quelle branche sera exécutée."
+        case .loop: "Le script détermine combien de fois répéter ces étapes."
+        case .function: "La fonction s’exécute à chaque appel depuis le script."
+        case .workflow: "Le script lance un workflow imbriqué à cet endroit."
+        case .lane: "Cette branche regroupe les étapes d’un même chemin."
+        case .agent: "Cet appel est défini dans le script."
         }
+        return AppLocalization.text(key)
     }
 
     private var actions: some View {
@@ -284,7 +285,7 @@ struct AgentInspector: View {
     private func pending(_ count: Int) -> some View {
         let ids = studio.graph?.flattened.filter { studio.agentDrafts[$0.id] != nil } ?? []
         let next = (ids.firstIndex { $0.id == node.id } ?? -1) + 1
-        let title = count == 1 ? "1 agent modifié" : "\(count) agents modifiés"
+        let title = AppLocalization.plural("agent.modified", count: count)
         if !ids.isEmpty, count > 1 || draft.isEmpty {
             let item = ids[next % ids.count]
             Button { studio.revealNode(item.id) } label: {
@@ -310,7 +311,7 @@ struct AgentInspector: View {
                 SectionCaption(text: "Consigne")
                 Spacer(minLength: 0)
                 if form.parameters.agent.prompt?.text != nil {
-                    let label = expandedPrompt ? "Réduire la consigne" : "Agrandir la consigne"
+                    let label = AppLocalization.viewText(expandedPrompt ? "Réduire la consigne" : "Agrandir la consigne")
                     Button { expandedPrompt.toggle() } label: {
                         Image(systemName: expandedPrompt ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                             .font(.system(size: 12)).frame(width: 22, height: 20)
@@ -347,7 +348,7 @@ struct AgentInspector: View {
 
     private func codeLink(_ title: String) -> some View {
         Button { page = .javascript } label: {
-            Label(title, systemImage: "curlybraces")
+            Label(AppLocalization.viewText(title), systemImage: "curlybraces")
                 .font(.system(size: 12, weight: .medium))
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

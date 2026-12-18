@@ -156,12 +156,12 @@ struct HistoryResults: View {
             RunNotice(message: "Le journal est incomplet. Vérifie si des agents ont encore des modifications en cours avant de reprendre.")
         } else if run.status == "aborted" {
             RunNotice(message: "L’exécution a été arrêtée. Les appels déjà terminés restent disponibles.", icon: "stop.circle")
-        } else if let error = receipt?.error {
+        } else if let error = receipt?.displayError {
             RunNotice(message: error, icon: "xmark.circle.fill", tint: Palette.rose)
         }
         if snapshot.incompleteTail { RunNotice(message: "Les dernières lignes du journal sont incomplètes.") }
         if let message = studio.historyBrowser.receiptError { RunNotice(message: message) }
-        ForEach(Array((receipt?.warnings ?? []).enumerated()), id: \.offset) { warning in
+        ForEach(Array((receipt?.displayWarnings ?? []).enumerated()), id: \.offset) { warning in
             RunNotice(message: warning.element)
         }
         permissionNotices
@@ -177,8 +177,8 @@ struct HistoryResults: View {
     }
 
     @ViewBuilder private var permissionNotices: some View {
-        let warnings = receipt?.permissions ?? snapshot.replayEntries.flatMap { entry in
-            (entry.permissionGaps ?? []).map { "« \(entry.label) » · \(generationName(entry.generation)) · \($0.message)" }
+        let warnings = receipt?.displayPermissions ?? snapshot.replayEntries.flatMap { entry in
+            (entry.permissionGaps ?? []).map { "« \(entry.label) » · \(generationName(entry.generation)) · \($0.displayMessage)" }
         }
         if !warnings.isEmpty {
             DisclosureGroup {
@@ -235,14 +235,14 @@ struct HistoryResults: View {
             if expanded {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(Array((entry.permissionGaps ?? []).enumerated()), id: \.offset) { gap in
-                        RunNotice(message: gap.element.message)
+                        RunNotice(message: gap.element.displayMessage)
                     }
                     if let value = entry.value?.formatted {
                         ResultCard(kind: .agent, subject: entry.label,
                                    value: value, target: "history.copy-agent." + entry.id,
                                    structured: entry.value?.isContainer == true)
                     }
-                    if let message = entry.error?.description {
+                    if let message = entry.error?.localizedDescription {
                         RunNotice(message: message, icon: "xmark.circle", tint: Palette.rose)
                     }
                     let name = generationName(entry.generation)

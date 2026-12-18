@@ -57,16 +57,45 @@ struct Failure: Decodable {
     let error: RuntimeError?
 }
 
-struct RuntimeError: Decodable {
-    struct Issue: Decodable {
+struct RuntimeError: Codable, Equatable {
+    struct Issue: Codable, Equatable {
         let line: Int?
         let column: Int?
         let message: String
+        let code: String?
+        let localizedMessage: String?
+        let messageKey: String?
+        let params: [String: JSONValue]?
+        let origin: String?
+        let locale: String?
+
+        func localized(parentCode: String?) -> String {
+            AppLocalization.runtimeMessage(code: code ?? parentCode, key: messageKey, params: params,
+                                           localizedMessage: localizedMessage, locale: locale,
+                                           origin: origin, original: message)
+        }
     }
 
     let code: String?
     let message: String
     let issues: [Issue]?
+    let localizedMessage: String?
+    let messageKey: String?
+    let params: [String: JSONValue]?
+    let origin: String?
+    let locale: String?
+
+    init(code: String? = nil, message: String, issues: [Issue]? = nil, localizedMessage: String? = nil,
+         messageKey: String? = nil, params: [String: JSONValue]? = nil, origin: String? = nil, locale: String? = nil) {
+        self.code = code
+        self.message = message
+        self.issues = issues
+        self.localizedMessage = localizedMessage
+        self.messageKey = messageKey
+        self.params = params
+        self.origin = origin
+        self.locale = locale
+    }
 
     var description: String {
         guard let issues, !issues.isEmpty else { return message }
@@ -74,6 +103,36 @@ struct RuntimeError: Decodable {
             issue.line.map { "Ligne \($0) · \(issue.message)" } ?? issue.message
         }.joined(separator: "\n")
     }
+
+    var localizedDescription: String {
+        guard let issues, !issues.isEmpty else {
+            return AppLocalization.runtimeMessage(code: code, key: messageKey, params: params,
+                                                  localizedMessage: localizedMessage, locale: locale,
+                                                  origin: origin, original: message)
+        }
+        return issues.map { issue in
+            let message = issue.localized(parentCode: code)
+            return issue.line.map { AppLocalization.text("runtime.line", String($0), message) } ?? message
+        }.joined(separator: "\n")
+    }
+}
+
+struct RuntimeNotice: Codable {
+    let error: RuntimeError
+
+    init(_ error: RuntimeError) { self.error = error }
+
+    init(from decoder: Decoder) throws {
+        if let container = try? decoder.singleValueContainer(), let message = try? container.decode(String.self) {
+            error = RuntimeError(message: message)
+        } else {
+            error = try RuntimeError(from: decoder)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws { try error.encode(to: encoder) }
+
+    var displayMessage: String { error.localizedDescription }
 }
 
 struct WorkflowMeta: Decodable {
@@ -109,6 +168,23 @@ struct GraphNode: Decodable, Identifiable {
     let children: [GraphNode]
     let detail: String?
     let agent: AgentSource?
+    let titleKey: String?
+    let detailKey: String?
+    let params: [String: JSONValue]?
+
+    var displayTitle: String {
+        guard let titleKey else { return title }
+        guard AppLocalization.has(titleKey, language: AppLocalization.language)
+                || AppLocalization.has(titleKey, language: .fr) else { return AppLocalization.original(title) }
+        return AppLocalization.text(titleKey, params: AppLocalization.parameters(params))
+    }
+
+    var displayDetail: String? {
+        guard let detailKey else { return detail }
+        guard AppLocalization.has(detailKey, language: AppLocalization.language)
+                || AppLocalization.has(detailKey, language: .fr) else { return detail.map(AppLocalization.original) }
+        return AppLocalization.text(detailKey, params: AppLocalization.parameters(params))
+    }
 }
 
 struct AgentSource: Decodable {
@@ -191,9 +267,21 @@ struct AgentCall: Decodable {
     var harness: Harness? { Harness(scriptID: requestedExecutor ?? executor) }
 }
 
-struct RuntimePermissionGap: Decodable {
+struct RuntimePermissionGap: Codable {
     let kind: String
     let message: String
+    let code: String?
+    let localizedMessage: String?
+    let messageKey: String?
+    let params: [String: JSONValue]?
+    let origin: String?
+    let locale: String?
+
+    var displayMessage: String {
+        AppLocalization.runtimeMessage(code: code ?? "PERMISSION_GAP", key: messageKey, params: params,
+                                       localizedMessage: localizedMessage, locale: locale,
+                                       origin: origin, original: message)
+    }
 }
 
 struct RunEvent: Decodable {
@@ -223,14 +311,28 @@ struct RunEvent: Decodable {
         let message: String?
         let output: String?
         let input: JSONValue?
+        let localizedMessage: String?
+        let messageKey: String?
+        let params: [String: JSONValue]?
+        let origin: String?
+        let locale: String?
 
         var summary: String {
             switch kind {
             case "text": return text ?? ""
-            case "tool-call": return [tool ?? "Outil", input?.formatted].compactMap { $0 }.joined(separator: " · ")
-            case "tool-result": return [tool ?? "Résultat d’outil", output].compactMap { $0 }.joined(separator: " · ")
-            default: return message ?? kind
+            case "tool-call": return [tool ?? AppLocalization.text("Outil"), input?.formatted].compactMap { $0 }.joined(separator: " · ")
+            case "tool-result": return [tool ?? AppLocalization.text("Résultat d’outil"), output].compactMap { $0 }.joined(separator: " · ")
+            default:
+                return AppLocalization.runtimeMessage(code: code, key: messageKey, params: params,
+                                                      localizedMessage: localizedMessage, locale: locale,
+                                                      origin: origin, original: message ?? kind)
             }
+        }
+
+        var descriptor: RuntimeError? {
+            guard message != nil || localizedMessage != nil || messageKey != nil else { return nil }
+            return RuntimeError(code: code, message: message ?? kind, localizedMessage: localizedMessage,
+                                messageKey: messageKey, params: params, origin: origin, locale: locale)
         }
     }
 
@@ -255,11 +357,25 @@ struct RunEvent: Decodable {
     let budget: Int?
     let title: String?
     let message: String?
+    let code: String?
+    let localizedMessage: String?
+    let messageKey: String?
+    let params: [String: JSONValue]?
+    let origin: String?
+    let locale: String?
     let activity: Activity?
     let error: RuntimeError?
     let result: JSONValue?
     let exitCode: Int?
     let issues: [RunIssue]?
+
+    var displayMessage: String? {
+        message.map {
+            AppLocalization.runtimeMessage(code: code, key: messageKey, params: params,
+                                           localizedMessage: localizedMessage, locale: locale,
+                                           origin: origin, original: $0)
+        }
+    }
 }
 
 struct RunIssue: Decodable {
@@ -294,6 +410,9 @@ struct HistoryRun: Decodable, Identifiable {
 
     var id: String { runId }
     var date: Date { Date(timeIntervalSince1970: updatedAt / 1_000) }
+    var displayError: String? {
+        failure?.localizedDescription ?? error.map(AppLocalization.original)
+    }
 }
 
 struct RunInspection: Decodable {
@@ -334,7 +453,7 @@ enum Harness: String, CaseIterable, Identifiable, Codable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .fake: "Simulation"
+        case .fake: AppLocalization.text("Simulation")
         case .claude: "Claude Code"
         case .codex: "Codex"
         case .opencode: "OpenCode"

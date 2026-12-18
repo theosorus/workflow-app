@@ -20,7 +20,7 @@ struct StatusMark: View {
         }
     }
 
-    var text: String { style.text }
+    var text: String { AppLocalization.text(style.text) }
     var icon: String { style.icon }
     var color: Color { style.color }
 
@@ -44,7 +44,7 @@ struct RunNotice: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: icon)
-            Text(message).lineSpacing(2).textSelection(.enabled)
+            Text(AppLocalization.viewText(message)).lineSpacing(2).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .font(.system(size: 12, weight: .medium))
@@ -63,7 +63,7 @@ struct RunMetric: View {
     var body: some View {
         HStack(spacing: 6) {
             if let icon { Image(systemName: icon).foregroundStyle(tint).accessibilityHidden(true) }
-            Text(name).foregroundStyle(Palette.muted)
+            Text(AppLocalization.viewText(name)).foregroundStyle(Palette.muted)
             Text(value).monospacedDigit().fontWeight(.semibold).foregroundStyle(Palette.ink)
         }
         .font(.system(size: 12))
@@ -87,13 +87,21 @@ struct ElapsedTime: View {
 }
 
 func runDuration(_ milliseconds: Double) -> String {
-    guard milliseconds.isFinite, milliseconds / 1_000 < Double(Int.max) else { return "Inconnue" }
+    guard milliseconds.isFinite, milliseconds / 1_000 < Double(Int.max) else { return AppLocalization.text("duration.unknown") }
     let ms = max(0, milliseconds)
-    if ms < 1_000 { return "\(Int(ms)) ms" }
-    if ms < 60_000 { return (ms / 1_000).formatted(.number.precision(.fractionLength(ms < 10_000 ? 1 : 0))) + " s" }
+    if ms < 1_000 { return "\(AppLocalization.number(Int(ms))) ms" }
+    if ms < 60_000 { return AppLocalization.number(ms / 1_000, fractionDigits: ms < 10_000 ? 1 : 0) + " s" }
     let seconds = Int(ms / 1_000)
-    if seconds < 3_600 { return "\(seconds / 60) min \(seconds % 60) s" }
-    return "\(seconds / 3_600) h \((seconds % 3_600) / 60) min"
+    if seconds < 3_600 {
+        return AppLocalization.text("duration.minutes", params: [
+            "count": AppLocalization.number(seconds / 60),
+            "seconds": AppLocalization.number(seconds % 60),
+        ])
+    }
+    return AppLocalization.text("duration.hours", params: [
+        "count": AppLocalization.number(seconds / 3_600),
+        "minutes": AppLocalization.number((seconds % 3_600) / 60),
+    ])
 }
 
 private struct ResultPasteboardKey: EnvironmentKey {
@@ -137,7 +145,7 @@ struct ResultCard: View {
     let value: String
     let target: String
     let structured: Bool
-    private var title: String { kind == .workflow ? "Résultat du workflow" : "Réponse de l’agent" }
+    private var title: String { AppLocalization.viewText(kind == .workflow ? "Résultat du workflow" : "Réponse de l’agent") }
     @Environment(\.resultPasteboard) private var pasteboard
     @State private var expanded = false
     @State private var copied: Bool?

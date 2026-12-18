@@ -109,14 +109,15 @@ struct StudioIconButton: View {
     var action: () -> Void
 
     var body: some View {
+        let text = AppLocalization.viewText(label)
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 14, weight: .medium))
                 .frame(width: 32, height: 32)
         }
         .buttonStyle(StudioPlainButton(selected: selected))
-        .help(label)
-        .accessibilityLabel(label)
+        .help(text)
+        .accessibilityLabel(text)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -125,7 +126,7 @@ struct SectionCaption: View {
     let text: String
 
     var body: some View {
-        Text(text)
+        Text(AppLocalization.viewText(text))
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(Palette.muted)
     }
@@ -143,8 +144,8 @@ struct EmptyPanel: View {
                 .background(Palette.card, in: RoundedRectangle(cornerRadius: 12))
                 .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.line) }
                 .accessibilityHidden(true)
-            Text(title).font(.system(size: 16, weight: .semibold))
-            Text(message).font(.system(size: 13)).foregroundStyle(Palette.muted)
+            Text(AppLocalization.viewText(title)).font(.system(size: 16, weight: .semibold))
+            Text(AppLocalization.viewText(message)).font(.system(size: 13)).foregroundStyle(Palette.muted)
                 .lineSpacing(2).textSelection(.enabled)
         }
         .multilineTextAlignment(.center)
@@ -174,7 +175,7 @@ extension View {
 
     /// Preserve an editable native child while exposing the purpose of a hidden or split label.
     func studioControlLabel(_ name: String) -> some View {
-        accessibilityElement(children: .contain).accessibilityLabel(name)
+        accessibilityElement(children: .contain).accessibilityLabel(AppLocalization.viewText(name))
     }
 
     func studioProseField(_ name: String) -> some View {
@@ -371,9 +372,9 @@ extension Date {
 func relativeAge(_ date: Date, now: Date = Date()) -> String {
     let seconds = max(0, now.timeIntervalSince(date))
     switch seconds {
-    case ..<60: return "à l’instant"
-    case ..<3_600: return "\(Int(seconds / 60)) min"
-    case ..<86_400: return "\(Int(seconds / 3_600)) h"
-    default: return "\(Int(seconds / 86_400)) j"
+    case ..<60: return AppLocalization.text("age.justNow")
+    case ..<3_600: return AppLocalization.plural("age.minutes", count: Int(seconds / 60))
+    case ..<86_400: return AppLocalization.plural("age.hours", count: Int(seconds / 3_600))
+    default: return AppLocalization.plural("age.days", count: Int(seconds / 86_400))
     }
 }

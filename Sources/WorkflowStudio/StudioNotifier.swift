@@ -9,16 +9,19 @@ enum StudioNotifier {
 
     static func finished(_ run: LiveRun) {
         let body = switch run.status {
-        case "completed": "Terminé. Le résultat est prêt."
-        case "aborted": "Exécution arrêtée."
-        case "partial": "Terminé avec un résultat partiel."
-        default: run.error ?? "L’exécution a échoué."
+        case "completed": AppLocalization.text("Terminé. Le résultat est prêt.")
+        case "aborted": AppLocalization.text("Exécution arrêtée.")
+        case "partial": AppLocalization.text("Terminé avec un résultat partiel.")
+        default: run.displayError ?? AppLocalization.text("L’exécution a échoué.")
         }
         post(title: run.workflow, body: body)
     }
 
     static func builderReplied(title: String, proposal: Bool) {
-        post(title: "Builder", body: proposal ? "Proposition prête · \(title)" : "Le Builder attend ta réponse · \(title)")
+        let body = proposal
+            ? AppLocalization.text("notification.proposalReady", params: ["title": title])
+            : AppLocalization.text("notification.builderWaiting", params: ["title": title])
+        post(title: "Builder", body: body)
     }
 
     private static func post(title: String, body: String) {

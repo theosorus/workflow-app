@@ -91,7 +91,7 @@ struct ModelList: View {
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Catalogue indisponible").font(.system(size: 12, weight: .semibold))
-                        let detail = Text(error).font(.system(size: 11)).foregroundStyle(Palette.muted)
+                        let detail = Text(error.displayMessage).font(.system(size: 11)).foregroundStyle(Palette.muted)
                             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                         ViewThatFits(in: .vertical) {
                             detail
@@ -100,7 +100,7 @@ struct ModelList: View {
                         }
                         .frame(maxHeight: multiple ? 48 : 72, alignment: .topLeading)
                         .fixedSize(horizontal: false, vertical: true)
-                        .help(error)
+                        .help(error.displayMessage)
                     }
                     Spacer(minLength: 0)
                     Button("Réessayer") { refresh(reload: true) }

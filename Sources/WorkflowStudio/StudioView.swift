@@ -7,6 +7,7 @@ struct StudioView: View {
     @State private var searchAction: (() -> Void)?
 
     var body: some View {
+        let _ = studio.languageRevision
         GeometryReader { bounds in
             let compact = bounds.size.width < 1_095
             let expanded = studio.sidebarExpanded ?? !compact
@@ -31,6 +32,7 @@ struct StudioView: View {
         .background(Palette.window)
         .tint(Palette.accent)
         .preferredColorScheme(.dark)
+        .environment(\.locale, AppLocalization.locale)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             studio.refreshDocument()
         }
@@ -62,6 +64,7 @@ struct StudioView: View {
         } message: {
             Text(studio.notice ?? "")
         }
+        .id(studio.languageRevision)
     }
 
     private func revealSelectedFile() {
@@ -110,6 +113,14 @@ struct StudioView: View {
             }
             title
             Spacer(minLength: 4)
+            Button(action: studio.toggleLanguage) {
+                Text("FR / EN").font(.system(size: 11, weight: .semibold))
+            }
+            .buttonStyle(StudioButton())
+            .help(AppLocalization.text("language.switchHelp"))
+            .accessibilityLabel(AppLocalization.text("language.switchHelp"))
+            .accessibilityValue(AppLocalization.text("language.current", params: ["language": AppLocalization.language.tag]))
+            .feedbackTarget("language.toggle")
             if studio.area == .workflow, studio.dirty, studio.fileIssue == nil {
                 Button { studio.save() } label: {
                     Label("Enregistrer", systemImage: "square.and.arrow.down")
@@ -127,7 +138,7 @@ struct StudioView: View {
 
     private var backLabel: String {
         let toFile = studio.area != .workflow && studio.returnArea == .workflow && studio.selectedFile != nil
-        return toFile ? "Revenir au workflow" : "Revenir au tableau"
+        return toFile ? AppLocalization.text("Revenir au workflow") : AppLocalization.text("Revenir au tableau")
     }
 
     @ViewBuilder
@@ -154,7 +165,7 @@ struct StudioView: View {
             }
         } else {
             HStack(spacing: 9) {
-                Text(studio.area.rawValue).font(.system(size: 14, weight: .medium))
+                Text(studio.area.title).font(.system(size: 14, weight: .medium))
                     .accessibilityAddTraits(.isHeader)
                 if studio.inBuilder, !studio.builder.conversation.messages.isEmpty || studio.builder.conversation.origin != nil {
                     Text(studio.builder.conversation.title)

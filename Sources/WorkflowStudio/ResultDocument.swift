@@ -37,7 +37,7 @@ struct ResultDocument: FileDocument {
             stem.append(character)
         }
         stem = stem.trimmingCharacters(in: CharacterSet(charactersIn: " ."))
-        return (stem.isEmpty ? "Résultat" : stem) + "." + (type.preferredFilenameExtension ?? "txt")
+        return (stem.isEmpty ? AppLocalization.text("Résultat") : stem) + "." + (type.preferredFilenameExtension ?? "txt")
     }
 }
 
