@@ -288,31 +288,83 @@ extension View {
     }
 }
 
-/// The short radial spinner used next to any ongoing work.
+/// The short radial spinner used next to any ongoing work. Core Animation runs
+/// it in the render server: a SwiftUI timeline here re-rendered and laid out the
+/// whole window ten times a second, a full core for as long as a run lasted.
 struct WorkSpinner: View {
     var size: CGFloat = 12
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 0.1, paused: reduceMotion)) { time in
-            Canvas { context, canvas in
-                let step = Int(time.date.timeIntervalSinceReferenceDate * 10) % 8
-                let radius = min(canvas.width, canvas.height) / 2
-                for index in 0..<8 {
-                    var ray = Path()
-                    let angle = Double(index) * .pi / 4 - .pi / 2
-                    let direction = CGPoint(x: cos(angle), y: sin(angle))
-                    ray.move(to: CGPoint(x: radius + direction.x * radius * 0.46, y: radius + direction.y * radius * 0.46))
-                    ray.addLine(to: CGPoint(x: radius + direction.x * radius * 0.9, y: radius + direction.y * radius * 0.9))
-                    let age = Double((step - index + 8) % 8)
-                    context.stroke(ray, with: .color(Palette.sky.opacity(1 - age * 0.1)),
-                                   style: StrokeStyle(lineWidth: max(1, size / 9), lineCap: .round))
-                }
-            }
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
+        SpinnerLayer(size: size, color: NSColor(Palette.sky), animated: !reduceMotion)
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
+}
+
+private struct SpinnerLayer: NSViewRepresentable {
+    let size: CGFloat
+    let color: NSColor
+    let animated: Bool
+
+    func makeNSView(context: Context) -> SpinnerView { SpinnerView() }
+    func updateNSView(_ view: SpinnerView, context: Context) { view.configure(size: size, color: color, animated: animated) }
+}
+
+final class SpinnerView: NSView {
+    private let replicator = CAReplicatorLayer()
+    private let ray = CALayer()
+    private var shown: (size: CGFloat, color: NSColor, animated: Bool)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.addSublayer(replicator)
+        replicator.addSublayer(ray)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func configure(size: CGFloat, color: NSColor, animated: Bool) {
+        if let shown, shown.size == size, shown.color == color, shown.animated == animated { return }
+        shown = (size, color, animated)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // Eight rays from 46 % to 90 % of the radius, each fading after the previous one.
+        let radius = size / 2
+        let width = max(1, size / 9)
+        replicator.frame = CGRect(x: 0, y: 0, width: size, height: size)
+        replicator.instanceCount = 8
+        replicator.instanceTransform = CATransform3DMakeRotation(-.pi / 4, 0, 0, 1)
+        ray.bounds = CGRect(x: 0, y: 0, width: width, height: radius * 0.44)
+        ray.position = CGPoint(x: radius, y: radius + radius * 0.68)
+        ray.cornerRadius = width / 2
+        ray.backgroundColor = color.cgColor
+        ray.removeAllAnimations()
+        if animated {
+            replicator.instanceDelay = 0.1
+            replicator.instanceAlphaOffset = 0
+            ray.opacity = 0.3
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 1
+            fade.toValue = 0.3
+            fade.duration = 0.8
+            fade.repeatCount = .infinity
+            ray.add(fade, forKey: "fade")
+        } else {
+            replicator.instanceDelay = 0
+            replicator.instanceAlphaOffset = -0.1
+            ray.opacity = 1
+        }
+        CATransaction.commit()
+    }
+}
+
+extension Date {
+    /// A fixed origin so that periodic timelines share their ticks.
+    static let wholeSeconds = Date(timeIntervalSinceReferenceDate: 0)
 }
 
 /// "14 min", "2 h", "3 j". The exact date stays available in the help tag.

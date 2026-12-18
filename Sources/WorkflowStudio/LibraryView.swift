@@ -356,7 +356,7 @@ private struct BoardCard: View {
                         Group {
                             if entry.busy { ElapsedTime(since: date) }
                             else {
-                                TimelineView(.periodic(from: .now, by: 30)) { Text(relativeAge(date, now: $0.date)).monospacedDigit().fixedSize() }
+                                TimelineView(.periodic(from: .wholeSeconds, by: 30)) { Text(relativeAge(date, now: $0.date)).monospacedDigit().fixedSize() }
                             }
                         }
                         .foregroundStyle(Palette.muted)

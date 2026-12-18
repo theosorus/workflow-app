@@ -76,7 +76,8 @@ struct ElapsedTime: View {
     let since: Date
 
     var body: some View {
-        TimelineView(.periodic(from: since, by: 1)) { time in
+        // Every clock ticks on the same whole second: one update for all of them.
+        TimelineView(.periodic(from: .wholeSeconds, by: 1)) { time in
             let seconds = Int(max(0, time.date.timeIntervalSince(since)))
             let clock = String(format: "%d:%02d", seconds / 60 % 60, seconds % 60)
             Text(seconds < 3_600 ? clock : String(format: "%d:%02d:%02d", seconds / 3_600, seconds / 60 % 60, seconds % 60))

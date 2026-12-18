@@ -98,3 +98,9 @@ Raison : le Builder avait écrit `mistral/mistral-5-flash` au lieu de `openroute
 ## A20. Un worktree hors d’un dépôt Git est signalé avant le lancement
 
 2026-12-18. Si un agent du script travaille dans un worktree (`isolation: "worktree"`) et que le dossier de travail n’est pas dans un dépôt Git, la feuille de lancement le signale avant le run. L’erreur `WORKTREE` d’un agent est expliquée en français, avec quoi faire.
+
+## A21. Les animations ne coûtent rien au fil principal
+
+2026-12-18. L’indicateur « en cours » est animé par Core Animation, dans le serveur d’affichage, et non par une `TimelineView` SwiftUI. Les horloges périodiques partagent la même origine (`Date.wholeSeconds`) : plusieurs chronomètres déclenchent une seule mise à jour par seconde.
+
+Raison : mesuré pendant un run, chaque indicateur faisait recalculer et remettre en page toute la fenêtre dix fois par seconde. L’app occupait un cœur entier (environ 100 % de CPU) tant qu’un run tournait, quel que soit l’écran. Après correction : environ 0,5 %.
