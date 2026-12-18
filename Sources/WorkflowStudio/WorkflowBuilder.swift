@@ -45,6 +45,8 @@ struct BuilderMessage: Codable, Identifiable {
     var displayContent: String? = nil
     /// What the Builder read or searched in the project folder for this reply.
     var consulted: [String]? = nil
+    /// Harnesses imposed with the buttons when this request was sent.
+    var harnesses: [Harness]? = nil
 
     var requestContent: String {
         let prompts = (questions ?? []).map { "\($0.prompt)\n\($0.choices.joined(separator: " · "))" }
@@ -88,6 +90,8 @@ struct BuilderRequest: Encodable {
     let clarify: Bool
     let readOnly: Bool
     let constraints: [String]
+    /// Chosen with the buttons, not written in the text: dw checks every agent against it.
+    var allowedHarnesses: [String]? = nil
 }
 
 struct BuilderEvent: Decodable {
@@ -161,6 +165,8 @@ struct BuilderConversation: Codable, Identifiable {
     var modelChoice: BuilderModel? = nil
     /// Project folder the Builder may read and where the workflow's agents will work.
     var directory: String?
+    /// Harnesses imposed on the workflow with the buttons of the request.
+    var harnesses: [Harness]? = nil
     var draftAuthor: BuilderModel? = nil
     // As with the author, changes to the next request cannot alter an existing proposal.
     var draftReadOnly: Bool?
@@ -325,6 +331,16 @@ final class WorkflowBuilder {
         }
     }
 
+    /// A click imposes the harness on the workflow, a second click lifts it.
+    func toggleHarness(_ harness: Harness) {
+        guard !busy, harness.isReal else { return }
+        update { conversation in
+            var chosen = conversation.harnesses ?? []
+            if let index = chosen.firstIndex(of: harness) { chosen.remove(at: index) } else { chosen.append(harness) }
+            conversation.harnesses = chosen.isEmpty ? nil : chosen
+        }
+    }
+
     func setDirectory(_ path: String?) {
         update { $0.directory = path }
         // A missing folder was the reason the last send stopped.
@@ -358,7 +374,8 @@ final class WorkflowBuilder {
             update {
                 $0.unsentText = nil
                 $0.unsentAnswers = nil
-                $0.messages.append(BuilderMessage(role: .user, content: text, displayContent: display))
+                $0.messages.append(BuilderMessage(role: .user, content: text, displayContent: display,
+                                                  harnesses: $0.harnesses?.isEmpty == false ? $0.harnesses : nil))
             }
         } else if !canRetry { return }
 
@@ -371,7 +388,8 @@ final class WorkflowBuilder {
             size: conversation.size,
             clarify: conversation.clarify,
             readOnly: conversation.constraints.contains(.readOnly),
-            constraints: BuilderConstraint.allCases.filter { conversation.constraints.contains($0) }.map(\.instruction) + context
+            constraints: BuilderConstraint.allCases.filter { conversation.constraints.contains($0) }.map(\.instruction) + context,
+            allowedHarnesses: conversation.harnesses.flatMap { $0.isEmpty ? nil : $0.map(\.rawValue) }
         ) }
         let author = modelChoice
         let project = conversation.directory.flatMap { Self.isFolder($0) ? $0 : nil }

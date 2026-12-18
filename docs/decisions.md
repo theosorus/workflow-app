@@ -82,3 +82,9 @@ Les fichiers modifiés précèdent le résultat, avec un accès au Finder. L’a
 2026-12-18. Le Builder reçoit le dossier du projet (`dw builder --cwd`) pour concevoir un workflow adapté. Il voit la carte du projet préparée par le runtime (arborescence, instructions, commandes, état Git) et peut en explorer la structure. Il ne lit pas le code : diagnostiquer revient au workflow. On choisit le dossier dans la demande : menu, dossiers récents avec leur dossier parent, ou glisser-déposer d’un dossier ou d’un de ses fichiers. Chaque réponse indique ce que le Builder a exploré (« Structure explorée »). Un dossier disparu bloque l’envoi avec une explication. Le workflow créé reprend ce dossier comme dossier de travail.
 
 Raison : sans le dossier, le Builder concevait le workflow à l’aveugle. Avec la lecture du code, il diagnostiquait à la place du workflow et figeait ses hypothèses dans les consignes.
+
+## A18. Les boutons de harnais imposent une règle vérifiée
+
+2026-12-18. Un clic sur un logo de harnais dans la demande l’impose au workflow, un second clic le retire. Le choix est mémorisé dans la conversation et envoyé à part du texte (`allowedHarnesses`). Le runtime le donne au Builder, puis vérifie chaque agent du script proposé et fait corriger les écarts. Ta bulle de message indique les harnais imposés. Nommer un harnais dans le texte reste possible pour un rôle précis, mais ce n’est qu’une indication.
+
+Raison : une phrase ajoutée au texte (« Avec OpenCode : … ») restait une suggestion que le modèle pouvait ignorer, et rien ne vérifiait la proposition.

@@ -493,7 +493,8 @@ final class Studio {
                 return "Harnais autorisé pour l’exécution de ce workflow \(harness.rawValue). Modèles autorisés \(rule.models.joined(separator: ", ")). Skills sélectionnables \(names). Serveurs MCP sélectionnables \(servers)."
             }
             let text = builder.conversation.messages.filter { $0.role == .user }.map(\.content).joined(separator: "\n") + "\n" + builder.input
-            let named = HarnessMention.all(in: text)
+            let chosen = builder.conversation.harnesses ?? []
+            let named = chosen + HarnessMention.all(in: text).filter { !chosen.contains($0) }
             builder.send(runtime: runtime, environment: environment, authorization: authorization, context: context, harnesses: { [self] in
                 if choice.harness.isReal { await loadCatalogs(for: named.filter { policy[$0]?.models.isEmpty != false }) }
                 return HarnessProfiles.supported.map { harness in

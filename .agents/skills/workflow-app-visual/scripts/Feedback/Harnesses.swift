@@ -19,20 +19,29 @@ func verifyHarnesses(runtime: RuntimeSettings, storage: URL, output: URL, size: 
     do {
         try trace.setup()
         try await wait("l’exemple") { !studio.analyzing }
-        try await trace.record("01-nommer", expecting: "Un clic sur un logo complète la demande en toutes lettres", host: host) {
+        let request = "Audite le README puis vérifie les tests."
+        try await trace.record("01-imposer", expecting: "Un clic sur un logo impose le harnais sans toucher au texte", host: host) {
             try await host.click("library.create")
             studio.builder.updateBrief(clarify: false)
-            studio.builder.input = "Audite le README avec Claude Code."
+            studio.builder.input = request
             try await host.click("builder.request.codex")
-            guard HarnessMention.all(in: studio.builder.input) == [.claude, .codex] else { throw StudioError(studio.builder.input) }
-            studio.builder.input += "vérifier les tests."
-            return studio.builder.input
+            try await host.click("builder.request.claude-code")
+            try await host.click("builder.request.opencode")
+            try await host.click("builder.request.opencode")
+            guard studio.builder.conversation.harnesses == [.codex, .claude], studio.builder.input == request else {
+                throw StudioError("Choix \(studio.builder.conversation.harnesses ?? []), texte « \(studio.builder.input) ».")
+            }
+            return "Codex et Claude Code imposés, OpenCode retiré, texte inchangé."
         }
-        try await trace.record("02-proposer", expecting: "Chaque harnais nommé reçoit un agent", host: host) {
+        try await trace.record("02-proposer", expecting: "La proposition n’utilise que les harnais imposés", host: host) {
             try await host.click("builder.send")
             try await wait("la proposition") { !studio.builder.busy && !studio.builder.analyzing && studio.builder.graph != nil }
             let found = executors(studio.builder.graph)
-            guard Set(found) == ["claude-code", "codex"] else { throw StudioError("Harnais obtenus : \(found)") }
+            guard Set(found) == ["claude-code", "codex"],
+                  studio.builder.conversation.messages.first?.harnesses == [.codex, .claude],
+                  studio.builder.conversation.messages.first?.content == request else {
+                throw StudioError("Harnais obtenus : \(found)")
+            }
             return found.joined(separator: ", ")
         }
         try await trace.record("03-creer", expecting: "Le workflow créé reste en simulation et propose de passer en réel", host: host) {

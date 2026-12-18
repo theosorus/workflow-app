@@ -51,6 +51,7 @@ extension RuntimeError {
         case "CONTEXT": return "La consigne et ses données dépassent ce que le modèle peut lire. Découpe cette étape."
         case "RUN_TIMEOUT": return "Le délai maximal est dépassé. Augmente-le au lancement si les agents ont besoin de plus de temps."
         case "PARTIAL_FAILURE": return "Au moins un agent n’a pas abouti. Le résultat des autres est conservé."
+        case "STRUCTURED_OUTPUT": return "Le modèle de \(name) n’a pas répondu au format attendu, même après une nouvelle tentative. Réessaie, ou choisis un modèle plus fiable pour cette étape."
         default: return nil
         }
     }

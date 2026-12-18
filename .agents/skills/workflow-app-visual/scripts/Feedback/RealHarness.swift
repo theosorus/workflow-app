@@ -32,14 +32,18 @@ enum RealHarnessJourney {
         do {
             try trace.setup()
             try await wait("l’exemple") { !studio.analyzing }
-            try await trace.record("1-demande", expecting: "Les harnais nommés s’allument dans la demande", host: host) {
+            try await trace.record("1-demande", expecting: "La demande part avec les harnais imposés par les boutons", host: host) {
                 try await host.click("library.create")
                 studio.builder.chooseModel(BuilderModel(harness: author, model: model))
                 studio.builder.updateBrief(clarify: false)
                 studio.builder.setDirectory(project)
                 studio.builder.input = request
+                // DW_REAL_HARNESSES=opencode,claude-code imposes them like the buttons do.
+                for id in (environment["DW_REAL_HARNESSES"] ?? "").split(separator: ",") {
+                    if let harness = Harness(scriptID: String(id)) { studio.builder.toggleHarness(harness) }
+                }
                 try await wait("la demande") { host.isEnabled("builder.send") }
-                return HarnessMention.all(in: request).map(\.title).joined(separator: ", ")
+                return "Imposés : " + (studio.builder.conversation.harnesses ?? []).map(\.title).joined(separator: ", ")
             }
             try await trace.record("2-attente", expecting: "Le Builder montre qui travaille et depuis quand", host: host) {
                 try await host.click("builder.send")

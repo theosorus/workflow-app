@@ -45,7 +45,7 @@ DW_REAL_REQUEST="Codex liste les bugs, Claude Code conclut. Lecture seule." \
   .agents/skills/workflow-app-visual/scripts/feedback.sh --suite real --size 1200x780
 ```
 
-`DW_REAL_MODEL` fixe le modèle de ce harnais, pour le Builder et pour l’exécution. Avec `DW_REAL_FALLBACK=opencode/fournisseur/modele`, un agent en échec est confié à ce harnais et l’exécution reprend.
+`DW_REAL_HARNESSES=opencode,claude-code` impose ces harnais comme les boutons de la demande. `DW_REAL_MODEL` fixe le modèle de ce harnais, pour le Builder et pour l’exécution. Avec `DW_REAL_FALLBACK=opencode/fournisseur/modele`, un agent en échec est confié à ce harnais et l’exécution reprend.
 
 ## Tester le parcours Codex sans compte
 

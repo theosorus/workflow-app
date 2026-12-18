@@ -63,7 +63,7 @@ struct BuilderView: View {
                     .multilineTextAlignment(.center)
                     .padding(.top, compact ? 12 : 18)
                     .accessibilityAddTraits(.isHeader)
-                Text("Choisis le dossier du projet : le Builder s’appuie sur sa structure, et tes agents y travailleront. Nomme un harnais pour l’imposer : « Codex code, Claude Code relit ».")
+                Text("Choisis le dossier du projet : le Builder s’appuie sur sa structure, et tes agents y travailleront. Clique sur un harnais pour l’imposer au workflow, ou nomme-le pour un rôle : « Codex code, Claude Code relit ».")
                     .font(.system(size: 13))
                     .foregroundStyle(Palette.muted)
                     .multilineTextAlignment(.center)
@@ -266,9 +266,26 @@ struct BuilderView: View {
 
     @ViewBuilder private func messageView(_ message: BuilderMessage) -> some View {
         if message.role == .user {
-            Text(message.displayContent ?? message.content)
-                .font(.system(size: 13)).lineSpacing(2)
-                .textSelection(.enabled)
+            VStack(alignment: .trailing, spacing: 8) {
+                Text(message.displayContent ?? message.content)
+                    .font(.system(size: 13)).lineSpacing(2)
+                    .textSelection(.enabled)
+                if let harnesses = message.harnesses, !harnesses.isEmpty {
+                    HStack(spacing: 5) {
+                        Text(harnesses.count == 1 ? "Harnais imposé" : "Harnais imposés").foregroundStyle(Palette.muted)
+                        ForEach(harnesses) { harness in
+                            HStack(spacing: 4) {
+                                HarnessLogo(harness: harness, size: 13)
+                                Text(harness.title)
+                            }
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(harness.tint.opacity(0.16), in: Capsule())
+                        }
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .accessibilityElement(children: .combine)
+                }
+            }
                 .padding(.horizontal, 13).padding(.vertical, 10)
                 .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 12))
                 .padding(.leading, 24)
@@ -412,7 +429,7 @@ struct BuilderView: View {
                 briefButton(compact: compact)
                 folderButton
                 Divider().overlay(Palette.line).frame(height: 16).padding(.horizontal, 2)
-                HarnessRequest(text: $builder.input).disabled(builder.busy)
+                HarnessRequest(chosen: builder.conversation.harnesses ?? [], toggle: builder.toggleHarness).disabled(builder.busy)
                 Spacer(minLength: 0)
                 if builder.busy {
                     Button { builder.stop() } label: { Label("Arrêter", systemImage: "stop.fill") }
@@ -802,32 +819,32 @@ private struct BuilderStarter: Identifiable {
 
 /// Show which harnesses the request names, and add one in a click. The text
 /// stays the only source: what the user reads is what the Builder receives.
+/// The harnesses the workflow may use. A choice travels beside the text and
+/// dw checks every agent of the proposal against it.
 private struct HarnessRequest: View {
-    @Binding var text: String
+    let chosen: [Harness]
+    let toggle: (Harness) -> Void
 
     var body: some View {
-        let named = HarnessMention.all(in: text)
         HStack(spacing: 2) {
             ForEach(HarnessProfiles.supported) { harness in
-                let active = named.contains(harness)
-                Button {
-                    guard !active else { return }
-                    let current = text.trimmed
-                    text = current.isEmpty ? "Avec \(harness.title) : " : current + "\nUtilise \(harness.title) pour "
-                } label: {
+                let active = chosen.contains(harness)
+                Button { toggle(harness) } label: {
                     HarnessLogo(harness: harness, size: 16)
                         .saturation(active ? 1 : 0.15).opacity(active ? 1 : 0.55)
                         .frame(width: 30, height: 30)
                         .background(active ? harness.tint.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 8))
                 }
                 .buttonStyle(StudioPlainButton())
-                .help(active ? "\(harness.title) est demandé dans ton message" : "Demander \(harness.title) pour un rôle ou tout le workflow")
-                .accessibilityLabel(active ? "\(harness.title), demandé" : "Demander \(harness.title)")
+                .help(active ? "\(harness.title) est imposé au workflow. Clique pour le retirer."
+                      : chosen.isEmpty ? "Imposer \(harness.title) : le Builder n’utilisera que les harnais choisis ici"
+                      : "Autoriser aussi \(harness.title)")
+                .accessibilityLabel(active ? "\(harness.title), imposé" : "Imposer \(harness.title)")
                 .accessibilityAddTraits(active ? .isSelected : [])
                 .feedbackTarget("builder.request.\(harness.rawValue)")
             }
         }
-        .animation(.easeOut(duration: 0.15), value: named)
+        .animation(.easeOut(duration: 0.15), value: chosen)
     }
 }
 

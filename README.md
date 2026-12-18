@@ -23,6 +23,8 @@ L’app utilise par défaut les sessions déjà ouvertes dans `claude`, `codex` 
 2. Le bouton de gauche choisit qui écrit le script. Une nouvelle conversation reprend le dernier choix. **Cadrage** règle la taille, les clarifications et les contraintes.
 3. Examine la proposition dans le graphe ou le JavaScript, demande des changements, puis clique sur **Créer le workflow**.
 
+Clique sur les **logos de harnais** de la demande pour imposer ceux du workflow : le Builder ne peut utiliser qu’eux, et le runtime le vérifie sur chaque agent proposé.
+
 Choisis le **dossier du projet** dans la demande, ou glisses-y un dossier : le Builder s’appuie sur sa structure sans lire le code, et chaque réponse indique ce qu’il a exploré. Le workflow créé travaille dans ce dossier.
 
 **Modifier avec le Builder** repart du script ouvert. **Appliquer au script** ajoute alors la proposition aux modifications en cours et **Enregistrer** écrit le fichier.
