@@ -300,6 +300,25 @@ struct LaunchOptions: Codable, Equatable {
 
     /// The static graph also contains conditional paths. A warning can guide
     /// the user, but only the runtime knows which agents will actually run.
+    /// A worktree needs a Git repository. Said before the run, not after minutes of work.
+    func isolationWarning(in graph: WorkflowGraph?) -> LaunchIssue? {
+        guard let graph, let agent = graph.flattened.first(where: { $0.agent?.isolation == "worktree" }),
+              !Self.insideGitRepository(directory) else { return nil }
+        let name = URL(fileURLWithPath: directory).lastPathComponent
+        return LaunchIssue(field: .directory, message: "L’agent « \(agent.title) » demande un worktree, mais « \(name) » n’est pas un dépôt Git.")
+    }
+
+    static func insideGitRepository(_ path: String) -> Bool {
+        guard !path.isEmpty else { return false }
+        var folder = URL(fileURLWithPath: path).standardizedFileURL
+        while true {
+            if FileManager.default.fileExists(atPath: folder.appendingPathComponent(".git").path) { return true }
+            let parent = folder.deletingLastPathComponent()
+            if parent.path == folder.path { return false }
+            folder = parent
+        }
+    }
+
     func routingWarning(in graph: WorkflowGraph?) -> LaunchIssue? {
         guard harness != .fake, let graph else { return nil }
         for node in graph.flattened {

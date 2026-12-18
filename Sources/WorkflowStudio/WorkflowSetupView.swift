@@ -598,7 +598,7 @@ struct LaunchSheet: View {
                 Label(failure, systemImage: "exclamationmark.circle")
                     .font(.system(size: 12)).foregroundStyle(Palette.rose)
                     .lineLimit(3).textSelection(.enabled).help(failure)
-            } else if let warning = options.routingWarning(in: studio.graph) {
+            } else if let warning = options.routingWarning(in: studio.graph) ?? options.isolationWarning(in: studio.graph) {
                 problem(warning, warning: true)
             }
             if resume?.status == "unconfirmed" {

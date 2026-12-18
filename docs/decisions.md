@@ -94,3 +94,7 @@ Raison : une phrase ajoutée au texte (« Avec OpenCode : … ») restait une su
 2026-12-18. Quand un fournisseur refuse un modèle (abonnement, accès), l’erreur le dit et ne propose pas de se reconnecter. La relance propose « avec <modèle du workflow> », qui retire le modèle écrit dans les agents en échec puis reprend le run. Les cartes OpenCode montrent le fournisseur (« openrouter · mistral-5-flash »), car le même modèle peut passer par un fournisseur et être refusé par un autre. Le Builder reçoit son propre modèle comme modèle par défaut de son harnais.
 
 Raison : le Builder avait écrit `mistral/mistral-5-flash` au lieu de `openrouter/mistralai/mistral-5-flash`. L’app conseillait alors de se reconnecter, et la relance refaisait le même appel.
+
+## A20. Un worktree hors d’un dépôt Git est signalé avant le lancement
+
+2026-12-18. Si un agent du script travaille dans un worktree (`isolation: "worktree"`) et que le dossier de travail n’est pas dans un dépôt Git, la feuille de lancement le signale avant le run. L’erreur `WORKTREE` d’un agent est expliquée en français, avec quoi faire.

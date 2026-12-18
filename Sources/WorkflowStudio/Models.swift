@@ -119,6 +119,8 @@ struct AgentSource: Decodable {
     let promptPreview: [PromptPart]?
     let options: SourceSpan?
     let objects: [String: AgentObjectSource]?
+    /// Literal isolation of the call, "worktree" for an isolated Git copy.
+    var isolation: String? = nil
 }
 
 enum PromptPart: Decodable {

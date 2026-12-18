@@ -260,6 +260,11 @@ struct Smoke {
         try check(agent.isolated && agent.worktree == "/tmp/wt", "La copie isolée à relire est perdue.")
         var refused = LiveAgent(call: call)
         refused.consume(try event(#""type":"agent.error","error":{"code":"MODEL","message":"This model is not available in your subscription tier"},"thrown":false,"attempts":1,"durationMs":1,"usage":{"input":0,"output":0}"#))
+        let workspace = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: workspace.appendingPathComponent("app/.git"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        try check(!LaunchOptions.insideGitRepository(workspace.path) && LaunchOptions.insideGitRepository(workspace.appendingPathComponent("app").path),
+                  "Un espace de travail qui contient des dépôts n’est pas lui-même un dépôt.")
         try check(refused.errorCode == "MODEL" && !refused.connectionProblem && refused.error?.contains("Ta clé n’est pas en cause") == true,
                   "Un modèle refusé par l’abonnement ne doit pas renvoyer vers la connexion.")
     }
@@ -372,6 +377,15 @@ struct Smoke {
         try await wait("analyse du script") { !studio.analyzing }
         guard let graph = studio.graph else { throw StudioError(studio.graphError ?? "Graphe absent.") }
         try check(graph.nodes.map(\.kind) == [.phase, .parallel, .phase, .agent, .loop], "Structure du graphe inattendue.")
+
+        // A worktree needs a Git repository: the launch sheet says so before the run.
+        let isolated = try await studio.runtime.graph(of: "export const meta = { name: \"iso\", description: \"Test\" };\n"
+            + "return await agent(\"Implémente\", { label: \"Implémenter\", isolation: \"worktree\" });", filename: "iso.js")
+        let repository = storage.appendingPathComponent("depot", isDirectory: true)
+        try FileManager.default.createDirectory(at: repository.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        try check(LaunchOptions(directory: storage.path).isolationWarning(in: isolated)?.message.contains("n’est pas un dépôt Git") == true
+                  && LaunchOptions(directory: repository.path).isolationWarning(in: isolated) == nil,
+                  "Le lancement doit signaler un worktree demandé hors d’un dépôt Git.")
         guard let agent = graph.flattened.first(where: { $0.kind == .agent }),
               let span = agent.agent?.options else { throw StudioError("Options de l’agent absentes.") }
 

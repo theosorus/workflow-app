@@ -52,6 +52,7 @@ extension RuntimeError {
         case "RUN_TIMEOUT": return "Le délai maximal est dépassé. Augmente-le au lancement si les agents ont besoin de plus de temps."
         case "PARTIAL_FAILURE": return "Au moins un agent n’a pas abouti. Le résultat des autres est conservé."
         case "STRUCTURED_OUTPUT": return "Le modèle de \(name) n’a pas répondu au format attendu, même après une nouvelle tentative. Réessaie, ou choisis un modèle plus fiable pour cette étape."
+        case "WORKTREE": return "Cet agent doit travailler dans un worktree Git, mais le dossier de travail n’est pas un dépôt Git. Choisis un dépôt comme dossier, ou retire l’isolation de cet agent, puis relance-le."
         default: return nil
         }
     }
