@@ -190,7 +190,12 @@ func verifyLaunchRecovery(runtime: RuntimeSettings, storage: URL, output: URL) a
         // Emulate a file with invalid saved inputs from an earlier version of the app.
         var legacy = LaunchOptions(directory: studio.storage.path)
         legacy.harness = .codex
-        legacy.rules[.codex] = WorkflowHarness()
+        // A custom endpoint has no default model, unlike the local session.
+        var gateway = HarnessProvider()
+        gateway.name = "Passerelle"
+        gateway.baseURL = "http://127.0.0.1:9"
+        studio.profiles[.codex].providers = [gateway]
+        legacy.rules[.codex] = WorkflowHarness(providerID: gateway.id)
         legacy.args = #"{"sujet":"Relecture",}"#
         studio.library.files[index].launch = legacy
         studio.runSetup = true

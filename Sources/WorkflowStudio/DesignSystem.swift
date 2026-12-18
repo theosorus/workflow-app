@@ -1,23 +1,31 @@
 import SwiftUI
 
 /// Shared colors for the studio, the editor chrome and the native sheets.
+/// Neutral surfaces, white primary actions, and one color per state.
 enum Palette {
     static let disabledOpacity = 0.8
     static let selectionOpacity = 0.14
-    static let background = rgb(0x0E1018)
-    static let sidebar = rgb(0x141620)
-    static let panel = rgb(0x191C28)
-    static let card = rgb(0x222635)
-    static let elevated = rgb(0x2A3042)
-    static let line = rgb(0x343A50)
-    static let muted = rgb(0xABB3CB)
-    static let ink = rgb(0xF3F3FC)
-    static let accent = rgb(0xB7ACFF)
-    static let violet = rgb(0xC7A2FF)
-    static let sky = rgb(0x7BD8FF)
-    static let mint = rgb(0x71E5BD)
-    static let amber = rgb(0xFFC479)
-    static let rose = rgb(0xFF93A4)
+    /// The window itself: title bar and sidebar share it without a seam.
+    static let window = rgb(0x131518)
+    static let background = rgb(0x111317)
+    static let sidebar = rgb(0x16191D)
+    static let panel = rgb(0x1A1E23)
+    static let card = rgb(0x23272D)
+    static let elevated = rgb(0x2C3138)
+    static let line = rgb(0x31363D)
+    static let muted = rgb(0xA6ABB4)
+    static let ink = rgb(0xF0F1F3)
+    static let primary = rgb(0xE4E5E7)
+    static let accent = rgb(0x85B2FF)
+    static let violet = rgb(0xB6ABF5)
+    static let sky = rgb(0x7FB0FF)
+    static let mint = rgb(0x7FDD94)
+    static let amber = rgb(0xF5B95A)
+    static let rose = rgb(0xFF7B7F)
+
+    /// The work area is slightly lit from its lower edge.
+    static let surface = LinearGradient(colors: [rgb(0x14171B), rgb(0x171C22), rgb(0x1A2129)],
+                                        startPoint: .top, endPoint: .bottomTrailing)
 
     private static func rgb(_ value: Int) -> Color {
         Color(.sRGB, red: Double((value >> 16) & 255) / 255,
@@ -27,7 +35,7 @@ enum Palette {
 
 struct StudioButton: ButtonStyle {
     var prominent = false
-    var tint = Palette.accent
+    var tint = Palette.primary
 
     func makeBody(configuration: Configuration) -> some View {
         Face(label: configuration.label, pressed: configuration.isPressed, prominent: prominent, tint: tint)
@@ -52,10 +60,7 @@ struct StudioButton: ButtonStyle {
                 .foregroundStyle(active ? Palette.background : enabled ? Palette.ink : Palette.muted)
                 .background {
                     shape.fill(active ? tint : enabled && hovered ? Palette.elevated : Palette.card)
-                    if active {
-                        shape.fill(.linearGradient(colors: [.white.opacity(hovered ? 0.25 : 0.12), .clear],
-                                                   startPoint: .top, endPoint: .bottom))
-                    }
+                    if active && hovered { shape.fill(.white.opacity(0.22)) }
                 }
                 .overlay {
                     shape.strokeBorder(contrast == .increased ? Palette.muted : .white.opacity(active ? 0.20 : hovered ? 0.20 : 0.08))
@@ -71,25 +76,23 @@ struct StudioButton: ButtonStyle {
 /// A quiet row or icon button with the native focus ring and an explicit hit area.
 struct StudioPlainButton: ButtonStyle {
     var selected = false
-    var tint = Palette.accent
 
     func makeBody(configuration: Configuration) -> some View {
-        Face(label: configuration.label, pressed: configuration.isPressed, selected: selected, tint: tint)
+        Face(label: configuration.label, pressed: configuration.isPressed, selected: selected)
     }
 
     private struct Face: View {
         let label: ButtonStyleConfiguration.Label
         let pressed: Bool
         let selected: Bool
-        let tint: Color
         @Environment(\.isEnabled) private var enabled
         @State private var hovered = false
 
         var body: some View {
             label
-                .foregroundStyle(selected ? tint : (hovered && enabled ? Palette.ink : Palette.muted))
+                .foregroundStyle(selected || (hovered && enabled) ? Palette.ink : Palette.muted)
                 .background {
-                    let fill = selected ? tint.opacity(Palette.selectionOpacity) : hovered && enabled ? Color.white.opacity(0.06) : .clear
+                    let fill = selected ? Color.white.opacity(0.09) : hovered && enabled ? Color.white.opacity(0.05) : .clear
                     RoundedRectangle(cornerRadius: 8, style: .continuous).fill(fill)
                 }
                 .contentShape(Rectangle())
@@ -122,9 +125,8 @@ struct SectionCaption: View {
     let text: String
 
     var body: some View {
-        Text(text.uppercased())
-            .font(.system(size: 10, weight: .semibold))
-            .tracking(0.9)
+        Text(text)
+            .font(.system(size: 12, weight: .medium))
             .foregroundStyle(Palette.muted)
     }
 }
@@ -136,9 +138,10 @@ struct EmptyPanel: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            Image(systemName: icon).font(.system(size: 21, weight: .medium)).foregroundStyle(Palette.accent)
-                .frame(width: 48, height: 48)
-                .background(Palette.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 14))
+            Image(systemName: icon).font(.system(size: 20, weight: .regular)).foregroundStyle(Palette.muted)
+                .frame(width: 44, height: 44)
+                .background(Palette.card, in: RoundedRectangle(cornerRadius: 12))
+                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.line) }
                 .accessibilityHidden(true)
             Text(title).font(.system(size: 16, weight: .semibold))
             Text(message).font(.system(size: 13)).foregroundStyle(Palette.muted)
@@ -166,14 +169,6 @@ struct MonospaceBlock: View {
 extension View {
     func studioTab(selected: Bool) -> some View {
         buttonStyle(StudioPlainButton(selected: selected))
-            .overlay(alignment: .bottom) {
-                if selected {
-                    Capsule().fill(Palette.accent).frame(height: 2)
-                        .padding(.horizontal, 9)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-            }
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -211,6 +206,7 @@ struct StudioKeyButton<Label: View>: View {
         var body: some View {
             if focused {
                 RoundedRectangle(cornerRadius: 9).strokeBorder(Palette.accent, lineWidth: 2)
+                    .feedbackTarget("focus.outline")
                     .padding(-3).allowsHitTesting(false).accessibilityHidden(true)
             }
         }
@@ -251,5 +247,81 @@ private struct ProseNavigation: ViewModifier {
             return view
         }
         func updateNSView(_ view: NSView, context: Context) {}
+    }
+}
+
+/// A card of the board, the graph or a run. Only a state that needs the user
+/// colors the whole card; everything else keeps its color in the footer.
+struct StudioCard: ViewModifier {
+    var tone: Color? = nil
+    /// The brand of the harness, as a faint light on the corner of its logo.
+    var brand: Color? = nil
+    var selected = false
+    var hovered = false
+    var radius: CGFloat = 12
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let edge = tone.map { $0.opacity(selected || hovered ? 0.95 : 0.6) }
+            ?? (selected ? (brand ?? Palette.ink).opacity(0.95) : hovered || contrast == .increased ? Palette.muted.opacity(0.75)
+                : brand?.opacity(0.34) ?? Color.white.opacity(0.11))
+        content
+            .background {
+                shape.fill(hovered ? Palette.elevated : Palette.card)
+                if let brand, tone == nil {
+                    shape.fill(.linearGradient(colors: [brand.opacity(selected ? 0.18 : 0.1), brand.opacity(0.01)],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing))
+                }
+                if let tone { shape.fill(tone.opacity(0.11)) }
+                if selected { shape.fill(.white.opacity(0.035)) }
+            }
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(edge, lineWidth: selected ? 1.5 : 1).allowsHitTesting(false) }
+            .contentShape(shape)
+    }
+}
+
+extension View {
+    func studioCard(tone: Color? = nil, brand: Color? = nil, selected: Bool = false, hovered: Bool = false, radius: CGFloat = 12) -> some View {
+        modifier(StudioCard(tone: tone, brand: brand, selected: selected, hovered: hovered, radius: radius))
+    }
+}
+
+/// The short radial spinner used next to any ongoing work.
+struct WorkSpinner: View {
+    var size: CGFloat = 12
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.1, paused: reduceMotion)) { time in
+            Canvas { context, canvas in
+                let step = Int(time.date.timeIntervalSinceReferenceDate * 10) % 8
+                let radius = min(canvas.width, canvas.height) / 2
+                for index in 0..<8 {
+                    var ray = Path()
+                    let angle = Double(index) * .pi / 4 - .pi / 2
+                    let direction = CGPoint(x: cos(angle), y: sin(angle))
+                    ray.move(to: CGPoint(x: radius + direction.x * radius * 0.46, y: radius + direction.y * radius * 0.46))
+                    ray.addLine(to: CGPoint(x: radius + direction.x * radius * 0.9, y: radius + direction.y * radius * 0.9))
+                    let age = Double((step - index + 8) % 8)
+                    context.stroke(ray, with: .color(Palette.sky.opacity(1 - age * 0.1)),
+                                   style: StrokeStyle(lineWidth: max(1, size / 9), lineCap: .round))
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// "14 min", "2 h", "3 j". The exact date stays available in the help tag.
+func relativeAge(_ date: Date, now: Date = Date()) -> String {
+    let seconds = max(0, now.timeIntervalSince(date))
+    switch seconds {
+    case ..<60: return "à l’instant"
+    case ..<3_600: return "\(Int(seconds / 60)) min"
+    case ..<86_400: return "\(Int(seconds / 3_600)) h"
+    default: return "\(Int(seconds / 86_400)) j"
     }
 }

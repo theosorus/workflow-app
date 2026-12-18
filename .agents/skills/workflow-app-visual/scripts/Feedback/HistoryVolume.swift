@@ -172,9 +172,16 @@ func verifyHistoryVolume(runtime: RuntimeSettings, storage: URL, output: URL, si
             }
             try await host.click("history.agent." + last.id)
             try await wait("la réponse de l’appel") { host.isEnabled("history.copy-agent." + last.id) }
+            // Opening the call scrolls the list to it.
+            try await host.refreshFrames()
             try await host.click("history.copy-agent." + last.id)
-            guard let response = board.string(forType: .string), response.count > 12_000,
-                  response.contains("Fin de l’analyse"), response == last.value?.formatted else {
+            let expected = last.value?.formatted
+            do {
+                try await wait("la copie de la réponse") { board.string(forType: .string) == expected }
+            } catch {
+                throw StudioError("La copie a choisi une autre réponse : \(board.string(forType: .string)?.prefix(80) ?? "rien").")
+            }
+            guard let response = board.string(forType: .string), response.count > 12_000, response.contains("Fin de l’analyse") else {
                 throw StudioError("La copie a choisi une autre réponse.")
             }
             return "Recherche sans accent et copie vérifiée sur le dernier agent."

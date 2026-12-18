@@ -93,7 +93,7 @@ func verifyRuntimeErrors(runtime: RuntimeSettings, storage: URL, output: URL, si
             ("stop", "aborted", ""), ("reported-uncertain", "unconfirmed", "encore être actif"),
             ("duplicate", "completed", ""), ("invalid-final", "partial", "incomplet"),
             ("missing-end", "partial", "ne concordent pas"), ("stale-execution", "partial", "ne correspond pas"),
-            ("partial", "partial", "Une branche a échoué."), ("conflict", "partial", "contradictoires"),
+            ("partial", "partial", "n’a pas abouti"), ("conflict", "partial", "contradictoires"),
             ("unfinished", "partial", "état final"), ("unknown-status", "partial", "état final"),
             ("unnamed-gap", "partial", "limite de permissions"), ("held-pipe", "failed", "sans résultat final"),
         ]

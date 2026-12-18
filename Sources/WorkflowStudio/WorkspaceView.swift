@@ -47,24 +47,31 @@ struct WorkspaceView: View {
         return graph
     }
 
+    private var graphRun: GraphRun? {
+        let nodes = studio.liveNodes
+        guard let run = studio.visibleRun, !nodes.isEmpty || run.status == "running" else { return nil }
+        return GraphRun(nodes: nodes, active: run.status == "running", phase: run.phase)
+    }
+
     private var toolbar: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 3) {
             ForEach(Studio.Tab.allCases, id: \.self) { tab in
                 let active = studio.tab == tab
                 Button { studio.showTab(tab) } label: {
                     HStack(spacing: 7) {
-                        Image(systemName: tab.icon)
-                        Text(tab.rawValue)
                         if tab == .run && studio.visibleRun?.status == "running" {
-                            Circle().fill(Palette.mint).frame(width: 6, height: 6)
-                                .accessibilityLabel("Exécution en cours")
-                        } else if studio.graphError != nil && tab == (studio.graphNeedsRuntimeSetup ? .graph : .code) {
-                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.amber)
+                            WorkSpinner().accessibilityLabel("Exécution en cours")
+                        } else {
+                            Image(systemName: tab.icon).font(.system(size: 12))
+                        }
+                        Text(tab.rawValue)
+                        if studio.graphError != nil && tab == (studio.graphNeedsRuntimeSetup ? .graph : .code) {
+                            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Palette.rose)
                                 .accessibilityLabel(studio.graphNeedsRuntimeSetup ? "Moteur indisponible" : "Erreur de script")
                         }
                     }
-                    .font(.system(size: 13, weight: active ? .semibold : .medium))
-                    .padding(.horizontal, 10).frame(height: 32)
+                    .font(.system(size: 13, weight: .medium))
+                    .padding(.horizontal, 10).frame(height: 28)
                 }
                 .studioTab(selected: active)
                 .keyboardShortcut(tab.shortcut)
@@ -79,9 +86,9 @@ struct WorkspaceView: View {
                 studio.showBuilder(usingCurrentScript: true)
             } label: {
                 Label("Modifier avec le Builder", systemImage: "sparkles")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 12.5, weight: .medium)).padding(.horizontal, 9).frame(height: 28)
             }
-            .buttonStyle(StudioButton())
+            .buttonStyle(StudioPlainButton())
             .feedbackTarget("workflow.iterate")
             .help("Ouvrir une conversation sur ce script")
             .disabled(studio.builder.busy || (studio.analyzing && !studio.agentDrafts.isEmpty))
@@ -94,8 +101,7 @@ struct WorkspaceView: View {
                 .keyboardShortcut("i", modifiers: [.command, .option])
             }
         }
-        .padding(.horizontal, 12).frame(height: 48)
-        .background(Palette.panel)
+        .padding(.horizontal, 8).frame(height: 44)
     }
 
     @ViewBuilder
@@ -105,7 +111,9 @@ struct WorkspaceView: View {
                 HStack(spacing: 0) {
                     WorkflowCanvas(graph: graph, selection: Binding(get: { studio.nodeID }, set: studio.selectNode),
                                    defaultHarness: studio.selectedFile?.launch?.harness ?? .fake,
-                                   openScript: { studio.showTab(.code) }, navigation: studio.nodeNavigation)
+                                   openScript: { studio.showTab(.code) }, navigation: studio.nodeNavigation,
+                                   run: graphRun, readOnly: studio.readOnlyHarnesses,
+                                   route: studio.analyzing ? nil : { studio.route($0, to: $1) })
                         // Leave initial keyboard focus on the graph. Without a focus target,
                         // AppKit selects the full agent name before the user asks to edit it.
                         .focusable(true, interactions: .edit)
@@ -213,6 +221,5 @@ struct WorkspaceView: View {
             Divider().overlay(Palette.line)
             AgentInspector(studio: studio, node: node).id("\(node.id)/\(studio.revision)")
         }
-        .background(Palette.sidebar)
     }
 }

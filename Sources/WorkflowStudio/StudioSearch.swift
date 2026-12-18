@@ -40,7 +40,7 @@ struct StudioSearch: View {
         var actions = [
             Result(id: "builder", title: "Ouvrir le Builder", details: "⇧⌘B", icon: "bubble.left.and.bubble.right",
                    perform: { studio.showBuilder() }),
-            Result(id: "library", title: "Bibliothèque", details: "⇧⌘L", icon: "square.grid.2x2", perform: studio.showLibrary),
+            Result(id: "library", title: "Tableau des workflows", details: "⇧⌘L", icon: "rectangle.split.3x1", perform: studio.showLibrary),
             Result(id: "history", title: "Historique des exécutions", details: "⇧⌘H", icon: "clock.arrow.circlepath", perform: { studio.loadHistory() }),
             Result(id: "open", title: "Ouvrir un script…", details: "⌘O", icon: "folder", perform: studio.openScript),
             Result(id: "script", title: "Écrire un script…", details: "⇧⌘N", icon: "square.and.pencil", perform: studio.createScript),

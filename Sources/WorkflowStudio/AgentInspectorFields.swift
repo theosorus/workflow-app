@@ -54,7 +54,6 @@ struct AgentRoutingFields: View {
     var body: some View {
         let executor = form.binding(.executor)
         let model = form.binding(.model)
-        let allowed = HarnessProfiles.supported.filter { !form.studio.availableModels(for: $0).isEmpty }
         let models = form.rule?.models ?? []
         let simulated = form.defaultHarness == .fake
         VStack(alignment: .leading, spacing: 8) {
@@ -69,22 +68,12 @@ struct AgentRoutingFields: View {
                 .help("Configurer les harnais et modèles du workflow")
                 .feedbackTarget("agent.settings")
             }
-            let fallback = form.parameters.computedExecutor ? "Expression du script" : "\(form.defaultHarness.title) · par défaut"
-            row("Harnais") {
-                if !form.parameters.canEdit(.executor) {
-                    Text("Selon le script").foregroundStyle(Palette.muted)
-                } else if allowed.isEmpty && executor.wrappedValue.isEmpty {
-                    Text(fallback).foregroundStyle(Palette.muted)
-                } else {
-                    Picker("Harnais", selection: executor) {
-                        Text(fallback).tag("")
-                        ForEach(allowed) { Text($0.title).tag($0.rawValue) }
-                        if !executor.wrappedValue.isEmpty, !allowed.contains(where: { $0.rawValue == executor.wrappedValue }) {
-                            let name = form.harness?.title ?? executor.wrappedValue
-                            Text(name + (simulated ? "" : " · hors sélection")).tag(executor.wrappedValue)
-                        }
-                    }.labelsHidden()
+            if form.parameters.canEdit(.executor) {
+                HarnessChoice(selection: executor, inherited: form.defaultHarness, computed: form.parameters.computedExecutor) {
+                    form.studio.allow($0)
                 }
+            } else {
+                row("Harnais") { Text("Selon le script").foregroundStyle(Palette.muted) }
             }
             let inherited = form.parameters.computedModel ? "Expression du script" : modelDefault
             if !simulated || form.harness != .fake || !model.wrappedValue.isEmpty || form.parameters.computedModel {
@@ -96,7 +85,7 @@ struct AgentRoutingFields: View {
                             Text(inherited).tag("")
                             ForEach(models, id: \.self) { Text($0).tag($0) }
                             if !model.wrappedValue.isEmpty, !models.contains(model.wrappedValue) {
-                                let warning = !simulated && form.harness != nil ? " · hors sélection" : ""
+                                let warning = !simulated && form.harness != nil && form.rule?.allows(model.wrappedValue) != true ? " · hors sélection" : ""
                                 Text(model.wrappedValue + warning).tag(model.wrappedValue)
                             }
                         }
@@ -123,7 +112,7 @@ struct AgentRoutingFields: View {
             if simulated {
                 Label("Simulation active, aucun appel externe.", systemImage: "play.circle")
                     .font(.system(size: 11)).foregroundStyle(Palette.muted)
-            } else if form.harness != nil && (form.rule == nil || (!model.wrappedValue.isEmpty && !models.contains(model.wrappedValue))) {
+            } else if form.harness != nil && (form.rule == nil || (!model.wrappedValue.isEmpty && form.rule?.allows(model.wrappedValue) == false)) {
                 AgentNote("Vérifie les modèles autorisés dans les réglages du workflow.", warning: true)
             }
         }
@@ -142,6 +131,54 @@ struct AgentRoutingFields: View {
         }
         .font(.system(size: 12))
         .frame(minHeight: 24)
+    }
+}
+
+/// The choice that shapes an agent the most, as four buttons rather than a menu.
+private struct HarnessChoice: View {
+    @Binding var selection: String
+    let inherited: Harness
+    let computed: Bool
+    let enable: (Harness) -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(HarnessProfiles.supported) { harness in
+                tile(harness == .claude ? "Claude" : harness.title, selected: Harness(scriptID: selection) == harness, tint: harness.tint, id: harness.rawValue) {
+                    HarnessLogo(harness: harness, size: 20)
+                } action: {
+                    enable(harness)
+                    selection = harness.rawValue
+                }
+                .help(harness.title)
+            }
+            tile(computed ? "Script" : "Défaut", selected: selection.isEmpty, tint: Palette.muted, id: "inherit") {
+                if computed { Image(systemName: "curlybraces").font(.system(size: 14)).foregroundStyle(Palette.muted) }
+                else { HarnessLogo(harness: inherited, size: 18).opacity(0.75) }
+            } action: { selection = "" }
+            .help(computed ? "Harnais calculé par le script" : "Harnais du workflow · \(inherited.title)")
+        }
+        .accessibilityElement(children: .contain).accessibilityLabel("Harnais de l’agent")
+    }
+
+    private func tile<Icon: View>(_ title: String, selected: Bool, tint: Color, id: String,
+                                  @ViewBuilder icon: () -> Icon, action: @escaping () -> Void) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        return Button(action: action) {
+            VStack(spacing: 4) {
+                icon().frame(height: 20)
+                Text(title).font(.system(size: 11, weight: selected ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.85)
+                    .foregroundStyle(selected ? Palette.ink : Palette.muted)
+            }
+            .frame(maxWidth: .infinity).frame(height: 47)
+            .background(selected ? tint.opacity(0.16) : Palette.card, in: shape)
+            .overlay { shape.strokeBorder(selected ? tint.opacity(0.9) : Color.white.opacity(0.08)) }
+            .contentShape(shape)
+            .background { if selected { Color.clear.feedbackTarget("agent.harness.selected.\(id)").accessibilityHidden(true) } }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .feedbackTarget("agent.harness.\(id)")
     }
 }
 

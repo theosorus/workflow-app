@@ -10,26 +10,28 @@ struct ResultOutline {
         let text: String
         let group: Bool
         let secondary: Bool
+        /// Agents answer in Markdown, including inside structured results.
+        var report: AgentReport? = nil
+        var long: Bool { report != nil || text.count > 160 || text.contains("\n") }
     }
 
     let rows: [Row]
 
     init?(value: String, structured: Bool) {
         guard structured, value.utf8.count <= ResultPreview.byteLimit,
-              let root = try? JSONDecoder().decode(JSONValue.self, from: Data(value.utf8)),
-              root.isContainer else { return nil }
+              let root = OrderedJSON(Data(value.utf8)), root.isContainer else { return nil }
         var list: [Row] = []
-        func append(_ item: JSONValue, key: String, parents: [Int]) -> Bool {
+        func append(_ item: OrderedJSON, key: String, parents: [Int]) -> Bool {
             guard parents.count < 5, list.count < ResultPreview.rowLimit else { return false }
             let id = list.count
-            func row(_ text: String, group: Bool = false, secondary: Bool = false) {
-                list.append(Row(id: id, parents: parents, key: key, text: text, group: group, secondary: secondary))
+            func row(_ text: String, group: Bool = false, secondary: Bool = false, report: AgentReport? = nil) {
+                list.append(Row(id: id, parents: parents, key: key, text: text, group: group, secondary: secondary, report: report))
             }
             switch item {
             case .null: row("Aucune valeur", secondary: true)
             case .boolean(let value): row(value ? "Oui" : "Non")
-            case .number: row(item.formatted)
-            case .text(let value): row(value.isEmpty ? "Texte vide" : value, secondary: value.isEmpty)
+            case .number(let value): row(value)
+            case .text(let value, _): row(value.isEmpty ? "Texte vide" : value, secondary: value.isEmpty, report: AgentReport(value))
             case .array(let items):
                 guard !items.isEmpty else { row("Liste vide", secondary: true); return true }
                 if !key.isEmpty { row(items.count == 1 ? "1 élément" : "\(items.count) éléments", group: true) }
@@ -42,7 +44,7 @@ struct ResultOutline {
                 guard !fields.isEmpty else { row("Objet vide", secondary: true); return true }
                 if !key.isEmpty { row(fields.count == 1 ? "1 champ" : "\(fields.count) champs", group: true) }
                 let path = key.isEmpty ? parents : parents + [id]
-                for (name, child) in fields.sorted(by: { $0.key < $1.key }) {
+                for (name, _, child) in fields {
                     guard append(child, key: name.isEmpty ? "\"\"" : name, parents: path) else { return false }
                 }
             }
@@ -52,10 +54,9 @@ struct ResultOutline {
         rows = list
     }
 
-    private static func itemName(_ value: JSONValue) -> String? {
-        guard case .object(let fields) = value else { return nil }
+    private static func itemName(_ value: OrderedJSON) -> String? {
         for field in ["title", "titre", "label", "name", "nom", "lane"] {
-            if case .text(let name) = fields[field], !name.trimmed.isEmpty, name.count <= 64, !name.contains("\n") {
+            if case .text(let name, _)? = value[field], !name.trimmed.isEmpty, name.count <= 64, !name.contains("\n") {
                 return name
             }
         }
@@ -67,6 +68,9 @@ struct ResultTree: View {
     let outline: ResultOutline
     let target: String
     @State private var collapsed: Set<Int> = []
+    @State private var unfolded: Set<Int> = []
+    /// A field this long is read through its beginning. Copy and export keep all of it.
+    private static let fieldExcerpt = 1_500
 
     var body: some View {
         let visible = outline.rows.filter { !$0.parents.contains(where: collapsed.contains) }
@@ -91,6 +95,26 @@ struct ResultTree: View {
                         .buttonStyle(StudioPlainButton())
                         .accessibilityValue(collapsed.contains(row.id) ? "Replié" : "Déplié")
                         .feedbackTarget(target + ".group." + String(row.id))
+                    } else if row.long {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if !row.key.isEmpty {
+                                Text(verbatim: row.key).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.ink)
+                            }
+                            let folded = row.report == nil && row.text.count > Self.fieldExcerpt && !unfolded.contains(row.id)
+                            if let report = row.report { AgentReportBlocks(report: report) }
+                            else {
+                                AgentProse(text: folded ? String(row.text.prefix(Self.fieldExcerpt)) + "…" : row.text)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            if row.report == nil && row.text.count > Self.fieldExcerpt {
+                                Button(folded ? "Afficher tout · \(row.text.count.formatted()) caractères" : "Réduire") {
+                                    if !unfolded.insert(row.id).inserted { unfolded.remove(row.id) }
+                                }
+                                .buttonStyle(StudioButton())
+                                .feedbackTarget(target + ".field." + String(row.id))
+                            }
+                        }
+                        .padding(.vertical, 12)
                     } else {
                         HStack(alignment: .firstTextBaseline, spacing: 11) {
                             if !row.key.isEmpty {

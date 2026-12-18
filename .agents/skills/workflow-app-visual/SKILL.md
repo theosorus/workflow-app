@@ -11,7 +11,7 @@ Depuis `workflow-app`, compile les sources de l’app et capture les vues réell
 .agents/skills/workflow-app-visual/scripts/capture.sh --screens graph,builder,settings
 ```
 
-Le helper affiche le chemin de chaque PNG. Ouvre les images obtenues pour examiner le contenu, le cadrage, la lisibilité et les contrôles touchés par la tâche. `--screens` accepte `graph`, `script`, `builder`, `settings`, `workflow`, `builder-models`, `launch`, `activity`, `history` ou `all`. Utilise uniquement les vues utiles au changement. `--size 940x570` vérifie la fenêtre à sa taille minimale. Les réglages gardent la taille de leur feuille native.
+Le helper affiche le chemin de chaque PNG. Ouvre les images obtenues pour examiner le contenu, le cadrage, la lisibilité et les contrôles touchés par la tâche. `--screens` accepte `graph`, `script`, `builder`, `settings`, `workflow`, `builder-models`, `launch`, `activity`, `history`, `board`, `harnesses`, `live`, `live-graph`, `live-agent` ou `all`. Les cinq dernières vues utilisent un workflow à trois harnais et un run arrêté à mi-parcours, rejoués localement par `live-fixture.mjs`. Utilise uniquement les vues utiles au changement. `--size 940x570` vérifie la fenêtre à sa taille minimale. Les réglages gardent la taille de leur feuille native.
 
 Pour comparer avant et après, capture le même écran aux mêmes dimensions dans deux dossiers distincts avec `--output`. Par défaut chaque invocation crée un dossier sous `.build/visual/`.
 
@@ -34,6 +34,18 @@ Le test joue le parcours à 940 × 570 et 1200 × 780 points. Il actionne les bo
 Il ouvre aussi les réglages de deux workflows avec le même catalogue simulé. Il coche puis enregistre un modèle pour le premier, vérifie que la simulation reste active et que le second garde sa propre sélection. Le sélecteur de modèle du Builder est testé séparément avec ce catalogue, et le modèle est retrouvé en revenant à la conversation.
 
 La commande affiche le chemin de `feedback.json`, qui associe résultat attendu, résultat observé et PNG à chaque étape. Un échec donne un code de sortie non nul. Choisis une seule taille avec `--size 940x570`. La simulation et la bibliothèque temporaire sont les mêmes que pour les captures. Les options `--output` et `--` pour SwiftPM sont aussi disponibles.
+
+## Rejouer le parcours avec de vrais agents
+
+La suite `real` crée un workflow avec le Builder, le lance et lit le résultat avec les comptes de la machine. Elle consomme des crédits. Lance-la seulement si l’utilisateur le demande.
+
+```sh
+DW_REAL_BUILDER=claude-code DW_REAL_PROJECT=/chemin/du/projet \
+DW_REAL_REQUEST="Codex liste les bugs, Claude Code conclut. Lecture seule." \
+  .agents/skills/workflow-app-visual/scripts/feedback.sh --suite real --size 1200x780
+```
+
+`DW_REAL_MODEL` fixe le modèle de ce harnais, pour le Builder et pour l’exécution. Avec `DW_REAL_FALLBACK=opencode/fournisseur/modele`, un agent en échec est confié à ce harnais et l’exécution reprend.
 
 ## Tester le parcours Codex sans compte
 

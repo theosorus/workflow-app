@@ -67,14 +67,18 @@ struct ProfileSettingsView: View {
                     selection = harness
                     issue = nil
                 } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: selection == harness ? "checkmark.circle.fill" : "circle")
-                            .accessibilityHidden(true)
+                    HStack(spacing: 9) {
+                        HarnessLogo(harness: harness, size: 26)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(harness.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.ink)
                             Text(summary(harness)).font(.system(size: 11)).foregroundStyle(Palette.muted)
                         }
                         Spacer(minLength: 0)
+                        if selection == harness {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(harness.tint)
+                                .accessibilityHidden(true)
+                        }
                     }
                     .padding(.horizontal, 10).frame(height: 54)
                 }

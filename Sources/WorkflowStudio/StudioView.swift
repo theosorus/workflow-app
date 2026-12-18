@@ -10,20 +10,25 @@ struct StudioView: View {
         GeometryReader { bounds in
             let compact = bounds.size.width < 1_095
             let expanded = studio.sidebarExpanded ?? !compact
-            let width: CGFloat = expanded ? (compact ? 188 : 218) : 62
+            let width: CGFloat = expanded ? (compact ? 206 : 236) : 58
+            let panel = RoundedRectangle(cornerRadius: 12, style: .continuous)
             VStack(spacing: 0) {
-                titleBar(sidebar: width, expanded: expanded, compact: compact)
-                Divider().overlay(Palette.line)
+                titleBar(expanded: expanded, compact: compact)
                 HStack(spacing: 0) {
                     StudioSidebar(studio: studio, expanded: expanded, query: $libraryQuery)
                         .frame(width: width)
-                    Divider().overlay(Palette.line)
+                    // The work area is one framed surface; the window around it stays quiet.
                     content
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Palette.surface)
+                        .clipShape(panel)
+                        .overlay { panel.strokeBorder(Color.white.opacity(0.13)).allowsHitTesting(false) }
+                        .padding(.trailing, 8).padding(.bottom, 8)
                 }
             }
         }
         .foregroundStyle(Palette.ink)
-        .background(Palette.background)
+        .background(Palette.window)
         .tint(Palette.accent)
         .preferredColorScheme(.dark)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -83,83 +88,65 @@ struct StudioView: View {
         }
     }
 
-    private func titleBar(sidebar: CGFloat, expanded: Bool, compact: Bool) -> some View {
-        HStack(spacing: 0) {
-            HStack(spacing: 7) {
-                if expanded {
-                    FlowMark().frame(width: 27, height: 27)
-                    if !compact {
-                        Text("Studio").font(.system(size: 14, weight: .semibold))
-                            .lineLimit(1).accessibilityLabel("Dynamic Workflow")
-                    }
-                    Spacer(minLength: 0)
-                }
-                StudioIconButton(icon: "sidebar.left", label: expanded ? "Réduire la barre latérale" : "Développer la barre latérale") {
-                    studio.sidebarExpanded = !expanded
-                }
-                .feedbackTarget("sidebar.toggle")
-                .keyboardShortcut("s", modifiers: [.control, .command])
+    private func titleBar(expanded: Bool, compact: Bool) -> some View {
+        HStack(spacing: 8) {
+            StudioIconButton(icon: "sidebar.left", label: expanded ? "Réduire la barre latérale" : "Développer la barre latérale") {
+                studio.sidebarExpanded = !expanded
             }
-            .padding(.leading, 78).padding(.trailing, expanded ? 8 : 0)
-            .frame(width: expanded ? sidebar : 112)
-            if expanded { Divider().overlay(Palette.line) }
-            HStack(spacing: 9) {
-                if studio.area != .library {
-                    StudioIconButton(icon: "chevron.left", label: backLabel) {
-                        if studio.area == .workflow { studio.showLibrary() }
-                        else { studio.goBack() }
-                    }
-                    .feedbackTarget("navigation.back")
-                    .keyboardShortcut("[", modifiers: .command)
-                }
-                title
-                Spacer(minLength: 4)
-                if studio.area == .workflow, studio.dirty, studio.fileIssue == nil {
-                    Button { studio.save() } label: {
-                        Label("Enregistrer", systemImage: "square.and.arrow.down")
-                    }
-                    .buttonStyle(StudioButton())
-                    .feedbackTarget("workflow.save")
-                    .help("Enregistrer le script et les modifications des agents  ⌘S")
-                }
-                actions
-                if studio.running { liveControls }
+            .feedbackTarget("sidebar.toggle")
+            .keyboardShortcut("s", modifiers: [.control, .command])
+            FlowMark().frame(width: 21, height: 21)
+            if !compact {
+                Text("Dynamic Workflow").font(.system(size: 14, weight: .semibold)).fixedSize()
+                    .padding(.trailing, 12)
             }
-            .padding(.leading, studio.area == .library ? 20 : 8)
-            .padding(.trailing, 16)
+            if studio.area != .library {
+                StudioIconButton(icon: "chevron.left", label: backLabel) {
+                    if studio.area == .workflow { studio.showLibrary() }
+                    else { studio.goBack() }
+                }
+                .feedbackTarget("navigation.back")
+                .keyboardShortcut("[", modifiers: .command)
+            }
+            title
+            Spacer(minLength: 4)
+            if studio.area == .workflow, studio.dirty, studio.fileIssue == nil {
+                Button { studio.save() } label: {
+                    Label("Enregistrer", systemImage: "square.and.arrow.down")
+                }
+                .buttonStyle(StudioButton())
+                .feedbackTarget("workflow.save")
+                .help("Enregistrer le script et les modifications des agents  ⌘S")
+            }
+            actions
+            if studio.running { liveControls }
         }
-        .frame(height: 56)
-        .background(Palette.sidebar)
+        .padding(.leading, 90).padding(.trailing, 12)
+        .frame(height: 52)
     }
 
     private var backLabel: String {
         let toFile = studio.area != .workflow && studio.returnArea == .workflow && studio.selectedFile != nil
-        return toFile ? "Revenir au workflow" : "Revenir à la bibliothèque"
+        return toFile ? "Revenir au workflow" : "Revenir au tableau"
     }
 
     @ViewBuilder
     private var title: some View {
         if studio.area == .workflow, let file = studio.selectedFile {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 7) {
-                    Text(studio.graph?.meta.name ?? file.title).font(.system(size: 16, weight: .semibold))
-                        .lineLimit(1).truncationMode(.middle)
-                        .help(studio.graph?.meta.description ?? file.title)
-                        .accessibilityAddTraits(.isHeader)
-                    if studio.dirty {
-                        Circle().fill(Palette.amber).frame(width: 6, height: 6)
-                            .accessibilityLabel("Modifications non enregistrées")
-                    }
+            HStack(spacing: 8) {
+                Text(studio.graph?.meta.name ?? file.title).font(.system(size: 14, weight: .semibold))
+                    .lineLimit(1).truncationMode(.tail).layoutPriority(1)
+                    .help(studio.graph?.meta.description ?? file.title)
+                    .accessibilityAddTraits(.isHeader)
+                if studio.dirty {
+                    Circle().fill(Palette.amber).frame(width: 6, height: 6)
+                        .accessibilityLabel("Modifications non enregistrées")
                 }
                 Button { studio.revealScript(file) } label: {
-                    HStack(spacing: 4) {
-                        Text(file.scriptLabel(in: studio.library.files))
-                            .lineLimit(1).truncationMode(.middle)
-                        Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .medium))
-                    }
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(Palette.muted)
-                    .contentShape(Rectangle())
+                    Text(file.scriptLabel(in: studio.library.files))
+                        .lineLimit(1).truncationMode(.middle)
+                        .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help("Afficher dans le Finder\n\(file.path)")
@@ -167,14 +154,12 @@ struct StudioView: View {
             }
         } else {
             HStack(spacing: 9) {
-                Text(studio.area.rawValue).font(.system(size: 17, weight: .semibold))
+                Text(studio.area.rawValue).font(.system(size: 14, weight: .medium))
                     .accessibilityAddTraits(.isHeader)
-                if studio.inBuilder {
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(Palette.muted).accessibilityHidden(true)
+                if studio.inBuilder, !studio.builder.conversation.messages.isEmpty || studio.builder.conversation.origin != nil {
                     Text(studio.builder.conversation.title)
-                        .font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.muted)
-                        .lineLimit(1).truncationMode(.middle)
+                        .font(.system(size: 13)).foregroundStyle(Palette.muted)
+                        .lineLimit(1).truncationMode(.tail)
                 }
             }
         }
@@ -184,10 +169,16 @@ struct StudioView: View {
     private var actions: some View {
         switch studio.area {
         case .library:
-            Button(action: studio.openScript) { Label("Ouvrir un script…", systemImage: "folder") }
-                .buttonStyle(StudioButton())
+            StudioIconButton(icon: "folder", label: "Ouvrir un script…  ⌘O", action: studio.openScript)
                 .feedbackTarget("library.open")
-                .help("Ajouter un script de workflow  ⌘O")
+            StudioIconButton(icon: "square.and.pencil", label: "Écrire un script…  ⇧⌘N", action: studio.createScript)
+                .feedbackTarget("library.script")
+            Button(action: studio.newBuilder) { Label("Workflow", systemImage: "plus") }
+                .buttonStyle(StudioButton(prominent: true))
+                .feedbackTarget("library.create")
+                .disabled(studio.builder.busy)
+                .help("Décrire un workflow au Builder  ⌘N")
+                .accessibilityLabel("Créer un workflow avec le Builder")
         case .builder:
             if let path = studio.builder.conversation.origin,
                let file = studio.library.files.first(where: { $0.path == path }) {
@@ -202,8 +193,14 @@ struct StudioView: View {
         case .workflow:
             if let file = studio.selectedFile {
                 let harness = file.launch?.harness ?? .fake
+                let harnesses = studio.harnesses(of: file)
                 Button(action: studio.showWorkflowSettings) {
-                    Label(harness == .fake ? "Réglages" : harness.title, systemImage: "slider.horizontal.3")
+                    HStack(spacing: 7) {
+                        if harnesses.count > 1 { HarnessStack(harnesses: harnesses, size: 20) }
+                        else if let only = harnesses.first { HarnessLogo(harness: only, size: 14) }
+                        else { Image(systemName: "slider.horizontal.3") }
+                        Text(harnesses.count == 1 ? harnesses[0].title : "Réglages")
+                    }
                 }
                 .buttonStyle(StudioButton())
                 .feedbackTarget("workflow.settings")
@@ -225,15 +222,17 @@ struct StudioView: View {
     private var liveControls: some View {
         HStack(spacing: 8) {
             Button(action: studio.showActiveRun) {
-                Label("En cours", systemImage: "waveform")
+                HStack(spacing: 7) { WorkSpinner(); Text("En cours") }
             }
             .buttonStyle(StudioButton())
             .help(studio.liveRun?.workflow ?? "Afficher l’exécution en cours")
             .feedbackTarget("run.open")
             Button(action: studio.stop) {
-                Label(studio.stopping ? "Arrêt…" : "Arrêter", systemImage: "stop.fill")
+                Label { Text(studio.stopping ? "Arrêt…" : "Arrêter") } icon: {
+                    Image(systemName: "stop.fill").foregroundStyle(Palette.rose)
+                }
             }
-            .buttonStyle(StudioButton(prominent: true, tint: Palette.rose))
+            .buttonStyle(StudioButton())
             .feedbackTarget("run.stop")
             .disabled(studio.stopping)
         }

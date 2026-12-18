@@ -106,6 +106,16 @@ struct RuntimeClient {
         return Self.executableFile(url) ? url : nil
     }
 
+    /// The harness command dw will find on the same search path.
+    func executable(for harness: Harness) -> URL? {
+        switch harness {
+        case .fake: nil
+        case .claude: Self.find("claude", path: environment["PATH"])
+        case .codex: Self.find("codex", path: environment["PATH"])
+        case .opencode: Self.find("opencode", path: environment["PATH"])
+        }
+    }
+
     var pathIssue: RuntimePathIssue? {
         guard let location else { return .missingCLI }
         if requiresNode { return nodeLocation == nil ? .missingNode : nil }
@@ -165,6 +175,47 @@ struct RuntimeClient {
             } catch {
                 throw StudioError("Réponse de dw illisible. Vérifie le moteur dans Connexions, puis réessaie.", needsRuntimeSetup: true)
             }
+        } onCancel: {
+            job.stop()
+        }
+    }
+
+    /// One authoring turn. dw streams what the Builder does, then its reply.
+    func builderTurn(_ arguments: [String], environment: [String: String],
+                     harness: Harness, progress: @MainActor (BuilderEvent) -> Void) async throws -> BuilderReply {
+        try Task.checkCancellation()
+        let job = try start(["builder"] + arguments + ["--format", "ndjson"], environment: environment)
+        return try await withTaskCancellationHandler {
+            var final: Data?
+            var diagnostics = ""
+            var status: Int32 = -1
+            for await record in job.records {
+                switch record {
+                case let .line(line):
+                    let event: BuilderEvent
+                    do { event = try JSONDecoder().decode(RuntimePayload<BuilderEvent>.self, from: line).value }
+                    catch let error as StudioError {
+                        // Another version of dw. Nothing that follows can be trusted.
+                        job.stop()
+                        throw error
+                    } catch { continue }
+                    if event.type == "builder.result" { final = line } else { await progress(event) }
+                case let .diagnostics(message): diagnostics = message
+                case let .exit(code): status = code
+                }
+            }
+            try Task.checkCancellation()
+            guard let final else {
+                throw StudioError(diagnostics.isEmpty ? "dw s’est arrêté avant la réponse du Builder (code \(status))." : diagnostics,
+                                  needsRuntimeSetup: true)
+            }
+            if let failure = try? JSONDecoder().decode(Failure.self, from: final), let error = failure.error {
+                let advice = error.advice(for: harness)
+                throw StudioError([advice, error.description].compactMap { $0 }.joined(separator: "\n\n"))
+            }
+            do { return try JSONDecoder().decode(RuntimePayload<BuilderReply>.self, from: final).value }
+            catch let error as StudioError { throw error }
+            catch { throw StudioError("Réponse de dw illisible. Vérifie le moteur dans Connexions, puis réessaie.", needsRuntimeSetup: true) }
         } onCancel: {
             job.stop()
         }

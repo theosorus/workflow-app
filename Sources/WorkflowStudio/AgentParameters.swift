@@ -199,8 +199,8 @@ struct AgentParameters {
     }
 
     func resolvedHarness(inheriting fallback: Harness, edit: String? = nil) -> Harness? {
-        if let edit { return edit.isEmpty ? fallback : Harness(rawValue: edit) }
-        if let executor = agent.executor { return Harness(rawValue: executor) }
+        if let edit { return edit.isEmpty ? fallback : Harness(scriptID: edit) }
+        if let executor = agent.executor { return Harness(scriptID: executor) }
         return computedExecutor ? nil : fallback
     }
 

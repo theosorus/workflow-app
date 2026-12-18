@@ -8,7 +8,7 @@ La première version affiche l’analyse statique du runtime et édite les argum
 
 ### QA3. Représenter la partie dynamique
 
-Structure statique avant le run, trace réelle pendant et après (nombre d'agents effectif, chemins pris). Comment dessiner un fan-out de taille inconnue, une boucle jusqu'à convergence, un `workflow()` imbriqué ?
+Le graphe montre l’état réel de chaque carte et, pour une boucle ou un fan-out, le nombre d’appels terminés (A15). Reste à décider comment déplier ces appels dans le graphe, et comment dessiner un `workflow()` imbriqué, dont les appels n’ont pas de carte.
 
 ### QA4. Terminal d'un agent
 

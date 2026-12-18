@@ -1,42 +1,165 @@
 import SwiftUI
 
+/// Where a workflow stands right now. One card per workflow, one color per state.
+enum BoardColumn: CaseIterable, Identifiable {
+    case working, attention, ready, done
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .working: "En cours"
+        case .attention: "À toi de jouer"
+        case .ready: "Prêts à lancer"
+        case .done: "Terminés"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .working: Palette.sky
+        case .attention: Palette.rose
+        case .ready: Palette.amber
+        case .done: Palette.mint
+        }
+    }
+
+    var emptyHint: String {
+        switch self {
+        case .working: "Aucun agent au travail."
+        case .attention: "Rien ne t’attend."
+        case .ready: "Décris un workflow au Builder pour le préparer."
+        case .done: "Les exécutions réussies arrivent ici."
+        }
+    }
+}
+
+struct BoardEntry: Identifiable {
+    enum Subject { case file(WorkflowFile), conversation(UUID) }
+    enum Action { case launch, inspect, live, reply }
+
+    let id: String
+    let subject: Subject
+    let column: BoardColumn
+    let title: String
+    let harnesses: [Harness]
+    let context: String
+    let contextIcon: String
+    var agents: Int?
+    var note: String?
+    let status: String
+    var busy = false
+    var date: Date?
+    var action: Action?
+    var runID: String?
+    var modified = false
+}
+
+extension Studio {
+    var boardEntries: [BoardEntry] {
+        let names = WorkflowFile.qualifiers(in: library.files)
+        return conversationEntries + library.files.map { entry(for: $0, qualifier: names[$0.id]) }
+    }
+
+    /// Conversations appear only while they wait for something, not as an archive.
+    private var conversationEntries: [BoardEntry] {
+        builder.conversations.compactMap { conversation in
+            let active = builder.busy && conversation.id == builder.selectedID
+            let state: (BoardColumn, String)
+            if active { state = (.working, "Le Builder rédige") }
+            else if conversation.messages.last?.role == .user { state = (.attention, "Réponse interrompue") }
+            else if conversation.messages.last?.questions?.isEmpty == false { state = (.attention, "Question en attente") }
+            else if conversation.hasProposal, !conversation.messages.isEmpty { state = (.attention, "Proposition à examiner") }
+            else { return nil }
+            let author = conversation.modelChoice ?? BuilderModel()
+            let named = conversation.draft.map { ScriptProfile(source: $0).harnesses } ?? []
+            return BoardEntry(id: "conversation." + conversation.id.uuidString, subject: .conversation(conversation.id), column: state.0,
+                              title: conversation.title, harnesses: named.isEmpty && author.harness.isReal ? [author.harness] : named,
+                              context: "Builder · \(author.harness.title)", contextIcon: "sparkles", status: state.1, busy: active,
+                              date: active ? builder.requestStarted : nil, action: .reply)
+        }
+    }
+
+    private func entry(for file: WorkflowFile, qualifier: String?) -> BoardEntry {
+        let profile = scriptProfile(file)
+        let simulated = file.launch?.harness.isReal != true
+        func make(_ column: BoardColumn, _ status: String, busy: Bool = false, date: Date? = nil, note: String? = nil,
+                  action: BoardEntry.Action? = nil, run: String? = nil) -> BoardEntry {
+            BoardEntry(id: file.id, subject: .file(file), column: column, title: file.title, harnesses: harnesses(of: file),
+                       context: qualifier ?? file.url.lastPathComponent, contextIcon: "chevron.left.forwardslash.chevron.right",
+                       agents: profile.agents, note: note, status: status, busy: busy, date: date, action: action, runID: run,
+                       modified: dirty && selectedFile?.id == file.id)
+        }
+        guard FileManager.default.isReadableFile(atPath: file.path) else { return make(.attention, "Fichier introuvable") }
+        if running, liveRunPath == file.path, let run = liveRun {
+            let done = run.agents.lazy.filter { $0.status != "running" }.count
+            let active = run.agents.last { $0.status == "running" }
+            let count = run.agents.isEmpty ? nil : "\(done) agent\(done > 1 ? "s" : "") terminé\(done > 1 ? "s" : "") sur \(run.agents.count)"
+            return make(.working, stopping ? "Arrêt en cours" : active?.headline ?? run.phase ?? "Démarrage", busy: true, date: run.startedAt,
+                        note: count, action: .live)
+        }
+        guard let run = recentRuns(of: file).first else { return make(.ready, "Jamais lancé", action: .launch) }
+        let simulation = run.simulated == true
+        switch displayedStatus(for: run) {
+        case "completed":
+            return simulation
+                ? make(.ready, "Simulation réussie", date: run.date, action: .launch, run: run.id)
+                : make(.done, "Terminé", date: run.date, action: .inspect, run: run.id)
+        case "aborted": return make(.ready, "Arrêté", date: run.date, action: .launch, run: run.id)
+        case "partial": return make(.attention, "Résultat partiel", date: run.date, note: run.failure?.message, action: .inspect, run: run.id)
+        case "unconfirmed": return make(.attention, "Arrêt à vérifier", date: run.date, action: .inspect, run: run.id)
+        case "corrupt", "unreadable": return make(.attention, "Journal illisible", date: run.date, action: .inspect, run: run.id)
+        case "incomplete", "unfinished": return make(.attention, "Interrompu", date: run.date, action: .inspect, run: run.id)
+        default:
+            return make(.attention, simulation && simulated ? "Simulation en échec" : "Échec", date: run.date,
+                        note: run.failure?.message, action: .inspect, run: run.id)
+        }
+    }
+
+    func open(_ entry: BoardEntry) {
+        switch entry.subject {
+        case let .file(file):
+            if entry.column == .working { showActiveRun() } else { select(file) }
+        case let .conversation(id):
+            if id != builder.selectedID { builder.select(id, runtime: runtime) }
+            showBuilder()
+        }
+    }
+
+    func perform(_ action: BoardEntry.Action, on entry: BoardEntry) {
+        switch (action, entry.subject) {
+        case let (.launch, .file(file)):
+            select(file)
+            if selectedFile?.id == file.id { prepareLaunch() }
+        case (.inspect, .file): loadHistory(focusing: entry.runID)
+        case (.live, .file): showActiveRun()
+        default: open(entry)
+        }
+    }
+}
+
 struct LibraryView: View {
     let studio: Studio
     @Binding var query: String
-    @State private var showExamples = false
+    @State private var examplesOpen: Bool?
     @State private var dropping = false
+
+    private var showExamples: Bool { examplesOpen ?? (studio.library.files.count < 2) }
 
     var body: some View {
         GeometryReader { viewport in
-            let compact = viewport.size.height < 620
-            let extensive = studio.library.files.count > 1
-            ScrollView {
-                VStack(alignment: .leading, spacing: compact ? 17 : 28) {
-                    if extensive {
-                        HStack(spacing: 9) {
-                            actions
-                            Spacer()
-                            Button { showExamples.toggle() } label: {
-                                Label(showExamples ? "Masquer les exemples" : "Partir d’un exemple",
-                                      systemImage: showExamples ? "chevron.up" : "square.on.square")
-                            }
-                            .buttonStyle(StudioButton())
-                            .feedbackTarget("library.examples")
-                        }
-                        if showExamples { examples(compact: compact) }
-                    } else {
-                        welcome(compact: compact)
-                    }
-                    if !studio.library.files.isEmpty { files }
-                    if !extensive && query.trimmed.isEmpty { examples(compact: compact) }
-                    if studio.library.files.isEmpty {
-                        Label("Tes créations et les scripts ouverts sur ce Mac apparaîtront ici.", systemImage: "square.grid.2x2")
-                            .font(.system(size: 12)).foregroundStyle(Palette.muted)
-                    }
+            let entries = filtered(studio.boardEntries)
+            VStack(spacing: 0) {
+                if studio.library.files.isEmpty && entries.isEmpty {
+                    welcome
+                } else {
+                    board(entries, width: viewport.size.width)
                 }
-                .frame(maxWidth: 1_080)
-                .padding(compact ? 18 : 32)
-                .frame(maxWidth: .infinity)
+                if showExamples {
+                    Divider().overlay(Palette.line)
+                    examples
+                }
+                Divider().overlay(Palette.line)
+                footer(entries)
             }
         }
         .contentShape(Rectangle())
@@ -46,213 +169,241 @@ struct LibraryView: View {
         .overlay {
             if dropping {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 16).fill(Palette.background.opacity(0.93))
-                    RoundedRectangle(cornerRadius: 16).strokeBorder(Palette.accent, style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
+                    RoundedRectangle(cornerRadius: 12).fill(Palette.background.opacity(0.93))
+                    RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.accent, style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
                     VStack(spacing: 12) {
-                        Image(systemName: "square.and.arrow.down").font(.system(size: 32)).foregroundStyle(Palette.accent)
-                        Text("Ajouter à la bibliothèque").font(.system(size: 20, weight: .semibold))
-                        Text("Ouvre tes scripts JavaScript à leur emplacement actuel.").foregroundStyle(Palette.muted)
+                        Image(systemName: "square.and.arrow.down").font(.system(size: 30)).foregroundStyle(Palette.accent)
+                        Text("Ajouter au tableau").font(.system(size: 19, weight: .semibold))
+                        Text("Les scripts JavaScript restent à leur emplacement actuel.").foregroundStyle(Palette.muted)
                     }
                 }
-                .padding(16).allowsHitTesting(false)
+                .padding(8).allowsHitTesting(false)
             }
         }
+        .onAppear { studio.refreshRecentRuns() }
         .onChange(of: studio.library.files.isEmpty) { if studio.library.files.isEmpty { query = "" } }
     }
 
-    @ViewBuilder private var actions: some View {
-        Button(action: studio.newBuilder) {
-            Label("Créer avec le Builder", systemImage: "sparkles")
-        }
-        .buttonStyle(StudioButton(prominent: true))
-        .feedbackTarget("library.create")
-        .disabled(studio.builder.busy)
-        Button(action: studio.createScript) {
-            Label("Écrire un script…", systemImage: "chevron.left.forwardslash.chevron.right")
-        }
-        .buttonStyle(StudioButton())
-        .feedbackTarget("library.script")
-    }
-
-    private func welcome(compact: Bool) -> some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: compact ? 10 : 14) {
-                Text("Créer un workflow")
-                    .font(.system(size: compact ? 24 : 30, weight: .semibold))
-                    .tracking(-0.6)
-                    .accessibilityAddTraits(.isHeader)
-                Text("Décris ton objectif au Builder, ajuste les agents dans le graphe et teste le résultat en simulation.")
-                    .font(.system(size: 13)).lineSpacing(3)
-                    .foregroundStyle(Palette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 378, alignment: .leading)
-                HStack(spacing: 8) { actions }
-                .padding(.top, 5)
-            }
-            .layoutPriority(1)
-            Spacer(minLength: 8)
-            BranchIllustration()
-                .aspectRatio(1.95, contentMode: .fit)
-                .frame(maxWidth: compact ? 248 : 355)
-                .accessibilityHidden(true)
-        }
-        .padding(.horizontal, compact ? 22 : 32).padding(.vertical, compact ? 14 : 26)
-        .frame(maxWidth: .infinity, minHeight: compact ? 154 : 224)
-        .background {
-            let tile = RoundedRectangle(cornerRadius: 18, style: .continuous)
-            tile.fill(.linearGradient(colors: [Palette.panel, Palette.card, Palette.accent.opacity(0.16)],
-                                      startPoint: .leading, endPoint: .trailing))
-            tile.strokeBorder(Palette.accent.opacity(0.20))
-        }
-    }
-
-    private func examples(compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: compact ? 10 : 14) {
-            HStack(spacing: 10) {
-                Text("Exemples prêts à essayer").font(.system(size: 17, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Text("Un clic crée une copie en simulation.").font(.system(size: 12)).foregroundStyle(Palette.muted)
-            }
-            HStack(spacing: compact ? 10 : 14) {
-                ForEach(WorkflowTemplate.allCases) { template in
-                    TemplateCard(template: template, compact: compact) { studio.createWorkflow(from: template) }
-                }
-            }
-        }
-    }
-
-    private var files: some View {
+    private func filtered(_ entries: [BoardEntry]) -> [BoardEntry] {
+        guard !query.trimmed.isEmpty else { return entries }
         let names = WorkflowFile.qualifiers(in: studio.library.files)
-        let matches = studio.library.files.filter { $0.matches(query, qualifier: names[$0.id]) }
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 9) {
-                Text("Mes workflows").font(.system(size: 18, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Text(matches.count.formatted()).font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Palette.muted).monospacedDigit()
-                    .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Palette.card, in: Capsule())
-                Spacer(minLength: 3)
-                SearchField(text: $query, placeholder: "Rechercher un workflow", findShortcut: true)
-                    .frame(maxWidth: 245)
-                    .onSubmit { if let match = matches.first { studio.select(match) } }
-                    .feedbackTarget("library.search")
+        return entries.filter { entry in
+            switch entry.subject {
+            case let .file(file): file.matches(query, qualifier: names[file.id])
+            case .conversation: entry.title.localizedStandardContains(query.trimmed)
             }
-            if matches.isEmpty {
+        }
+    }
+
+    private func board(_ entries: [BoardEntry], width: CGFloat) -> some View {
+        let groups = Dictionary(grouping: entries, by: \.column)
+        // Give the room to the columns that hold cards when the window is narrow.
+        let weights = BoardColumn.allCases.map { width < 900 && groups[$0] == nil ? 0.62 : 1.0 }
+        let unit = (width - 3) / weights.reduce(0, +)
+        return HStack(spacing: 0) {
+            ForEach(Array(BoardColumn.allCases.enumerated()), id: \.element) { index, column in
+                if index > 0 { Rectangle().fill(Palette.line).frame(width: 1) }
+                BoardColumnView(studio: studio, column: column, entries: groups[column] ?? [])
+                    .frame(width: max(0, unit * weights[index]))
+            }
+        }
+        .overlay {
+            if entries.isEmpty {
                 VStack(spacing: 3) {
-                    EmptyPanel(icon: "magnifyingglass", title: "Aucun résultat",
-                               message: "Essaie un autre titre, un nom de fichier ou un dossier.")
+                    EmptyPanel(icon: "magnifyingglass", title: "Aucun résultat", message: "Essaie un autre titre, un nom de fichier ou un dossier.")
                     Button("Effacer la recherche") { query = "" }.buttonStyle(StudioButton())
                         .feedbackTarget("library.clear")
                 }
-                .frame(maxWidth: .infinity)
-            } else {
-                LazyVStack(spacing: 8) {
-                    ForEach(matches) { file in fileRow(file, qualifier: names[file.id]) }
-                }
+                .padding(22).background(Palette.panel, in: RoundedRectangle(cornerRadius: 14))
             }
         }
     }
 
-    private func fileRow(_ file: WorkflowFile, qualifier: String?) -> some View {
-        let harness = file.launch?.harness ?? .fake
-        let missing = !FileManager.default.isReadableFile(atPath: file.path)
-        let example = file.path == studio.storage.appendingPathComponent("prise-en-main.js").path
-        let current = studio.selectedFile?.id == file.id
-        return HStack(spacing: 6) {
-            Button { studio.select(file) } label: {
-                HStack(spacing: 13) {
-                    Image(systemName: missing ? "exclamationmark.triangle" : "point.3.connected.trianglepath.dotted")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(missing ? Palette.amber : Palette.sky)
-                        .frame(width: 38, height: 38)
-                        .background((missing ? Palette.amber : Palette.sky).opacity(0.1), in: RoundedRectangle(cornerRadius: 11))
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 7) {
-                            Text(file.title).font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(Palette.ink)
-                            if current && studio.dirty { Text("Modifié").font(.system(size: 11)).foregroundStyle(Palette.amber) }
-                            if example {
-                                Text("Exemple").font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(Palette.accent)
-                                    .padding(.horizontal, 7).padding(.vertical, 2)
-                                    .background(Palette.accent.opacity(0.09), in: Capsule())
-                            }
-                        }
-                        .lineLimit(1)
-                        Text(missing ? "Fichier introuvable · \(file.displayPath)" :
-                             example ? "Découvre les branches et la boucle de relecture." : qualifier ?? file.displayPath)
-                            .font(.system(size: 12))
-                            .foregroundStyle(missing ? Palette.amber : Palette.muted)
-                            .lineLimit(1).truncationMode(.middle)
-                    }
-                    Spacer(minLength: 8)
-                    Label(harness.title, systemImage: harness == .fake ? "flask" : "cpu")
-                        .font(.system(size: 12, weight: .medium))
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundStyle(harness == .fake ? Palette.sky : Palette.accent)
-                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+    private var welcome: some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 12) {
+                ForEach(HarnessProfiles.supported) { HarnessLogo(harness: $0, size: 30) }
+            }
+            Text("Décris ce que tes agents doivent faire").font(.system(size: 22, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+            Text("Le Builder écrit le workflow et répartit les agents entre Claude Code, Codex et OpenCode.")
+                .font(.system(size: 13)).foregroundStyle(Palette.muted)
+            Button(action: studio.newBuilder) { Label("Créer un workflow", systemImage: "plus") }
+                .buttonStyle(StudioButton(prominent: true)).padding(.top, 4)
+                .feedbackTarget("library.empty.create").disabled(studio.builder.busy)
+        }
+        .multilineTextAlignment(.center).padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var examples: some View {
+        HStack(spacing: 10) {
+            ForEach(WorkflowTemplate.allCases) { template in
+                TemplateCard(template: template) { studio.createWorkflow(from: template) }
+            }
+        }
+        .padding(12)
+    }
+
+    private func footer(_ entries: [BoardEntry]) -> some View {
+        HStack(spacing: 10) {
+            Button { examplesOpen = !showExamples } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "square.on.square")
+                    Text("Exemples")
+                    Text("\(WorkflowTemplate.allCases.count)").foregroundStyle(Palette.muted)
+                    Image(systemName: showExamples ? "chevron.down" : "chevron.up").font(.system(size: 9, weight: .semibold))
                 }
-                .padding(15).contentShape(Rectangle())
+                .font(.system(size: 13)).padding(.horizontal, 8).frame(height: 30)
             }
             .buttonStyle(StudioPlainButton())
-            .feedbackTarget("library.file.\(file.id)")
-            .help("Ouvrir \(file.path)")
-            .accessibilityHint("Ouvrir dans le studio")
-            Menu { FileActions(studio: studio, file: file) } label: {
-                Image(systemName: "ellipsis.circle").font(.system(size: 15))
-                    .frame(width: 30, height: 32)
+            .help(showExamples ? "Masquer les exemples" : "Partir d’un exemple")
+            .accessibilityLabel(showExamples ? "Masquer les exemples" : "Partir d’un exemple")
+            .feedbackTarget("library.examples")
+            Spacer(minLength: 0)
+            if !studio.library.files.isEmpty {
+                SearchField(text: $query, placeholder: "Filtrer le tableau", findShortcut: true)
+                    .frame(maxWidth: 230)
+                    .onSubmit { if let match = entries.first { studio.open(match) } }
+                    .feedbackTarget("library.search")
             }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .padding(.trailing, 12)
-            .accessibilityLabel("Actions pour \(file.title)")
         }
-        .background(Palette.panel, in: RoundedRectangle(cornerRadius: 12))
-        .contextMenu { FileActions(studio: studio, file: file) }
+        .padding(.horizontal, 10).frame(height: 46)
     }
 }
 
-/// Drawn at the available width so the visual remains sharp in a split window.
-private struct BranchIllustration: View {
+private struct BoardColumnView: View {
+    let studio: Studio
+    let column: BoardColumn
+    let entries: [BoardEntry]
+
     var body: some View {
-        Canvas { context, size in
-            let scale = min(size.width / 340, size.height / 174)
-            context.scaleBy(x: scale, y: scale)
-            var dots = Path()
-            for x in stride(from: CGFloat(8), through: 340, by: 16) {
-                for y in stride(from: CGFloat(6), through: 173, by: 16) {
-                    dots.addEllipse(in: CGRect(x: x, y: y, width: 1.7, height: 1.7))
-                }
+        VStack(spacing: 0) {
+            HStack(spacing: 9) {
+                Circle().fill(column.tint).frame(width: 7, height: 7).accessibilityHidden(true)
+                Text(column.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                Spacer(minLength: 0)
+                Text("\(entries.count)").font(.system(size: 12)).monospacedDigit().foregroundStyle(Palette.muted)
             }
-            context.fill(dots, with: .color(Palette.accent.opacity(0.19)))
-            let start = CGPoint(x: 43, y: 87), end = CGPoint(x: 297, y: 87)
-            let upper = CGPoint(x: 170, y: 40), lower = CGPoint(x: 170, y: 134)
-            for (mid, tint) in [(upper, Palette.sky), (lower, Palette.accent)] {
-                var wire = Path()
-                wire.move(to: start)
-                wire.addCurve(to: mid, control1: CGPoint(x: 102, y: 87), control2: CGPoint(x: 100, y: mid.y))
-                wire.addCurve(to: end, control1: CGPoint(x: 240, y: mid.y), control2: CGPoint(x: 238, y: 87))
-                context.stroke(wire, with: .color(tint.opacity(0.75)), lineWidth: 2.2)
-                for x: CGFloat in [102.375, 237.625] {
-                    let y = (start.y + mid.y) / 2
-                    context.fill(Path(ellipseIn: CGRect(x: x - 3, y: y - 3, width: 6, height: 6)), with: .color(tint))
+            .padding(.horizontal, 15).frame(height: 44)
+            .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+            Divider().overlay(Palette.line)
+            ScrollView {
+                LazyVStack(spacing: 10) {
+                    ForEach(entries) { BoardCard(studio: studio, entry: $0) }
+                    if entries.isEmpty {
+                        Text(column.emptyHint).font(.system(size: 12)).foregroundStyle(Palette.muted.opacity(0.8))
+                            .multilineTextAlignment(.center).padding(.top, 26).padding(.horizontal, 8)
+                            .frame(maxWidth: .infinity)
+                    }
                 }
-            }
-            for (point, color, symbol) in [(start, Palette.accent, "text.alignleft"), (upper, Palette.sky, "sparkles"),
-                                           (lower, Palette.accent, "sparkles"), (end, Palette.mint, "checkmark")] {
-                let box = CGRect(x: point.x - 28, y: point.y - 27, width: 56, height: 54)
-                let path = RoundedRectangle(cornerRadius: 16, style: .continuous).path(in: box)
-                context.drawLayer { layer in
-                    layer.addFilter(.shadow(color: color.opacity(0.18), radius: 11))
-                    layer.fill(path, with: .color(Palette.sidebar))
-                }
-                context.fill(path, with: .linearGradient(Gradient(colors: [color.opacity(0.15), .clear]),
-                                                          startPoint: box.origin, endPoint: CGPoint(x: box.maxX, y: box.maxY)))
-                context.stroke(path, with: .color(color.opacity(0.63)), lineWidth: 1.4)
-                context.draw(Text(Image(systemName: symbol)).font(.system(size: 22, weight: .semibold)).foregroundColor(color),
-                             at: point)
+                .padding(11)
             }
         }
+        .accessibilityElement(children: .contain).accessibilityLabel(column.title)
+    }
+}
+
+private struct BoardCard: View {
+    let studio: Studio
+    let entry: BoardEntry
+    @State private var hovered = false
+
+    private var file: WorkflowFile? {
+        if case let .file(file) = entry.subject { return file }
+        return nil
+    }
+
+    var body: some View {
+        Button { studio.open(entry) } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack(alignment: .top, spacing: 10) {
+                        HarnessLogo(harness: entry.harnesses.first ?? .fake, size: 18).padding(.top, 1)
+                        Text(entry.title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Palette.ink)
+                            .lineLimit(2).multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.trailing, file == nil ? 0 : 14)
+                    }
+                    Label { Text(entry.context).lineLimit(1).truncationMode(.middle) } icon: {
+                        Image(systemName: entry.contextIcon).font(.system(size: 10.5)).frame(width: 18)
+                    }
+                    .font(.system(size: 12))
+                    if entry.harnesses.count > 1 || (entry.agents ?? 0) > 0 {
+                        HStack(spacing: 8) {
+                            Image(systemName: "person.2").font(.system(size: 10.5)).frame(width: 18)
+                            if let agents = entry.agents, agents > 0 {
+                                Text("\(agents) agent\(agents > 1 ? "s" : "")").foregroundStyle(Palette.ink)
+                            }
+                            if entry.harnesses.count > 1 { HarnessStack(harnesses: entry.harnesses, size: 21) }
+                            if entry.modified { Text("Modifié").foregroundStyle(Palette.amber) }
+                        }
+                        .font(.system(size: 12)).frame(minHeight: 21)
+                    }
+                    if let note = entry.note {
+                        Text(note).font(.system(size: 11.5)).lineLimit(3).multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .foregroundStyle(Palette.muted)
+                .padding(.horizontal, 13).padding(.top, 13).padding(.bottom, 12)
+                Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+                HStack(spacing: 7) {
+                    if entry.busy { WorkSpinner() }
+                    Text(entry.status).foregroundStyle(entry.column.tint).lineLimit(1)
+                    Spacer(minLength: 4)
+                    if let date = entry.date, entry.action != .launch {
+                        Group {
+                            if entry.busy { ElapsedTime(since: date) }
+                            else {
+                                TimelineView(.periodic(from: .now, by: 30)) { Text(relativeAge(date, now: $0.date)).monospacedDigit().fixedSize() }
+                            }
+                        }
+                        .foregroundStyle(Palette.muted)
+                        .help(date.formatted(date: .abbreviated, time: .shortened))
+                    }
+                }
+                .font(.system(size: 12))
+                .padding(.leading, 13).padding(.trailing, entry.action == .launch ? 88 : 13).frame(height: 38)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .studioCard(tone: entry.column == .attention ? Palette.rose : nil, hovered: hovered)
+        }
+        .buttonStyle(.plain)
+        .feedbackTarget(file.map { "library.file.\($0.id)" } ?? "library.\(entry.id)")
+        .help(file.map { "Ouvrir \($0.path)" } ?? "Reprendre la conversation")
+        .accessibilityLabel("\(entry.title), \(entry.status)")
+        .overlay(alignment: .topTrailing) {
+            if let file {
+                Menu { FileActions(studio: studio, file: file) } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 12, weight: .medium)).frame(width: 24, height: 24)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(Palette.ink)
+                .padding(7).opacity(hovered ? 1 : 0.35)
+                .accessibilityLabel("Actions pour \(file.title)")
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if entry.action == .launch {
+                Button { studio.perform(.launch, on: entry) } label: {
+                    Label("Lancer", systemImage: "play.fill").font(.system(size: 11.5, weight: .semibold))
+                        .padding(.horizontal, 9).frame(height: 25)
+                        .foregroundStyle(Palette.background)
+                        .background(hovered ? Palette.mint : Palette.primary, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .buttonStyle(.plain).padding(6.5)
+                .disabled(studio.running)
+                .help("Vérifier les paramètres, puis lancer")
+                .accessibilityLabel("Lancer \(entry.title)")
+                .feedbackTarget("library.launch.\(entry.id)")
+            }
+        }
+        .contextMenu {
+            if let file { FileActions(studio: studio, file: file) }
+            if entry.runID != nil {
+                Button("Voir la dernière exécution") { studio.perform(.inspect, on: entry) }
+            }
+        }
+        .onHover { hovered = $0 }
     }
 }

@@ -55,8 +55,12 @@ private extension FeedbackHost {
         }
     }
 
+    // macOS 26 no longer reports every SwiftUI button as focused through this
+    // selector. The visible outline is drawn by the focus state itself.
     func focused(_ id: String) -> Bool {
-        element(id)?.isAccessibilityFocused?() == true
+        if element(id)?.isAccessibilityFocused?() == true { return true }
+        guard let outline = try? control("focus.outline").frame, let target = try? control(id).frame else { return false }
+        return outline.insetBy(dx: -1, dy: -1).contains(target)
     }
 
     func textArea(_ id: String) -> NSTextView? { element(id) as? NSTextView }

@@ -90,7 +90,7 @@ func verifyInspector(runtime: RuntimeSettings, storage: URL, output: URL, size: 
         let prompt = "📑 Évaluer les parcours desktop et mobile."
         try await trace.record("simulation", expecting: "Codex apparaît sans fausse alerte en simulation", host: host) {
             try await host.click("graph.node." + first)
-            try await wait("l’agent Codex") { host.menu(containing: "Codex")?.title == "Codex" }
+            try await wait("l’agent Codex") { host.isEnabled("agent.harness.selected.codex") }
             guard host.menu(containing: "gpt-test")?.title == "gpt-test", !host.isEnabled("agent.apply") else {
                 throw StudioError("Le modèle littéral est absent ou signalé hors sélection.")
             }
@@ -238,7 +238,7 @@ func verifyInspector(runtime: RuntimeSettings, storage: URL, output: URL, size: 
             try await wait("la réinitialisation ciblée") { !studio.validatingAgentDrafts && studio.agentDrafts.count == 1 && studio.agentDrafts[first]?.prompt == prompt }
             return "L’annulation du code préserve la consigne. Rétablir cet agent laisse intact le premier brouillon."
         }
-        try await trace.record("appliquer", expecting: "Tout appliquer réanalyse les deux agents et laisse le fichier intact", host: host) {
+        try await trace.record("appliquer", expecting: "Tout appliquer réanalyse les deux agents et enregistre le fichier", host: host) {
             try await host.click("agent.section.javascript")
             let raw = #"{ label: "Correction mobile", dw: { executor: "codex" } }"#
             try await host.replaceAgentText(#"{ label: "Correction" }"#, by: raw)
@@ -247,9 +247,9 @@ func verifyInspector(runtime: RuntimeSettings, storage: URL, output: URL, size: 
             try await wait("l’application") { !studio.analyzing && studio.agentDrafts.isEmpty && studio.graphError == nil }
             guard let fresh = studio.graph?.flattened, fresh.count == 3, studio.nodeID == fresh[1].id,
                   studio.source.utf8.contains(label.utf8), studio.source.contains(prompt), studio.source.contains(raw),
-                  studio.source.contains("args.isolation"), try Data(contentsOf: file.url) == Data(source.utf8)
-            else { throw StudioError("L’application a perdu une modification, la sélection ou le contenu du fichier.") }
-            return "Les deux agents sont actualisés. Le deuxième reste sélectionné, le fichier reste inchangé."
+                  studio.source.contains("args.isolation"), !studio.dirty, try Data(contentsOf: file.url) == Data(studio.source.utf8)
+            else { throw StudioError("L’application a perdu une modification, la sélection ou l’enregistrement du fichier.") }
+            return "Les deux agents sont actualisés et enregistrés. Le deuxième reste sélectionné."
         }
         try await trace.record("voir-ligne", expecting: "Voir la ligne suit le décalage provoqué par un brouillon précédent", host: host) {
             guard let target = studio.graph?.flattened.last else { throw StudioError("Le graphe est absent.") }

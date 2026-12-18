@@ -16,6 +16,7 @@ struct Smoke {
             try checkArguments()
             try checkResultOutline()
             try checkAgentReport()
+            try checkEditedFiles()
             try checkResultExport()
             try checkRunState()
             try checkArchiveRecovery()
@@ -61,6 +62,32 @@ struct Smoke {
     private static func checkLaunchValidation() throws {
         let root = FileManager.default.temporaryDirectory
         let profiles = HarnessProfiles()
+        for (original, unit, amount) in [
+            ("", WorkflowTimeout.Unit.minutes, ""), ("60000", .minutes, "1"), ("15000", .seconds, "15"),
+            ("61000", .seconds, "61"), ("1234", .milliseconds, "1234"), ("2147483647", .milliseconds, "2147483647")
+        ] {
+            let timeout = WorkflowTimeout(milliseconds: original)
+            let actual = try timeout.milliseconds()
+            try check(actual == original && timeout.unit == unit && timeout.amount == amount,
+                      "Une durée enregistrée a été arrondie à la réouverture.")
+        }
+        for unit in WorkflowTimeout.Unit.allCases {
+            var timeout = WorkflowTimeout(milliseconds: "")
+            timeout.unit = unit
+            timeout.amount = " 2 "
+            let actual = try timeout.milliseconds()
+            try check(actual == String(2 * unit.factor), "L’unité du délai n’a pas été appliquée.")
+            for input in ["0", "-1", "1,5", String(Int.max), String(WorkflowTimeout.maximum / unit.factor + 1)] {
+                timeout.amount = input
+                do {
+                    _ = try timeout.milliseconds()
+                    throw StudioError("Un délai invalide a été accepté.")
+                } catch let problem as LaunchIssue {
+                    try check(problem.field == .timeoutMs && problem.message.contains(unit.name),
+                              "La correction indiquée ne correspond pas à l’unité choisie.")
+                }
+            }
+        }
         let cases: [(WritableKeyPath<LaunchOptions, String>, String, LaunchIssue.Field)] = [
             (\.directory, root.appendingPathComponent(UUID().uuidString).path, .directory),
             (\.args, "{", .args), (\.args, #"{"nom":"un",}"#, .args), (\.args, "[1, \n ]", .args),
@@ -173,12 +200,47 @@ struct Smoke {
                   && Set(rows.map(\.text)).isSuperset(of: ["Aucune valeur", "Texte vide", "Liste vide", "1"]),
                   "Les niveaux, valeurs vides ou libellés du résultat ne sont pas lisibles.")
         let deep = String(repeating: "[", count: 8) + "0" + String(repeating: "]", count: 8)
-        let wide = JSONValue.array(Array(repeating: JSONValue.number(1), count: 100))
+        let wide = JSONValue.array(Array(repeating: JSONValue.number(1), count: ResultPreview.rowLimit + 1))
         try check(ResultOutline(value: deep, structured: true) == nil && ResultOutline(value: wide.formatted, structured: true) == nil,
                   "Un résultat volumineux ne doit pas produire une arborescence partielle.")
+        let ordered = ##"{"synthese":"# À lire\n\nEn premier.","details":[1.50,{"z":null,"a":"é\u0021"}],"vide":{}}"##
+        guard let tree = OrderedJSON(Data(ordered.utf8)) else { throw StudioError("Le résultat ordonné est illisible.") }
+        let reading = ResultOutline(value: tree.formatted, structured: true)?.rows ?? []
+        try check(reading.first?.key == "synthese" && reading.first?.report != nil
+                  && reading.contains(where: { $0.text == "1.50" }) && reading.contains(where: { $0.key == "a" && $0.text == "é!" })
+                  && (try JSONDecoder().decode(JSONValue.self, from: Data(tree.formatted.utf8)))
+                      == (try JSONDecoder().decode(JSONValue.self, from: Data(ordered.utf8))),
+                  "L’ordre des champs ou une valeur du résultat a changé.")
+        for broken in ["{", "[1,]", "{\"a\"}", "\"\\", "[1] 2", String(repeating: "[", count: 5_000)] {
+            try check(OrderedJSON(Data(broken.utf8)) == nil, "Un JSON invalide a été accepté.")
+        }
         let legacy = #"{"runID":"id","executionID":"e","status":"completed","result":"{}","warnings":[],"permissions":[],"input":0,"output":0}"#
         let receipt = try JSONDecoder().decode(RunReceipt.self, from: Data(legacy.utf8))
         try check(receipt.structuredResult == nil && receipt.result == "{}", "Un ancien bilan n’est plus lisible.")
+    }
+
+    private static func checkEditedFiles() throws {
+        func event(_ json: String) throws -> RunEvent {
+            try JSONDecoder().decode(RunEvent.self, from: Data(#"{"version":1,"runId":"r","executionId":"e","seq":1,"ts":1,"call":{"callId":"a0","path":"","index":0,"slot":"a0","label":"Corriger","executor":"opencode","model":"openrouter/mistralai/mistral-5-flash"},\#(json)}"#.utf8))
+        }
+        func activity(_ json: String) throws -> RunEvent { try event(#""type":"agent.activity","attempt":1,"activity":{\#(json)}"#) }
+        guard let call = try event(#""type":"agent.start""#).call else { throw StudioError("Appel illisible.") }
+        var agent = LiveAgent(call: call)
+        agent.consume(try activity(#""kind":"tool-call","id":"1","tool":"edit","input":{"filePath":"/p/a.js"}"#))
+        try check(agent.editedFiles.isEmpty, "Une édition en attente ne doit pas passer pour faite.")
+        agent.consume(try activity(#""kind":"tool-result","id":"1","tool":"edit","ok":true"#))
+        agent.consume(try activity(#""kind":"tool-call","id":"2","tool":"Write","input":{"file_path":"/p/b.js"}"#))
+        agent.consume(try activity(#""kind":"tool-result","id":"2","tool":"Write","ok":false"#))
+        agent.consume(try activity(#""kind":"tool-call","id":"3","tool":"edit","input":[{"path":"c.js"},{"path":"/p/a.js"}]"#))
+        agent.consume(try activity(#""kind":"tool-result","id":"3","tool":"edit","ok":true"#))
+        agent.consume(try activity(#""kind":"tool-call","id":"4","tool":"apply_patch","input":{"patchText":"*** Begin Patch\n*** Add File: d.js\n+x\n*** End Patch"}"#))
+        agent.consume(try activity(#""kind":"tool-result","id":"4","tool":"apply_patch","ok":true"#))
+        agent.consume(try activity(#""kind":"tool-call","id":"5","tool":"read","input":{"filePath":"/p/e.js"}"#))
+        agent.consume(try activity(#""kind":"tool-result","id":"5","tool":"read","ok":true"#))
+        try check(agent.editedFiles == ["/p/a.js", "c.js", "d.js"], "Fichiers modifiés inattendus : \(agent.editedFiles).")
+        try check(agent.shortModel == "mistral-5-flash" && !agent.isolated, "Modèle ou isolation mal lus.")
+        agent.consume(try event(#""type":"agent.end","status":"ok","attempts":1,"durationMs":1,"usage":{"input":1,"output":1},"worktree":{"path":"/tmp/wt","kept":true}"#))
+        try check(agent.isolated && agent.worktree == "/tmp/wt", "La copie isolée à relire est perdue.")
     }
 
     private static func checkAgentReport() throws {
@@ -193,8 +255,26 @@ struct Smoke {
                   && report.blocks.contains(where: \.quote)
                   && String(last.contents.characters).contains("dw check exemple.js"),
                   "Liste imbriquée, citation ou commande manquante dans le rapport.")
-        for raw in ["Texte sans structure", "# Test\n\n[voir](page.html)", "# Test\n\n![capture](image.png)",
-                    "# Test\n\n<table>erreur</table>", "# Test\n\n| état |\n| --- |\n| ok |",
+        guard case .report(let rich) = ResultPreview("# Test\n\n[voir](page.html)\n\n| état | note |\n| --- | --- |\n| ok | `a` |\n| ko | b |\n\nFin.", structured: false) else {
+            throw StudioError("Un rapport avec un tableau et un lien doit être mis en forme.")
+        }
+        let table = rich.blocks.compactMap { block -> [[String]]? in
+            guard case .table(let rows) = block.style else { return nil }
+            return rows.map { $0.map { String($0.characters) } }
+        }
+        try check(table == [[["état", "note"], ["ok", "a"], ["ko", "b"]]]
+                  && rich.blocks.contains { String($0.contents.characters) == "voir (page.html)" }
+                  && rich.blocks.last.map { String($0.contents.characters) } == "Fin.",
+                  "Le tableau ou la destination du lien est perdu.")
+        let patch = "diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1,2 +1,2 @@\n-const a = 1\n+const a = 2\n * fin"
+        for source in [patch, "~~~diff\n" + patch + "\n~~~"] {
+            guard case .report(let report) = ResultPreview(source, structured: false), let block = report.blocks.first, report.blocks.count == 1,
+                  case .diff = block.style, String(block.contents.characters) == patch else {
+                throw StudioError("Un diff doit garder ses lignes et ses signes.")
+            }
+        }
+        for raw in ["Texte sans structure", "# Test\n\n![capture](image.png)",
+                    "# Test\n\n<table>erreur</table>",
                     String(repeating: "- ligne\n", count: ResultPreview.rowLimit + 1),
                     "# Titre\n\n" + String(repeating: "é", count: ResultPreview.byteLimit / 2)] {
             try check(ResultPreview(raw, structured: false) == nil, "Le rapport doit afficher le texte intégral sans conversion.")
@@ -582,7 +662,9 @@ struct Smoke {
         let conversation = builder.selectedID
         builder.chooseModel(BuilderModel(harness: .codex, model: "catalogued-test"))
         builder.create(runtime: studio.runtime)
-        try check(builder.modelChoice.harness == .fake, "La nouvelle conversation a hérité d’un modèle payant.")
+        try check(builder.modelChoice == BuilderModel(harness: .codex, model: "catalogued-test"),
+                  "La nouvelle conversation n’a pas repris le dernier modèle utilisé.")
+        builder.chooseModel(BuilderModel())
         builder.select(conversation, runtime: studio.runtime)
         try check(builder.modelChoice.model == "catalogued-test", "La conversation a perdu son modèle.")
     }
@@ -653,7 +735,7 @@ struct Smoke {
         if (args[0] === 'builder') {
           const request = JSON.parse(readFileSync(args[args.indexOf('--request') + 1].slice(1), 'utf8'));
           if (request.messages.length === 1) {
-            console.log(JSON.stringify({version: 1, message: 'Deux choix', questions: [
+            console.log(JSON.stringify({version: 1, type: 'builder.result', message: 'Deux choix', questions: [
               {prompt: 'Quel périmètre ?', choices: ['Tout le projet', 'Un écran']},
               {prompt: 'Quel livrable ?', choices: ['Une checklist', 'Une synthèse']},
             ]}));
@@ -662,7 +744,7 @@ struct Smoke {
             if (!['Tout le projet', 'Une synthèse', 'Avec des exemples.'].every(choice => answer.includes(choice))) {
               throw new Error('Les deux choix et le complément libre doivent arriver ensemble.');
             }
-            console.log(JSON.stringify({version: 1, message: 'Proposition', script: \(JSONValue.literal(draft))}));
+            console.log(JSON.stringify({version: 1, type: 'builder.result', message: 'Proposition', script: \(JSONValue.literal(draft))}));
           }
         } else {
           const result = spawnSync(process.execPath, [\(JSONValue.literal(cli.path)), ...args], {stdio: 'inherit'});

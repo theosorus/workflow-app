@@ -8,7 +8,7 @@ struct BuilderNotices: View {
     var body: some View {
         if let warnings = message.permissionWarnings, !warnings.isEmpty {
             let title = warnings.count == 1 ? "1 limite de permissions" : "\(warnings.count) limites de permissions"
-            Details(title: title, symbol: "exclamationmark.triangle.fill", tint: Palette.amber,
+            Details(title: title, symbol: "lock", tint: Palette.muted,
                     entries: warnings, target: "builder.permissions.\(message.id)")
         }
         if let diagnostics = message.diagnostics, !diagnostics.isEmpty {

@@ -15,23 +15,28 @@ L’app cherche `workflow-runtime/dist/cli.js` dans le projet, puis `dw` dans le
 
 ## Connecter un fournisseur
 
-Ouvre **Connexions** (⌘,) pour enregistrer une clé, un endpoint ou un fournisseur de Claude Code, Codex ou OpenCode. Tu peux aussi utiliser la connexion déjà établie dans le harnais. Les clés et les secrets MCP sont stockés dans le Trousseau. Cet écran sert aussi à ajouter les skills et serveurs MCP réutilisables par les workflows. [Contrat et particularités des harnais](../workflow-runtime/docs/harness-profiles.md)
+L’app utilise par défaut les sessions déjà ouvertes dans `claude`, `codex` et `opencode`. Ouvre **Connexions** (⌘,) pour enregistrer une clé, un endpoint ou un fournisseur de Claude Code, Codex ou OpenCode. Tu peux aussi utiliser la connexion déjà établie dans le harnais. Les clés et les secrets MCP sont stockés dans le Trousseau. Cet écran sert aussi à ajouter les skills et serveurs MCP réutilisables par les workflows. [Contrat et particularités des harnais](../workflow-runtime/docs/harness-profiles.md)
 
-## Configurer et lancer un workflow
+## Créer un workflow
 
-1. Ouvre un script puis clique sur **Exécution → Harnais et modèles**. Choisis la connexion et coche les modèles à autoriser dans ce workflow. Sélectionne le modèle par défaut de chaque harnais et le harnais à utiliser au lancement.
-2. Dans **Permissions**, fixe les règles d’accès et sélectionne les skills et serveurs MCP. Les écarts propres à un harnais apparaissent dans **Activité**.
-3. Dans l’onglet **Exécution** des réglages, renseigne les arguments JSON, le dossier, le budget, la concurrence et le délai. Le budget de sortie bloque les tentatives suivantes au seuil. Les agents déjà lancés peuvent dépasser ce seuil.
-4. Clique sur **Simuler** ou **Lancer**. En simulation, les agents produisent des réponses factices même si le script spécifie un harnais réel. L’activité affiche le harnais demandé. L’historique permet de consulter les résultats et de reprendre un run avec son mode d’origine.
+1. Clique sur **+ Workflow** (⌘N) et décris ce que tes agents doivent faire. Nomme un harnais pour l’imposer à un rôle ou à tout le workflow, par exemple « Codex code, Claude Code relit ». Les logos sous le message montrent les harnais reconnus et en ajoutent un d’un clic.
+2. Le bouton de gauche choisit qui écrit le script. Une nouvelle conversation reprend le dernier choix. **Cadrage** règle la taille, les clarifications et les contraintes.
+3. Examine la proposition dans le graphe ou le JavaScript, demande des changements, puis clique sur **Créer le workflow**.
 
-Les choix d’exécution sont mémorisés par fichier dans la bibliothèque locale. Les réglages d’un workflow déjà enregistré sont migrés vers ce mode au premier chargement.
+**Modifier avec le Builder** repart du script ouvert. **Appliquer au script** ajoute alors la proposition aux modifications en cours et **Enregistrer** écrit le fichier.
 
-## Créer ou éditer un workflow
+## Lire et ajuster le graphe
 
-- **Builder** ouvre une conversation. **Itérer** repart du script sélectionné et reprend sa conversation si elle correspond encore à sa version. Clique sur le modèle affiché pour choisir un harnais, une connexion et un modèle dans son catalogue. Le Builder indique le modèle utilisé sur chaque réponse. Son choix est mémorisé dans la conversation.
-- **Cadrage de la demande** permet de choisir la taille et les contraintes. Examine la proposition dans le graphe ou le JavaScript coloré. **Appliquer** ajoute le brouillon aux modifications du script ouvert. **Enregistrer** écrit ces modifications dans le fichier. **Nouveau fichier…** permet de sauvegarder la proposition séparément.
-- Dans la bibliothèque, le graphe affiche les phases, branches et boucles repérables dans le code. **Adapter** cadre le graphe dans la largeur disponible. L’inspecteur modifie les options littérales. **Voir la ligne** ouvre le script coloré à l’emplacement de l’agent. Les expressions calculées restent éditables dans le code.
-- **⌘N** ouvre une nouvelle conversation. **⌘⇧N** crée un script à la main. **⌘O** ajoute un workflow à la bibliothèque. Le menu contextuel retire une référence de la bibliothèque et laisse le fichier sur disque.
+Chaque carte porte le logo de son harnais, son accès et sa ligne dans le script. Un clic ouvre l’inspecteur, où le harnais se change avec les quatre tuiles. Un clic droit sur la carte fait la même chose immédiatement. Les expressions calculées restent éditables dans le code. Toute modification passe par le script.
+
+## Lancer et suivre
+
+1. **Lancer** (⌘R) ouvre la feuille avec les harnais du script, le dossier de travail, les paramètres et les limites. Si le script nomme des harnais alors que le workflow est en simulation, **Passer en réel** les autorise. **Simuler** teste le parcours sans fournisseur.
+2. Sans modèle coché, chaque harnais utilise le modèle de sa propre configuration. L’onglet **Modèles** permet de restreindre le choix.
+3. Pendant l’exécution, **Activité** range les agents en colonnes et **Graphe** affiche leur état sur les cartes. Un clic sur un agent montre son déroulé en direct. Une notification signale la fin si l’app est en arrière-plan.
+4. Si un agent échoue, le bilan donne la cause et propose de se reconnecter, de le relancer ou de le confier à un autre harnais. Les réponses encore valides sont réutilisées.
+
+L’accueil range les workflows selon leur dernier état. Les choix de lancement sont mémorisés par fichier. **⌘⇧N** crée un script à la main, **⌘O** en ajoute un et **⌘K** recherche partout. Retirer un workflow du tableau laisse son fichier sur disque.
 
 Les connexions, la bibliothèque, les conversations et les journaux sont dans `~/Library/Application Support/Dynamic Workflow`. Les journaux peuvent contenir les entrées et résultats des agents.
 
@@ -42,6 +47,6 @@ Les connexions, la bibliothèque, les conversations et les journaux sont dans `~
 ./.agents/skills/workflow-app-visual/scripts/feedback.sh
 ```
 
-Le test d’intégration couvre notamment la découverte des modèles, la politique par workflow, le dialogue, la simulation et la reprise. Le test visuel exécute les actions de l’interface SwiftUI dans une fenêtre hors écran avec des données simulées et produit un rapport JSON et des PNG.
+Le test d’intégration couvre notamment la découverte des modèles, la politique par workflow, le dialogue, la simulation et la reprise. Le test visuel exécute les actions de l’interface SwiftUI dans une fenêtre hors écran avec des données simulées et produit un rapport JSON et des PNG. La suite facultative `real` rejoue le parcours complet avec les vrais harnais de la machine et consomme des crédits.
 
 [Audit UX](docs/ux-audit.md) · [Vision de l’interface](docs/vision-ui.md) · [Décisions](docs/decisions.md) · [Questions ouvertes](docs/open-questions.md)

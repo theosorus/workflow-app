@@ -45,3 +45,34 @@ Les décisions transverses (runtime, format, harnais) sont dans le repo `workflo
 ## A11. Lancement d’une proposition et réponses au Builder
 
 2026-12-16. Le Builder affecte son harnais aux agents dont le script laisse le choix ouvert. À l’enregistrement, il initialise la connexion et le modèle d’exécution quand le workflow n’en a pas encore choisi pour ce harnais. La feuille de lancement affiche ce choix et propose une simulation ponctuelle qui conserve les réglages du workflow. Les clarifications présentent des choix cliquables et acceptent aussi une réponse libre.
+
+## A12. Tableau, panneau encadré et couleurs d’état
+
+2026-12-17. L’interface s’inspire d’Orchestrator, à la demande de l’utilisateur. L’accueil est un tableau avec une carte par workflow, rangée selon son dernier état (en cours, à toi de jouer, prêt à lancer, terminé). Une exécution en cours affiche le même tableau pour ses agents. Les surfaces sont neutres, l’action principale est blanche et une seule couleur désigne un état. Le rouge est réservé à ce qui attend l’utilisateur.
+
+## A13. Les harnais se reconnaissent à leur vrai logo
+
+2026-12-17. Les cartes d’agents, le graphe, l’inspecteur, l’historique et le lancement utilisent les logos de Claude Code, Codex et OpenCode. Leurs tracés viennent de `@lobehub/icons-static-svg` 1.107.0 (licence MIT) et sont embarqués dans `HarnessLogo.swift`, sans dépendance. La teinte du harnais reste discrète pour laisser la couleur aux états.
+
+## A14. Un harnais demandé suffit pour lancer
+
+2026-12-17. Cette décision affine A9, A10 et A11.
+
+- Nommer un harnais dans la demande, ou le choisir sur une carte, l’autorise dans le workflow. Le lancement reste un clic explicite.
+- Sans modèle coché, un harnais utilise le modèle réglé dans sa propre configuration. Cocher des modèles restreint le choix. Une connexion avec un endpoint personnalisé demande toujours un modèle, car elle n’a pas de défaut.
+- Une nouvelle conversation reprend le dernier modèle utilisé avec le Builder.
+- Le dossier de travail proposé est celui que la demande mentionne, sinon le dernier projet utilisé.
+
+Raison : « que des harnais Codex » produisait un workflow resté en simulation, sans modèle coché, qui échouait au lancement.
+
+## A15. Suivi sur le graphe et relance ciblée
+
+2026-12-17. Les événements de `dw` désignent le nœud du graphe dont vient chaque appel. Le graphe affiche donc l’avancement sur les cartes du script, tant que le script ouvert est celui qui a été lancé. Un agent en échec peut être relancé tel quel ou confié à un autre harnais. Ce choix modifie le script, puis passe par la reprise de `dw`. La case « Garder les réponses des agents en lecture seule » correspond à `--trust-read-only`. Elle est cochée quand la reprise part d’un agent en échec, et décochée depuis l’historique.
+
+## A16. Lire les résultats comme des documents
+
+2026-12-17. Les réponses des agents sont mises en forme (titres, listes, tableaux, code) dans le bilan comme dans les champs d’un résultat structuré. Les champs suivent l’ordre du script. La destination d’un lien est toujours affichée. Les limites de permissions restent visibles après le résultat et dans le détail de chaque agent. Un diff garde ses lignes et ses signes, en couleur.
+
+« Appliquer » dans l’inspecteur d’un agent reporte ses modifications dans le script et enregistre le fichier dans le même geste (commit 7fc43a4). « Enregistrer » ne reste proposé que pour une modification faite ailleurs, par exemple dans l’éditeur JavaScript.
+
+Les fichiers modifiés précèdent le résultat, avec un accès au Finder. L’app ne liste que les éditions confirmées par l’outil de l’agent. Une commande shell peut modifier d’autres fichiers : la liste ne remplace pas `git diff`. Les copies isolées (`worktree`) qui contiennent des changements sont listées à part, car leur contenu n’est pas dans le dossier de travail.

@@ -29,7 +29,6 @@ struct BuilderView: View {
                 HStack(spacing: 0) {
                     conversation(compact: true)
                         .frame(width: width)
-                        .background(Palette.sidebar)
                     Divider().overlay(Palette.line)
                     BuilderPreview(studio: studio, compact: viewport.size.width - width < 400) {
                         chooseModel = true
@@ -38,7 +37,6 @@ struct BuilderView: View {
                 }
             }
         }
-        .background(Palette.background)
         .onChange(of: builder.selectedID) {
             chooseModel = false
             showBrief = false
@@ -54,15 +52,17 @@ struct BuilderView: View {
                 if builder.conversations.count > 1 {
                     conversationBar
                 }
-                Spacer(minLength: 16).frame(maxHeight: 86)
-                BuilderMark()
-                Text("Quel workflow veux-tu créer ?")
-                    .font(.system(size: compact ? 26 : 30, weight: .semibold))
-                    .tracking(-0.7)
+                Spacer(minLength: 16).frame(maxHeight: 92)
+                HStack(spacing: 14) {
+                    ForEach(HarnessProfiles.supported) { HarnessLogo(harness: $0, size: 30) }
+                }
+                Text("Que doivent faire tes agents ?")
+                    .font(.system(size: compact ? 24 : 27, weight: .semibold))
+                    .tracking(-0.5)
                     .multilineTextAlignment(.center)
                     .padding(.top, compact ? 12 : 18)
                     .accessibilityAddTraits(.isHeader)
-                Text("Prépare le script ici. Tu choisiras le dossier du projet au lancement.")
+                Text("Nomme un harnais pour l’imposer : « Codex code, Claude Code relit ». Tu choisiras le dossier au lancement.")
                     .font(.system(size: 13))
                     .foregroundStyle(Palette.muted)
                     .multilineTextAlignment(.center)
@@ -100,30 +100,23 @@ struct BuilderView: View {
             }
             composing = true
         } label: {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 8) {
-                    Image(systemName: starter.symbol)
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(starter.tint)
-                    if compact { Text(starter.title).foregroundStyle(Palette.ink) }
-                    Spacer(minLength: 0)
-                    Image(systemName: "arrow.up.left").font(.system(size: 11, weight: .semibold))
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: starter.symbol).font(.system(size: 14)).foregroundStyle(Palette.muted).frame(width: 18, height: 18)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(starter.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.ink)
+                    if !compact {
+                        Text(starter.detail).font(.system(size: 12)).foregroundStyle(Palette.muted)
+                            .lineLimit(2, reservesSpace: true).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-                if !compact {
-                    Text(starter.title).foregroundStyle(Palette.ink)
-                    Text(starter.detail)
-                        .font(.system(size: 12))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(minHeight: 30, alignment: .topLeading)
-                }
+                Spacer(minLength: 0)
             }
-            .font(.system(size: 13, weight: .semibold))
             .multilineTextAlignment(.leading)
-            .padding(compact ? 11 : 14)
+            .padding(compact ? 10 : 13)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .studioCard(radius: 10)
         }
-        .buttonStyle(StudioPlainButton())
-        .background(Palette.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .buttonStyle(.plain)
         .feedbackTarget("builder.starter.\(starter.id)")
         .help(starter.prompt)
         .accessibilityLabel(starter.title)
@@ -146,11 +139,7 @@ struct BuilderView: View {
                             messageView(message).id(message.id)
                         }
                         if builder.busy {
-                            HStack(spacing: 9) {
-                                ProgressView().controlSize(.small)
-                                Text("Le Builder prépare sa réponse…")
-                                    .font(.system(size: 13)).foregroundStyle(Palette.muted)
-                            }
+                            BuilderWork(builder: builder)
                         } else if builder.error != nil || builder.canRetry {
                             recovery
                         }
@@ -280,13 +269,13 @@ struct BuilderView: View {
                 .font(.system(size: 13)).lineSpacing(2)
                 .textSelection(.enabled)
                 .padding(.horizontal, 13).padding(.vertical, 10)
-                .background(Palette.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 12))
+                .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 12))
                 .padding(.leading, 24)
                 .frame(maxWidth: .infinity, alignment: .trailing)
         } else {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 6) {
-                    Image(systemName: "sparkles").foregroundStyle(Palette.sky)
+                    HarnessLogo(harness: message.author?.harness ?? .fake, size: 16)
                     Text("Builder").font(.system(size: 13, weight: .semibold))
                     if let author = message.author {
                         Text(author.title).font(.system(size: 11))
@@ -416,9 +405,13 @@ struct BuilderView: View {
             }
             .frame(height: welcome ? 74 : 53)
             .padding(.horizontal, 3).padding(.top, 5)
+            .onChange(of: builder.input, initial: true) { studio.prepareBuilderCatalogs() }
             HStack(spacing: 6) {
                 modelButton
                 briefButton(compact: compact)
+                folderButton
+                Divider().overlay(Palette.line).frame(height: 16).padding(.horizontal, 2)
+                HarnessRequest(text: $builder.input).disabled(builder.busy)
                 Spacer(minLength: 0)
                 if builder.busy {
                     Button { builder.stop() } label: { Label("Arrêter", systemImage: "stop.fill") }
@@ -428,8 +421,8 @@ struct BuilderView: View {
                     Button { studio.sendToBuilder() } label: {
                         HStack(spacing: 6) {
                             if compact { Image(systemName: "arrow.up") }
-                            Text(welcome && builder.modelChoice.harness == .fake ? "Essayer le Builder" :
-                                 builder.selectedAnswers.isEmpty ? "Envoyer" : "Envoyer mes choix")
+                            if !compact || !builder.selectedAnswers.isEmpty { Text(welcome && builder.modelChoice.harness == .fake ? "Essayer le Builder" :
+                                 builder.selectedAnswers.isEmpty ? "Envoyer" : "Envoyer mes choix") }
                             if !compact {
                                 Text("⌘↩").font(.system(size: 11, weight: .medium)).accessibilityHidden(true)
                             }
@@ -439,17 +432,59 @@ struct BuilderView: View {
                     .buttonStyle(StudioButton(prominent: true))
                     .feedbackTarget("builder.send")
                     .keyboardShortcut(.return, modifiers: [.command])
-                    .help("Envoyer  ⌘↩")
+                    .help("Envoyer  ⌘↩").accessibilityLabel(builder.selectedAnswers.isEmpty ? "Envoyer" : "Envoyer mes choix")
                     .disabled(!builder.canSend)
                 }
             }
         }
         .padding(welcome ? 12 : 8)
         .background(shape.fill(Palette.panel))
-        .overlay { shape.strokeBorder(composing ? Palette.accent.opacity(0.8) : Palette.line).allowsHitTesting(false) }
+        .overlay { shape.strokeBorder(Color.white.opacity(composing ? 0.3 : 0.12)).allowsHitTesting(false) }
         .task(id: builder.selectedID) {
             if builder.conversation.messages.isEmpty { composing = true }
         }
+    }
+
+    private var folderButton: some View {
+        let path = builder.conversation.directory
+        let name = path.map { URL(fileURLWithPath: $0).lastPathComponent }
+        return Menu {
+            Button("Choisir un dossier…") { chooseFolder() }
+            let recent = studio.recentProjects.filter { $0 != path }.prefix(6)
+            if !recent.isEmpty {
+                Divider()
+                ForEach(Array(recent), id: \.self) { folder in
+                    Button(URL(fileURLWithPath: folder).lastPathComponent) { builder.setDirectory(folder) }
+                }
+            }
+            if path != nil {
+                Divider()
+                Button("Ne plus utiliser de dossier") { builder.setDirectory(nil) }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: path == nil ? "folder.badge.plus" : "folder")
+                if let name { Text(name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 130) }
+            }
+            .font(.system(size: 12, weight: .medium))
+        }
+        .menuStyle(.borderlessButton).fixedSize()
+        .disabled(builder.busy)
+        .help(path.map { "Dossier de travail : \($0)\nLe Builder le lit en lecture seule." } ?? "Choisir le dossier du projet sur lequel travailler")
+        .accessibilityLabel(path.map { "Dossier de travail : \($0)" } ?? "Choisir un dossier de travail")
+        .feedbackTarget("builder.folder")
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Dossier de travail du Builder"
+        panel.prompt = "Choisir"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        if let path = builder.conversation.directory { panel.directoryURL = URL(fileURLWithPath: path) }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        builder.setDirectory(url.path)
     }
 
     private var placeholder: String {
@@ -466,12 +501,15 @@ struct BuilderView: View {
             HStack(spacing: 6) {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 6) {
-                        Image(systemName: choice.harness == .fake ? "flask" : "cpu")
-                            .foregroundStyle(Palette.sky)
+                        HarnessLogo(harness: choice.harness, size: 19)
                         Text(choice.title)
                     }
                     .fixedSize()
-                    Text(choice.title).fixedSize()
+                    HStack(spacing: 6) {
+                        HarnessLogo(harness: choice.harness, size: 17)
+                        Text(choice.model ?? choice.harness.title)
+                    }
+                    .fixedSize()
                     VStack(alignment: .leading, spacing: 0) {
                         Text(choice.harness.title).font(.system(size: 11, weight: .semibold))
                         if let model = choice.model {
@@ -524,14 +562,15 @@ struct BuilderModeSummary: View {
     var body: some View {
         HStack(spacing: 6) {
             if model.harness == .fake {
-                Label("La démo locale crée un seul agent d’exemple, sans analyser ton projet.", systemImage: "flask")
+                Label("La simulation écrit un exemple sans appeler de modèle.", systemImage: "flask")
                 Button("Choisir un modèle", action: chooseModel)
                     .buttonStyle(.plain)
                     .foregroundStyle(Palette.accent)
                     .fontWeight(.semibold)
                     .feedbackTarget("builder.chooseModel")
             } else {
-                Label("À l’envoi, \(model.harness.title) crée le script et devient le choix par défaut des nouveaux agents.", systemImage: "cpu")
+                HarnessLogo(harness: model.harness, size: 13)
+                Text("\(model.harness.title) écrit le script et prend les agents sans harnais précisé.")
             }
         }
         .font(.system(size: 12)).foregroundStyle(Palette.muted)
@@ -592,7 +631,7 @@ private struct BuilderPreview: View {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(simulated ? "Exemple simulé" : builder.conversation.hasProposal ? "Proposition" : "Script actuel")
-                        .font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                        .font(.system(size: 13, weight: .medium)).lineLimit(1)
                     if let node {
                         Text("\(node.title) · ligne \(node.line)")
                             .font(.system(size: 11)).foregroundStyle(Palette.muted).lineLimit(1)
@@ -603,13 +642,20 @@ private struct BuilderPreview: View {
                     }
                 }
                 Spacer(minLength: 0)
+                if let draft = builder.conversation.draft {
+                    let used = ScriptProfile(source: draft)
+                    if !used.harnesses.isEmpty { HarnessStack(harnesses: used.harnesses, size: 24) }
+                    if !compact, used.agents > 0 {
+                        Text("\(used.agents) agent\(used.agents > 1 ? "s" : "")").font(.system(size: 12)).foregroundStyle(Palette.muted)
+                    }
+                }
                 Picker("Vue de la proposition", selection: $preview) {
                     Text("Graphe").tag(true)
                     Text("Script").tag(false)
                 }
                 .pickerStyle(.segmented).labelsHidden().frame(width: 132)
             }
-            .padding(.horizontal, 15).frame(height: 50).background(Palette.sidebar)
+            .padding(.horizontal, 15).frame(height: 50)
             Divider().overlay(Palette.line)
             if !preview, let draft = builder.conversation.draft {
                 JavaScriptEditor(text: .constant(draft), readOnly: true, line: node?.line)
@@ -672,7 +718,6 @@ private struct BuilderPreview: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 14).padding(.top, 11)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Palette.sidebar)
         }
     }
 
@@ -696,12 +741,12 @@ private struct BuilderPreview: View {
                     .feedbackTarget("builder.apply")
                     .help("Appliquer au script d’origine avant de l’enregistrer")
             } else {
-                Button("Créer dans la bibliothèque") { studio.createBuilderWorkflow() }
+                Button("Créer le workflow") { studio.createBuilderWorkflow() }
                     .buttonStyle(StudioButton(prominent: true))
                     .feedbackTarget("builder.create")
             }
         }
-        .padding(12).background(Palette.sidebar)
+        .padding(12)
         .disabled(builder.graph == nil || builder.busy || builder.analyzing)
     }
 }
@@ -709,58 +754,83 @@ private struct BuilderPreview: View {
 private struct BuilderStarter: Identifiable {
     let id: String
     let symbol: String
-    let tint: Color
     let title: String
     var detail = ""
     var constraints: [BuilderConstraint] = []
     let prompt: String
 
     static let creation = [
-        Self(id: "review", symbol: "doc.text.magnifyingglass", tint: Palette.sky, title: "Auditer un projet",
+        Self(id: "review", symbol: "doc.text.magnifyingglass", title: "Auditer un projet",
              detail: "Repérer les fragilités et proposer des correctifs.", constraints: [.readOnly],
              prompt: "Analyse mon projet en lecture seule. Examine le code et les tests en parallèle, puis classe les problèmes par impact avec des pistes de correction."),
-        Self(id: "release", symbol: "shippingbox", tint: Palette.accent, title: "Préparer une livraison",
-             detail: "Vérifier les changements et rédiger une note de version.",
+        Self(id: "release", symbol: "shippingbox", title: "Préparer une livraison",
+             detail: "Vérifier les changements, puis rédiger la note.",
              prompt: "Prépare une livraison. Examine les changements, propose un plan de vérification et rédige une note de version destinée aux utilisateurs."),
-        Self(id: "notes", symbol: "list.bullet.rectangle", tint: Palette.mint, title: "Synthétiser des notes",
+        Self(id: "notes", symbol: "list.bullet.rectangle", title: "Synthétiser des notes",
              detail: "Extraire les décisions et les prochaines actions.",
              prompt: "À partir des notes fournies au lancement, résume les décisions, identifie les questions ouvertes et classe les prochaines actions par priorité.")
     ]
 
     static let revision = [
-        Self(id: "verify", symbol: "checkmark.circle", tint: Palette.mint, title: "Ajouter une vérification",
+        Self(id: "verify", symbol: "checkmark.circle", title: "Ajouter une vérification",
              prompt: "Ajoute une étape qui vérifie le résultat final et précise si une correction est nécessaire."),
-        Self(id: "inputs", symbol: "slider.horizontal.3", tint: Palette.sky, title: "Paramétrer les entrées",
+        Self(id: "inputs", symbol: "slider.horizontal.3", title: "Paramétrer les entrées",
              prompt: "Repère les données qui varient et rends-les configurables au lancement avec des valeurs par défaut."),
-        Self(id: "parallel", symbol: "arrow.triangle.branch", tint: Palette.accent, title: "Paralléliser les tâches",
+        Self(id: "parallel", symbol: "arrow.triangle.branch", title: "Paralléliser les tâches",
              prompt: "Repère les étapes indépendantes et exécute-les en parallèle en préservant les dépendances.")
     ]
 }
 
-private struct BuilderMark: View {
-    var body: some View {
-        HStack(spacing: 0) {
-            mark("doc.text", color: Palette.sky)
-            Capsule().fill(Palette.line).frame(width: 25, height: 1.5)
-            Image(systemName: "sparkles")
-                .font(.system(size: 23, weight: .medium))
-                .foregroundStyle(Palette.accent)
-                .frame(width: 52, height: 52)
-                .background(Palette.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 16))
-                .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Palette.accent.opacity(0.38)) }
-            Capsule().fill(Palette.line).frame(width: 25, height: 1.5)
-            mark("checkmark", color: Palette.mint)
-        }
-        .accessibilityHidden(true)
-    }
+/// Show which harnesses the request names, and add one in a click. The text
+/// stays the only source: what the user reads is what the Builder receives.
+private struct HarnessRequest: View {
+    @Binding var text: String
 
-    private func mark(_ symbol: String, color: Color) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(color)
-            .frame(width: 32, height: 32)
-            .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
-            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(color.opacity(0.28)) }
+    var body: some View {
+        let named = HarnessMention.all(in: text)
+        HStack(spacing: 2) {
+            ForEach(HarnessProfiles.supported) { harness in
+                let active = named.contains(harness)
+                Button {
+                    guard !active else { return }
+                    let current = text.trimmed
+                    text = current.isEmpty ? "Avec \(harness.title) : " : current + "\nUtilise \(harness.title) pour "
+                } label: {
+                    HarnessLogo(harness: harness, size: 16)
+                        .saturation(active ? 1 : 0.15).opacity(active ? 1 : 0.55)
+                        .frame(width: 30, height: 30)
+                        .background(active ? harness.tint.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(StudioPlainButton())
+                .help(active ? "\(harness.title) est demandé dans ton message" : "Demander \(harness.title) pour un rôle ou tout le workflow")
+                .accessibilityLabel(active ? "\(harness.title), demandé" : "Demander \(harness.title)")
+                .accessibilityAddTraits(active ? .isSelected : [])
+                .feedbackTarget("builder.request.\(harness.rawValue)")
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: named)
+    }
+}
+
+/// A real turn can take a minute or more. Say who works, on what, since when.
+private struct BuilderWork: View {
+    let builder: WorkflowBuilder
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 8) {
+                HarnessLogo(harness: builder.modelChoice.harness, size: 16)
+                Text("Builder").font(.system(size: 13, weight: .semibold))
+                Spacer(minLength: 0)
+                if let start = builder.requestStarted { ElapsedTime(since: start).font(.system(size: 12)).foregroundStyle(Palette.muted) }
+            }
+            HStack(spacing: 9) {
+                WorkSpinner()
+                Text(builder.progress ?? "Prépare sa réponse").font(.system(size: 13)).foregroundStyle(Palette.sky)
+                    .lineLimit(1).truncationMode(.middle)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -848,7 +918,7 @@ struct BuilderModelChooser: View {
                     harness = candidate
                 } label: {
                     HStack(spacing: 9) {
-                        Image(systemName: "cpu").foregroundStyle(Palette.sky).frame(width: 18)
+                        HarnessLogo(harness: candidate, size: 22)
                         Text(candidate.title).fontWeight(.medium).foregroundStyle(Palette.ink)
                         Spacer(minLength: 6)
                         let configured = !studio.profiles[candidate].providers.isEmpty
@@ -865,7 +935,7 @@ struct BuilderModelChooser: View {
             Divider().overlay(Palette.line).padding(.vertical, 4)
             Button { select(BuilderModel()) } label: {
                 HStack(spacing: 9) {
-                    Image(systemName: "flask").frame(width: 18)
+                    HarnessLogo(harness: .fake, size: 22)
                     Text("Simulation").fontWeight(.medium)
                     Spacer()
                     Text("Exemple sans compte").font(.system(size: 11))
@@ -885,6 +955,7 @@ struct BuilderModelChooser: View {
         HStack(spacing: 5) {
             StudioIconButton(icon: "chevron.left", label: "Changer de session ou revenir à la simulation") { harness = nil }
                 .feedbackTarget("builder.model.back")
+            HarnessLogo(harness: selected, size: 24)
             Text(selected.title).font(.system(size: 16, weight: .semibold))
             Spacer(minLength: 0)
             Button {
@@ -900,6 +971,20 @@ struct BuilderModelChooser: View {
             .feedbackTarget("builder.model.connections")
         }
         ConnectionPicker(profiles: studio.profiles, harness: selected, providerID: $providerID)
+        if providerID == nil {
+            let automatic = current.harness == selected && current.providerID == nil && current.model == nil
+            Button { select(BuilderModel(harness: selected)) } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: automatic ? "checkmark.circle.fill" : "circle").font(.system(size: 14))
+                    Text("Modèle réglé dans \(selected.title)").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.ink)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10).frame(height: 34)
+            }
+            .buttonStyle(StudioPlainButton(selected: automatic))
+            .accessibilityAddTraits(automatic ? .isSelected : [])
+            .feedbackTarget("builder.model.automatic")
+        }
         ModelList(studio: studio, harness: selected, providerID: providerID,
                   selected: current.harness == selected && current.providerID == providerID ? current.model.map { [$0] } ?? [] : [],
                   multiple: false) { model in

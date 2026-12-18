@@ -3,11 +3,13 @@ set -euo pipefail
 
 usage() {
     cat <<'HELP'
-feedback.sh [--suite all|accessibility|library|navigation|documents|builder|graph|inspector|script|arguments|execution|report|history|history-volume|runtime-errors|models|project] [--output DOSSIER] [--size LARGEURxHAUTEUR] [-- options SwiftPM]
+feedback.sh [--suite all|accessibility|library|harnesses|navigation|documents|builder|graph|inspector|script|arguments|execution|report|history|history-volume|runtime-errors|models|project|real] [--output DOSSIER] [--size LARGEURxHAUTEUR] [-- options SwiftPM]
 Rejoue les parcours de l’app dans une bibliothèque isolée. Écrit un rapport JSON et des PNG.
 Les tailles par défaut sont 940x570 et 1200x780 points.
 La suite facultative history-volume crée 87 journaux en simulation par taille. Elle est distincte de all.
 La suite facultative runtime-errors teste le moteur, les interruptions et la relance sans fournisseur.
+La suite facultative real crée, lance et relit un workflow avec les vrais harnais de ce Mac. Elle
+consomme des crédits et demande DW_REAL_REQUEST, DW_REAL_PROJECT et DW_REAL_BUILDER.
 La suite facultative project ouvre et simule une copie du workflow d’amélioration du projet voisin.
 HELP
 }

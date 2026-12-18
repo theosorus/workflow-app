@@ -51,6 +51,11 @@ final class ModelCatalog {
         return models.first { $0.id == id }
     }
 
+    func identifiers(for key: Key) -> [String]? {
+        guard case let .loaded(models) = entries[key], !models.isEmpty else { return nil }
+        return models.map(\.id)
+    }
+
     func load(_ key: Key, runtime: RuntimeClient, profiles: HarnessProfiles, reload: Bool = false) {
         guard key.harness != .fake, requests[key] == nil, reload || entries[key] == nil else { return }
         entries[key] = .loading

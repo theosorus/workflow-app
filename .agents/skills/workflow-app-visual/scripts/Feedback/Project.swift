@@ -83,10 +83,10 @@ func verifyProject(runtime: RuntimeSettings, storage: URL, output: URL, size: CG
         guard let run = studio.visibleRun, let id = run.id else { throw StudioError("Aucun identifiant d’audit.") }
         try await trace.record("replier", expecting: "La liste des revues se replie avec les deux résultats sans changer les données", host: host) {
             try await wait("les deux rapports détaillés") {
-                host.isEnabled("run.copy-result.fields") && host.isEnabled("run.copy-result.group.3")
+                host.isEnabled("run.copy-result.fields") && host.isEnabled("run.copy-result.group.4")
             }
-            try await host.click("run.copy-result.group.2")
-            try await wait("le repli de la liste") { host.rejectsMissingControl("run.copy-result.group.3") }
+            try await host.click("run.copy-result.group.3")
+            try await wait("le repli de la liste") { host.rejectsMissingControl("run.copy-result.group.4") }
             guard studio.visibleRun?.result == run.result else { throw StudioError("Le contenu a changé.") }
             return "Une seule ligne représente les deux revues."
         }

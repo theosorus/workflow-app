@@ -10,6 +10,7 @@ struct Capture {
     enum Screen: String, CaseIterable {
         case library, empty, search, welcome, invalid, inspectorClosed = "inspector-closed"
         case graph, script, builder, settings, workflow, launch, builderModels = "builder-models", activity, history
+        case board, harnesses, live, liveGraph = "live-graph", liveAgent = "live-agent"
     }
 
     static func main() async {
@@ -49,7 +50,16 @@ struct Capture {
         for screen in screens {
             let storage = scratch.appendingPathComponent(screen.rawValue, isDirectory: true)
             let studio = Studio(storage: storage)
-            if screen == .workflow || screen == .builderModels {
+            if [.harnesses, .live, .liveGraph, .liveAgent, .board].contains(screen) {
+                guard let fixture = ProcessInfo.processInfo.environment["DW_VISUAL_LIVE_FIXTURE"],
+                      let script = ProcessInfo.processInfo.environment["DW_VISUAL_DEMO_SCRIPT"] else {
+                    throw StudioError("Démonstration absente. Lance la capture depuis capture.sh.")
+                }
+                studio.configure(RuntimeSettings(cli: fixture))
+                let copy = storage.appendingPathComponent("inscription.js")
+                try FileManager.default.copyItem(atPath: script, toPath: copy.path)
+                studio.openScripts([copy])
+            } else if screen == .workflow || screen == .builderModels {
                 guard let fixture = ProcessInfo.processInfo.environment["DW_VISUAL_CATALOG_FIXTURE"] else {
                     throw StudioError("Catalogue de démonstration absent. Lance la capture depuis capture.sh.")
                 }
@@ -93,6 +103,7 @@ struct Capture {
                 try await prepare(screen, in: studio)
                 try await export(StudioView(studio: studio), size: size, to: destination)
             }
+            studio.stop()
             print(destination.path)
         }
     }
@@ -109,6 +120,33 @@ struct Capture {
             try await wait("le diagnostic de syntaxe") { !studio.analyzing }
         case .inspectorClosed: studio.inspectorOpen = false
         case .search: break
+        case .harnesses: break
+        case .live, .liveGraph, .liveAgent, .board:
+            var options = LaunchOptions(directory: studio.storage.path)
+            guard let graph = studio.graph, let demo = studio.selectedFile else { throw StudioError("Démonstration illisible.") }
+            if screen == .board {
+                try studio.launch(options, simulateOnly: true)
+                try await wait("la simulation de la démonstration") { !studio.running }
+                for template in WorkflowTemplate.allCases {
+                    studio.createWorkflow(from: template)
+                    try await wait("la copie de l’exemple") { !studio.analyzing }
+                    if template == .notes { break }
+                    try studio.launch(options, simulateOnly: true)
+                    try await wait("la simulation de l’exemple") { !studio.running }
+                }
+                studio.library.files.append(WorkflowFile(path: "/dossier/absent/migration.js", title: "Migration des composants"))
+                studio.select(demo)
+                try await wait("la démonstration") { !studio.analyzing }
+            }
+            options.adopt(graph, profiles: studio.profiles)
+            try studio.launch(options)
+            try await wait("les agents de démonstration") { (studio.liveRun?.agents.count ?? 0) == 4 && studio.liveRun?.agents[2].status == "error" }
+            if screen == .liveGraph { studio.showTab(.graph); studio.inspectorOpen = false }
+            if screen == .liveAgent { studio.liveAgentID = "a1" }
+            if screen == .board {
+                studio.showLibrary()
+                try await wait("les exécutions récentes") { studio.recentRuns.count > 2 }
+            }
         case .graph, .settings, .workflow, .launch, .builderModels:
             break
         case .script:

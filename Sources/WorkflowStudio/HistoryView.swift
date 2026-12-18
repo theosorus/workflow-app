@@ -71,7 +71,6 @@ struct HistoryView: View {
                     }
                 }
                 .frame(width: min(320, max(257, viewport.size.width * 0.31)))
-                .background(Palette.sidebar)
                 Divider().overlay(Palette.line)
                 detail(items, qualifiers: qualifiers)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -170,9 +169,15 @@ struct HistoryView: View {
                         let qualifier = qualifiers[run.id]
                         Button { studio.inspect(run) } label: {
                             VStack(alignment: .leading, spacing: 7) {
-                                Text(run.workflow ?? run.id).font(.system(size: 13, weight: .semibold))
-                                    .lineLimit(2).foregroundStyle(Palette.ink)
-                                    .fixedSize(horizontal: false, vertical: true)
+                                HStack(alignment: .top, spacing: 9) {
+                                    let used = harnesses(run)
+                                    HarnessLogo(harness: used.first ?? .fake, size: 16).padding(.top, 1)
+                                    Text(run.workflow ?? run.id).font(.system(size: 13, weight: .semibold))
+                                        .lineLimit(2).foregroundStyle(Palette.ink)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Spacer(minLength: 0)
+                                    if used.count > 1 { HarnessStack(harnesses: used, size: 19) }
+                                }
                                 HStack(spacing: 6) {
                                     StatusMark(status: studio.displayedStatus(for: run))
                                     Spacer(minLength: 0)
@@ -217,6 +222,12 @@ struct HistoryView: View {
         }
         // A truncated journal without a generation provides no information about its mode.
         return run.generation == nil ? nil : false
+    }
+
+    private func harnesses(_ run: HistoryRun) -> [Harness] {
+        if !run.harnesses.isEmpty { return run.harnesses }
+        guard simulated(run) == false, let saved = studio.library.previousRuns?[run.id] else { return [] }
+        return [saved.options.harness].filter(\.isReal)
     }
 
     private func mode(_ run: HistoryRun) -> String {
@@ -279,7 +290,7 @@ struct HistoryView: View {
             VStack(spacing: 0) {
                 EmptyPanel(icon: "clock", title: "Ta première exécution apparaîtra ici",
                            message: "Ouvre un workflow et choisis Simuler pour tester son parcours sans appeler un fournisseur.")
-                Button { studio.showLibrary() } label: { Label("Voir la bibliothèque", systemImage: "square.grid.2x2") }
+                Button { studio.showLibrary() } label: { Label("Voir le tableau", systemImage: "rectangle.split.3x1") }
                     .buttonStyle(StudioButton(prominent: true))
                     .feedbackTarget("history.library")
             }
@@ -319,6 +330,11 @@ struct HistoryView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .id(run.id)
                 } else if let snapshot = browser.inspection {
+                    if let failure = snapshot.generations.last?.failure ?? run.failure, ["failed", "partial"].contains(studio.displayedStatus(for: run)) {
+                        RunNotice(message: failure.description, icon: "exclamationmark.circle", tint: Palette.rose)
+                            .padding(.horizontal, 16).padding(.top, 14)
+                            .feedbackTarget("history.failure")
+                    }
                     HistoryResults(studio: studio, run: run, snapshot: snapshot)
                         .id(run.id)
                 } else {
@@ -366,7 +382,6 @@ struct HistoryView: View {
             }
         }
         .padding(.horizontal, 19).padding(.vertical, 16)
-        .background(Palette.sidebar)
     }
 }
 

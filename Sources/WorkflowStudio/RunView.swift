@@ -12,10 +12,15 @@ struct RunView: View {
                 VStack(spacing: 0) {
                     header(run, compact: bounds.size.width < 840)
                     Divider().overlay(Palette.line)
-                    HStack(spacing: 0) {
-                        navigation(run).frame(width: min(262, max(212, bounds.size.width * 0.255)))
-                        Divider().overlay(Palette.line)
-                        content(run)
+                    if run.status == "running", selection == nil, !run.agents.isEmpty {
+                        // While agents work, the question is who is doing what.
+                        RunBoard(studio: studio, run: run)
+                    } else {
+                        HStack(spacing: 0) {
+                            navigation(run).frame(width: min(290, max(228, bounds.size.width * 0.27)))
+                            Rectangle().fill(Palette.line).frame(width: 1)
+                            content(run)
+                        }
                     }
                 }
                 .id(run.executionID)
@@ -33,87 +38,68 @@ struct RunView: View {
     }
 
     private func header(_ run: LiveRun, compact: Bool) -> some View {
-        HStack(spacing: 16) {
-            Image(systemName: run.harness == .fake ? "flask" : "cpu")
-                .font(.system(size: 18, weight: .medium)).foregroundStyle(Palette.sky)
-                .frame(width: 36, height: 36)
-                .background(Palette.sky.opacity(0.11), in: RoundedRectangle(cornerRadius: 10))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 11) {
-                    Text(run.harness.title).font(.system(size: 15, weight: .semibold))
-                    StatusMark(status: run.status)
-                }
-                Text(headerDetail(run))
-                    .font(.system(size: 11, design: .monospaced))
-                    .lineLimit(1).truncationMode(.middle).foregroundStyle(Palette.muted)
-                    .textSelection(.enabled).help(headerDetail(run))
-            }
+        let harnesses = run.harnesses
+        return HStack(spacing: 12) {
+            if harnesses.count > 1 { HarnessStack(harnesses: harnesses, size: 24) }
+            else { HarnessLogo(harness: harnesses.first ?? run.harness, size: 18) }
+            StatusMark(status: run.status)
+            Text(headerDetail(run))
+                .font(.system(size: 12)).lineLimit(1).truncationMode(.middle).foregroundStyle(Palette.muted)
+                .textSelection(.enabled).help([run.harness.title, run.id].compactMap { $0 }.joined(separator: " · "))
             Spacer(minLength: 0)
+            if run.harness == .fake, !compact { Text("Simulation").font(.system(size: 12)).foregroundStyle(Palette.muted) }
             if !compact, run.reused > 0 {
-                RunMetric(name: run.reused == 1 ? "Réutilisé" : "Réutilisés",
-                          value: "\(run.reused)", icon: "arrow.counterclockwise", tint: Palette.sky)
+                RunMetric(name: run.reused == 1 ? "Réutilisé" : "Réutilisés", value: "\(run.reused)")
             }
             if let duration = run.durationMs {
-                RunMetric(name: "Durée", value: runDuration(duration), icon: "timer")
+                RunMetric(name: "Durée", value: runDuration(duration))
             } else if run.status == "running" {
-                TimelineView(.periodic(from: run.startedAt, by: 1)) { time in
-                    RunMetric(name: "Durée", value: runDuration(time.date.timeIntervalSince(run.startedAt) * 1_000), icon: "timer")
+                HStack(spacing: 6) {
+                    Text("Durée").foregroundStyle(Palette.muted)
+                    ElapsedTime(since: run.startedAt).fontWeight(.semibold)
                 }
+                .font(.system(size: 12)).fixedSize()
             }
-            VStack(alignment: .trailing, spacing: 5) {
-                let value = run.budget.map { "\(run.output.formatted()) / \($0.formatted())" } ?? run.output.formatted()
-                RunMetric(name: "Jetons de sortie", value: value)
-                if let cap = run.budget, cap > 0 {
-                    ProgressView(value: min(1, Double(run.output) / Double(cap)))
-                        .tint(run.output >= cap ? Palette.amber : Palette.mint)
-                        .frame(width: 136)
-                        .accessibilityLabel("Budget de jetons de sortie")
-                        .accessibilityValue("\(run.output.formatted()) sur \(cap.formatted())")
-                }
+            let value = run.budget.map { "\(run.output.formatted()) / \($0.formatted())" } ?? run.output.formatted()
+            RunMetric(name: "Jetons", value: value).help("Jetons de sortie")
+            if let cap = run.budget, cap > 0 {
+                ProgressView(value: min(1, Double(run.output) / Double(cap)))
+                    .tint(run.output >= cap ? Palette.amber : Palette.mint)
+                    .frame(width: 70)
+                    .accessibilityLabel("Budget de jetons de sortie")
+                    .accessibilityValue("\(run.output.formatted()) sur \(cap.formatted())")
             }
         }
-        .padding(.horizontal, 17).padding(.vertical, 13)
-        .background(Palette.sidebar)
+        .padding(.horizontal, 15).frame(height: 44)
     }
 
     private func headerDetail(_ run: LiveRun) -> String {
         if run.status == "running" { return run.phase ?? "Démarrage…" }
+        let count = run.agents.count
         let generation = run.generation.flatMap { $0 > 0 ? "Reprise \($0)" : nil }
-        return [run.id, generation].compactMap { $0 }.joined(separator: " · ")
+        return ["\(count) agent\(count > 1 ? "s" : "")", generation].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func navigation(_ run: LiveRun) -> some View {
-        let active = run.agents.lazy.filter { $0.status == "running" }.count
         let duplicateLabels = Dictionary(grouping: run.agents, by: \.call.label).filter { $0.value.count > 1 }.keys
         return VStack(alignment: .leading, spacing: 0) {
             Button { studio.liveAgentID = nil } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "list.bullet.rectangle")
-                    Text("Bilan").font(.system(size: 13, weight: .semibold))
-                    Spacer()
-                    if run.status == "running" { ProgressView().controlSize(.small).accessibilityLabel("En cours") }
+                    Image(systemName: run.status == "running" ? "rectangle.split.3x1" : "list.bullet.rectangle")
+                        .font(.system(size: 12.5)).frame(width: 18)
+                    Text(run.status == "running" ? "Tableau des agents" : "Bilan").font(.system(size: 13, weight: .medium))
+                    Spacer(minLength: 0)
+                    Text("\(run.agents.count)").font(.system(size: 12)).monospacedDigit().foregroundStyle(Palette.muted)
                 }
-                .padding(10)
+                .padding(.horizontal, 9).frame(height: 32)
             }
             .buttonStyle(StudioPlainButton(selected: selection == nil))
             .accessibilityAddTraits(selection == nil ? .isSelected : [])
             .feedbackTarget("run.summary")
-            .padding(9)
-            HStack(spacing: 7) {
-                SectionCaption(text: "Appels")
-                Text(run.agents.count.formatted()).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.muted)
-                Spacer(minLength: 0)
-                if active > 0 {
-                    Text("\(active) \(active == 1 ? "actif" : "actifs")")
-                        .font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.sky)
-                }
-            }
-            .padding(.horizontal, 16).padding(.bottom, 9)
-            Divider().overlay(Palette.line)
+            .padding(8)
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 4) {
+                    LazyVStack(alignment: .leading, spacing: 8) {
                         if run.agents.isEmpty {
                             Text(run.status == "running" ? "En attente du premier agent…" : "Aucun appel enregistré.")
                                 .font(.system(size: 12)).foregroundStyle(Palette.muted).padding(8)
@@ -122,51 +108,21 @@ struct RunView: View {
                             if let phase = agent.call.phase, index == 0 || run.agents[index - 1].call.phase != phase {
                                 Text(phase).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
                                     .lineLimit(2).help(phase)
-                                    .padding(.horizontal, 8).padding(.top, 7)
+                                    .padding(.horizontal, 4).padding(.top, index == 0 ? 0 : 8)
                                     .accessibilityAddTraits(.isHeader)
                             }
-                            agentButton(agent, repeated: duplicateLabels.contains(agent.call.label)).id(agent.id)
+                            CallCard(agent: agent, slot: duplicateLabels.contains(agent.call.label) ? agent.call.slot : nil,
+                                     selected: selection == agent.id) { studio.liveAgentID = agent.id }
+                                .id(agent.id)
                         }
                     }
-                    .padding(.horizontal, 8).padding(.bottom, 12)
+                    .padding(.horizontal, 10).padding(.bottom, 12)
                 }
                 .onChange(of: selection, initial: true) {
                     if let selection { proxy.scrollTo(selection) }
                 }
             }
         }
-        .background(Palette.sidebar)
-    }
-
-    private func agentButton(_ agent: LiveAgent, repeated: Bool) -> some View {
-        let selected = selection == agent.id
-        return Button { studio.liveAgentID = agent.id } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(agent.call.label).font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Palette.ink).lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 6) {
-                    StatusMark(status: agent.status)
-                    if !agent.gaps.isEmpty {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 10)).foregroundStyle(Palette.amber)
-                            .accessibilityLabel("Écart de permissions")
-                    }
-                    Spacer(minLength: 2)
-                    if repeated {
-                        Text(agent.call.slot).lineLimit(1).truncationMode(.middle)
-                            .font(.system(size: 10, design: .monospaced))
-                    } else if let duration = agent.durationMs {
-                        Text(runDuration(duration)).font(.system(size: 11)).monospacedDigit().lineLimit(1)
-                    }
-                }
-            }
-            .padding(9).frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .buttonStyle(StudioPlainButton(selected: selected))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .help("\(agent.call.label) · \(agent.call.slot)")
-        .feedbackTarget("run.agent.\(agent.id)")
     }
 
     private func content(_ run: LiveRun) -> some View {
@@ -190,30 +146,15 @@ struct RunView: View {
             RunNotice(message: "Exécution arrêtée. Tu peux reprendre depuis l’historique pour retrouver les appels réutilisables.",
                       icon: "stop.circle")
         } else if let error = run.error {
-            RunNotice(message: error, icon: "xmark.circle.fill", tint: Palette.rose)
+            RunNotice(message: error, icon: "exclamationmark.circle", tint: run.status == "partial" ? Palette.amber : Palette.rose)
+            FailedAgents(studio: studio, run: run)
         }
         if !run.warnings.isEmpty {
             ForEach(Array(run.warnings.enumerated()), id: \.offset) { warning in
                 RunNotice(message: warning.element)
             }
         }
-        let affected = run.agents.filter { !$0.gaps.isEmpty }
-        if let first = affected.first {
-            let count = affected.reduce(0) { $0 + $1.gaps.count }
-            let origin = affected.allSatisfy { $0.status == "cached" } ? " lors de l’appel initial" : ""
-            Button { studio.liveAgentID = first.id } label: {
-                HStack {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                    Text("\(count) \(count == 1 ? "limite de permissions" : "limites de permissions")\(origin) · Voir \(first.call.label)")
-                        .lineLimit(2)
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                }
-                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.amber)
-                .padding(12).background(Palette.amber.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
-            }
-            .buttonStyle(StudioPlainButton()).feedbackTarget("run.permissions")
-        }
+        ChangedFiles(studio: studio, agents: run.agents)
         if let result = run.result {
             ResultCard(kind: .workflow, subject: run.workflow, value: result,
                        target: "run.copy-result", structured: run.structuredResult)
@@ -254,6 +195,22 @@ struct RunView: View {
                 }
             }
         }
+        let affected = run.agents.filter { !$0.gaps.isEmpty }
+        if let first = affected.first {
+            let count = affected.reduce(0) { $0 + $1.gaps.count }
+            let origin = affected.allSatisfy { $0.status == "cached" } ? " lors de l’appel initial" : ""
+            Button { studio.liveAgentID = first.id } label: {
+                HStack {
+                    Image(systemName: "lock")
+                    Text("\(count) \(count == 1 ? "limite de permissions" : "limites de permissions")\(origin) · Voir \(first.call.label)")
+                        .lineLimit(2)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                }
+                .font(.system(size: 12)).padding(.horizontal, 12).frame(minHeight: 36)
+            }
+            .buttonStyle(StudioPlainButton()).feedbackTarget("run.permissions")
+        }
         if !run.logs.isEmpty {
             SectionCaption(text: "Journal du script")
             MonospaceBlock(text: run.logs.joined(separator: "\n"))
@@ -293,14 +250,14 @@ struct RunView: View {
                 .buttonStyle(StudioPlainButton()).feedbackTarget("run.active.\(agent.id)")
             }
         }
-        .font(.system(size: 13)).padding(15)
+        .font(.system(size: 13))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.panel, in: RoundedRectangle(cornerRadius: 12))
     }
 
     @ViewBuilder private func details(_ agent: LiveAgent, run: LiveRun, latest: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .center) {
+                HarnessLogo(harness: agent.call.harness ?? .fake, size: 22)
                 Text(agent.call.label).font(.system(size: 17, weight: .semibold))
                     .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 10)
@@ -315,7 +272,7 @@ struct RunView: View {
                 if let attempts = agent.attempts, attempts > 1 { RunMetric(name: "Essais", value: "\(attempts)") }
             }
         }
-        .padding(14).background(Palette.panel, in: RoundedRectangle(cornerRadius: 12))
+        .frame(maxWidth: .infinity, alignment: .leading)
         if let source = agent.cachedFrom {
             let origin = source.generation == 0 ? "la première exécution" : "la reprise \(source.generation)"
             RunNotice(message: "Réponse réutilisée depuis \(origin). Aucun nouvel appel.", icon: "arrow.counterclockwise", tint: Palette.sky)
@@ -323,11 +280,18 @@ struct RunView: View {
             RunNotice(message: rerunDescription(rerun),
                       icon: "arrow.clockwise", tint: rerun.effectsUncertain == true ? Palette.amber : Palette.sky)
         }
-        if !agent.gaps.isEmpty {
-            SectionCaption(text: agent.status == "cached" ? "Permissions de l’appel initial" : "Limites de permissions")
-            ForEach(Array(agent.gaps.enumerated()), id: \.offset) { gap in RunNotice(message: gap.element) }
+        if let error = agent.error {
+            RunNotice(message: error, icon: "exclamationmark.circle", tint: Palette.rose)
+            HStack(spacing: 8) {
+                if agent.connectionProblem, run.harness.isReal, let harness = agent.call.harness { LoginButton(studio: studio, harness: harness) }
+                if run.status != "running" { RetryMenu(studio: studio, title: "Relancer cet agent", agents: [agent]) }
+            }
+            if let detail = agent.errorDetail {
+                DisclosureGroup("Message d’origine") { MonospaceBlock(text: detail).padding(.top, 6) }
+                    .font(.system(size: 12)).foregroundStyle(Palette.muted)
+            }
         }
-        if let error = agent.error { RunNotice(message: error, icon: "xmark.circle", tint: Palette.rose) }
+        ChangedFiles(studio: studio, agents: [agent])
         if let value = agent.result {
             ResultCard(kind: .agent, subject: agent.call.label, value: value, target: "run.copy-agent",
                        structured: agent.structuredResult)
@@ -342,19 +306,20 @@ struct RunView: View {
                     .foregroundStyle(Palette.muted).font(.system(size: 13))
             }
         }
-        if !agent.activity.isEmpty || agent.status == "running" {
+        if !agent.steps.isEmpty || agent.status == "running" {
             HStack {
-                SectionCaption(text: "Activité de l’agent")
+                SectionCaption(text: agent.status == "running" ? "En direct" : "Déroulé · \(agent.steps.count) étape\(agent.steps.count > 1 ? "s" : "")")
                 Spacer()
-                if agent.activity.count > 3 {
-                    Button(action: latest) { Label("Derniers événements", systemImage: "arrow.down") }
+                if agent.steps.count > 8 {
+                    Button(action: latest) { Label("Dernière étape", systemImage: "arrow.down") }
                         .buttonStyle(StudioButton())
                 }
             }
-            if agent.activity.isEmpty {
-                Text("En attente du premier événement…").font(.system(size: 13)).foregroundStyle(Palette.muted)
-            }
-            ForEach(Array(agent.activity.enumerated()), id: \.offset) { item in MonospaceBlock(text: item.element) }
+            AgentTimeline(steps: agent.steps, running: agent.status == "running")
+        }
+        if !agent.gaps.isEmpty {
+            SectionCaption(text: agent.status == "cached" ? "Permissions de l’appel initial" : "Limites de permissions")
+            ForEach(Array(agent.gaps.enumerated()), id: \.offset) { gap in RunNotice(message: gap.element, icon: "lock", tint: Palette.muted) }
         }
         Text("Appel · \(agent.call.slot)").font(.system(size: 11, design: .monospaced))
             .foregroundStyle(Palette.muted).textSelection(.enabled)
@@ -380,5 +345,361 @@ struct RunView: View {
         default: "Le journal ne permettait pas de réutiliser le résultat."
         }
         return "Nouvel appel. " + reason + (rerun.effectsUncertain == true ? " Vérifie les effets du précédent appel." : "")
+    }
+}
+
+/// The causes once, with the way out, instead of one banner per agent.
+private struct FailedAgents: View {
+    let studio: Studio
+    let run: LiveRun
+
+    var body: some View {
+        let failed = run.agents.filter { $0.error != nil }
+        let causes = Dictionary(grouping: failed, by: { $0.error ?? "" }).sorted { $0.value.count > $1.value.count }
+        ForEach(causes, id: \.key) { cause, agents in
+            VStack(alignment: .leading, spacing: 11) {
+                ForEach(agents.prefix(5)) { agent in
+                    Button { studio.liveAgentID = agent.id } label: {
+                        HStack(spacing: 9) {
+                            HarnessLogo(harness: agent.call.harness ?? .fake, size: 16)
+                            Text(agent.call.label).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.muted)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).feedbackTarget("run.failed.\(agent.id)")
+                }
+                if agents.count > 5 { Text("et \(agents.count - 5) autres agents").font(.system(size: 12)).foregroundStyle(Palette.muted) }
+                Text(cause).font(.system(size: 13)).foregroundStyle(Palette.rose).lineSpacing(2).lineLimit(8)
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    if run.harness.isReal, agents[0].connectionProblem, let harness = agents[0].call.harness { LoginButton(studio: studio, harness: harness) }
+                    RetryMenu(studio: studio, title: agents.count > 1 ? "Relancer ces \(agents.count) agents" : "Relancer cet agent", agents: agents)
+                }
+            }
+            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .studioCard(tone: Palette.rose)
+        }
+    }
+}
+
+/// What the agents wrote, and where. Reported by their tools: a shell command
+/// can change other files, so this never claims to be the whole diff.
+private struct ChangedFiles: View {
+    let studio: Studio
+    let agents: [LiveAgent]
+    @State private var expanded = false
+
+    private struct Copy: Identifiable {
+        let id: String
+        let label: String
+    }
+
+    var body: some View {
+        let copies = agents.compactMap { agent in agent.worktree.map { Copy(id: $0, label: agent.call.label) } }
+        let root = directory
+        let files = agents.filter { !$0.isolated }.flatMap(\.editedFiles)
+            .map { $0.hasPrefix("/") || root.isEmpty ? $0 : root + "/" + $0 }
+            .reduce(into: [String]()) { list, path in if !list.contains(path) { list.append(path) } }
+        if !files.isEmpty || !copies.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                if !files.isEmpty {
+                    SectionCaption(text: files.count == 1 ? "Fichier modifié" : "Fichiers modifiés · \(files.count)")
+                    ForEach(expanded ? files : Array(files.prefix(8)), id: \.self) { path in row(path, icon: "doc.text", title: shortened(path)) }
+                    if files.count > 8, !expanded {
+                        Button("Afficher les \(files.count) fichiers") { expanded = true }.buttonStyle(StudioButton())
+                    }
+                }
+                if !copies.isEmpty {
+                    SectionCaption(text: copies.count == 1 ? "Copie isolée à relire" : "Copies isolées à relire · \(copies.count)")
+                    ForEach(copies) { copy in row(copy.id, icon: "arrow.triangle.branch", title: copy.label) }
+                    Text("Ces changements ne sont pas dans ton dossier de travail. Relis chaque copie, puis reprends ce que tu veux garder.")
+                        .font(.system(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .feedbackTarget("run.files")
+        }
+    }
+
+    private var directory: String {
+        studio.visibleRun?.id.flatMap { studio.library.previousRuns?[$0]?.options.workingDirectory } ?? ""
+    }
+
+    private func shortened(_ path: String) -> String {
+        let root = directory
+        for prefix in [root, "/private" + root] where !root.isEmpty && path.hasPrefix(prefix + "/") { return String(path.dropFirst(prefix.count + 1)) }
+        return NSString(string: path).abbreviatingWithTildeInPath
+    }
+
+    private func row(_ path: String, icon: String, title: String) -> some View {
+        let exists = path.hasPrefix("/") && FileManager.default.fileExists(atPath: path)
+        return Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) } label: {
+            HStack(spacing: 9) {
+                Image(systemName: icon).font(.system(size: 12)).foregroundStyle(Palette.muted).frame(width: 18)
+                Text(title).font(.system(size: 12.5, design: icon == "doc.text" ? .monospaced : .default)).foregroundStyle(Palette.ink)
+                    .lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                if exists { Image(systemName: "arrow.up.right").font(.system(size: 10)).foregroundStyle(Palette.muted) }
+            }
+            .padding(.horizontal, 6).frame(minHeight: 26)
+        }
+        .buttonStyle(StudioPlainButton()).disabled(!exists)
+        .help(exists ? "Afficher dans le Finder\n\(path)" : path)
+        .contextMenu {
+            Button("Copier le chemin") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(path, forType: .string) }
+        }
+    }
+}
+
+private struct LoginButton: View {
+    let studio: Studio
+    let harness: Harness
+
+    var body: some View {
+        Button {
+            do { try harness.openLogin() } catch { studio.notice = error.localizedDescription }
+        } label: { Label("Se reconnecter à \(harness.title)", systemImage: "terminal") }
+            .buttonStyle(StudioButton()).fixedSize()
+            .help("Ouvre la commande de connexion de \(harness.title) dans le Terminal")
+            .feedbackTarget("run.login.\(harness.rawValue)")
+    }
+}
+
+/// Resume the run: finished agents keep their answer, these ones start again.
+private struct RetryMenu: View {
+    let studio: Studio
+    let title: String
+    let agents: [LiveAgent]
+
+    var body: some View {
+        if studio.canRetry(agents) {
+            let current = Set(agents.compactMap(\.call.harness))
+            HStack(spacing: 8) {
+                Button { studio.retry(agents, with: nil) } label: { Label(title, systemImage: "arrow.clockwise") }
+                    .buttonStyle(StudioButton(prominent: true)).fixedSize()
+                    .help("Reprendre cette exécution. Tu choisis dans la feuille ce qui est réutilisé.")
+                    .feedbackTarget("run.retry")
+                if studio.canReroute(agents) {
+                    ForEach(HarnessProfiles.supported.filter { !current.contains($0) && studio.runtime.executable(for: $0) != nil }) { harness in
+                        Button { studio.retry(agents, with: harness) } label: {
+                            HStack(spacing: 6) { Text("avec"); HarnessLogo(harness: harness, size: 15) }
+                        }
+                        .buttonStyle(StudioButton()).fixedSize()
+                        .help("Confier \(agents.count > 1 ? "ces agents" : "cet agent") à \(harness.title), puis reprendre")
+                        .accessibilityLabel("Relancer avec \(harness.title)")
+                        .feedbackTarget("run.retry.\(harness.rawValue)")
+                    }
+                }
+            }
+        }
+    }
+}
+
+extension LiveRun {
+    /// What the agents were asked to run on, in a stable order.
+    var harnesses: [Harness] {
+        let used = Set(agents.compactMap(\.call.harness).filter(\.isReal))
+        return HarnessProfiles.supported.filter(used.contains)
+    }
+}
+
+/// One agent call: the same card in the board, in the list and in the history.
+struct CallCard: View {
+    let agent: LiveAgent
+    var slot: String?
+    var selected = false
+    var target = "run.agent"
+    let action: () -> Void
+    @State private var hovered = false
+
+    private var failed: Bool { ["error", "unfinished"].contains(agent.status) }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top, spacing: 10) {
+                    HarnessLogo(harness: agent.call.harness ?? .fake, size: 18).padding(.top, 1)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(agent.call.label).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.ink)
+                            .lineLimit(2).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                        Text([agent.call.harness?.title, agent.shortModel, slot].compactMap { $0 }.joined(separator: " · "))
+                            .font(.system(size: 11.5)).foregroundStyle(Palette.muted).lineLimit(1).truncationMode(.middle)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 12).padding(.top, 11).padding(.bottom, 10)
+                Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+                HStack(spacing: 6) {
+                    if agent.status == "running" {
+                        WorkSpinner(size: 11)
+                        Text(agent.headline ?? "Démarre").truncationMode(.middle)
+                            .foregroundStyle(agent.blocked == nil ? Palette.sky : Palette.amber).help(agent.blocked ?? "")
+                    } else {
+                        let mark = StatusMark(status: agent.status)
+                        Text(mark.text).foregroundStyle(mark.color)
+                    }
+                    Spacer(minLength: 4)
+                    if agent.status == "running", let start = agent.startedAt {
+                        ElapsedTime(since: start).foregroundStyle(Palette.muted)
+                    } else if let duration = agent.durationMs {
+                        Text(runDuration(duration)).monospacedDigit().foregroundStyle(Palette.muted).fixedSize()
+                    }
+                }
+                .font(.system(size: 11.5)).lineLimit(1).padding(.horizontal, 12).frame(height: 30)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .studioCard(tone: failed ? Palette.rose : nil, brand: agent.call.harness?.tint, selected: selected, hovered: hovered)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .help("\(agent.call.label) · \(agent.call.slot)")
+        .feedbackTarget("\(target).\(agent.id)")
+    }
+}
+
+/// Live view of a run: what comes next, what works, what needs a look, what is done.
+private struct RunBoard: View {
+    let studio: Studio
+    let run: LiveRun
+
+    private var upcoming: [GraphNode] {
+        let started = Set(studio.liveNodes.keys)
+        guard !started.isEmpty else { return [] }
+        return (studio.graph?.flattened ?? []).filter { $0.agent != nil && !started.contains($0.id) }
+    }
+
+    var body: some View {
+        let working = run.agents.filter { $0.status == "running" }
+        let failed = run.agents.filter { ["error", "unfinished"].contains($0.status) }
+        let done = run.agents.filter { !["running", "error", "unfinished"].contains($0.status) }
+        let next = upcoming
+        let blocked = working.first { $0.blocked != nil }
+        return VStack(spacing: 0) {
+            if let blocked, let reason = blocked.blocked {
+                RunNotice(message: "« \(blocked.call.label) » attend \(blocked.call.harness?.title ?? "son fournisseur") : \(reason)", icon: "hourglass")
+                    .padding(10)
+                Divider().overlay(Palette.line)
+            }
+            columns(working: working, failed: failed, done: done, next: next)
+        }
+    }
+
+    private func columns(working: [LiveAgent], failed: [LiveAgent], done: [LiveAgent], next: [GraphNode]) -> some View {
+        HStack(spacing: 0) {
+            column("À venir", Palette.muted, count: next.count) {
+                ForEach(next) { node in
+                    let harness = node.visibleHarness(inheriting: run.harness, source: studio.graph?.source)
+                    HStack(alignment: .top, spacing: 10) {
+                        HarnessLogo(harness: harness ?? .fake, size: 16).opacity(0.7)
+                        Text(node.title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Palette.muted)
+                            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(11)
+                    .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(0.09), style: StrokeStyle(dash: [4, 4])) }
+                }
+            }
+            separator
+            column("En cours", Palette.sky, count: working.count) { cards(working) }
+            separator
+            column("À vérifier", Palette.rose, count: failed.count) { cards(failed) }
+            separator
+            column("Terminés", Palette.mint, count: done.count) { cards(done.reversed()) }
+        }
+    }
+
+    private var separator: some View { Rectangle().fill(Palette.line).frame(width: 1) }
+
+    private func cards(_ agents: [LiveAgent]) -> some View {
+        ForEach(agents) { agent in CallCard(agent: agent) { studio.liveAgentID = agent.id } }
+    }
+
+    private func column<Content: View>(_ title: String, _ tint: Color, count: Int, @ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 9) {
+                Circle().fill(tint).frame(width: 7, height: 7).accessibilityHidden(true)
+                Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                Spacer(minLength: 0)
+                Text("\(count)").font(.system(size: 12)).monospacedDigit().foregroundStyle(Palette.muted)
+            }
+            .padding(.horizontal, 14).frame(height: 40)
+            Divider().overlay(Palette.line)
+            ScrollView { LazyVStack(spacing: 10, content: content).padding(11) }
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// Tool calls read as short actions. Their output stays one click away.
+struct AgentTimeline: View {
+    let steps: [AgentStep]
+    let running: Bool
+    @State private var opened: Set<Int> = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(steps) { step in
+                switch step.kind {
+                case .text:
+                    AgentProse(text: step.title).padding(.vertical, 6).padding(.leading, 28)
+                case .notice:
+                    Label(step.title, systemImage: step.icon).font(.system(size: 12)).foregroundStyle(Palette.muted)
+                        .padding(.vertical, 4).padding(.leading, 4)
+                case .waiting:
+                    RunNotice(message: "\(step.title). \(step.output ?? "")", icon: step.icon).padding(.vertical, 4)
+                case .tool: tool(step)
+                }
+            }
+            if running {
+                HStack(spacing: 10) {
+                    WorkSpinner().frame(width: 18)
+                    Text(steps.isEmpty ? "L’agent démarre…" : "Au travail…").font(.system(size: 12.5)).foregroundStyle(Palette.sky)
+                }
+                .padding(.vertical, 6)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func tool(_ step: AgentStep) -> some View {
+        let open = opened.contains(step.id)
+        let expandable = step.output?.isEmpty == false
+        return VStack(alignment: .leading, spacing: 6) {
+            Button {
+                if open { opened.remove(step.id) } else { opened.insert(step.id) }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: step.ok == false ? "exclamationmark.circle" : step.icon).font(.system(size: 12))
+                        .foregroundStyle(step.ok == false ? Palette.rose : Palette.muted).frame(width: 18)
+                    Text(step.title).foregroundStyle(Palette.muted)
+                    if let target = step.target {
+                        Text(target).font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.ink)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                    Spacer(minLength: 0)
+                    if expandable {
+                        Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(Palette.muted)
+                    }
+                }
+                .font(.system(size: 12.5)).padding(.horizontal, 4).frame(minHeight: 26)
+            }
+            .buttonStyle(StudioPlainButton()).disabled(!expandable)
+            .accessibilityLabel(step.headline).accessibilityValue(step.ok == false ? "Échec" : "")
+            if open, let output = step.output { MonospaceBlock(text: String(output.prefix(8_000))).padding(.leading, 28) }
+        }
+    }
+}
+
+struct AgentProse: View {
+    let text: String
+
+    var body: some View {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        Text((try? AttributedString(markdown: text, options: options)) ?? AttributedString(text))
+            .font(.system(size: 13)).lineSpacing(3).textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

@@ -6,20 +6,47 @@ struct LiveAgent: Identifiable {
     var input = 0
     var output = 0
     var activity: [String] = []
+    private(set) var steps: [AgentStep] = []
+    private(set) var startedAt: Date?
+    /// The isolated copy that still holds the changes of this agent.
+    private(set) var worktree: String?
+    private(set) var isolated = false
+    private(set) var editedFiles: [String] = []
+    /// A refused or failed edit changed nothing: wait for the outcome of each call.
+    private(set) var pendingEdits: [String: [String]] = [:]
     var gaps: [String] = []
     var attempts: Int?
     var actualModel: String?
+    private mutating func recordEdits(_ activity: RunEvent.Activity) {
+        guard let id = activity.id else { return }
+        if activity.kind == "tool-call" {
+            let paths = AgentStep.editedFiles(activity)
+            if !paths.isEmpty { pendingEdits[id] = paths }
+        } else if activity.kind == "tool-result", let paths = pendingEdits.removeValue(forKey: id), activity.ok == true {
+            for path in paths where !editedFiles.contains(path) { editedFiles.append(path) }
+        }
+    }
+
+    /// A card has room for the model, not for its provider: the report keeps the full identifier.
+    var shortModel: String? {
+        guard let name = (actualModel ?? call.model)?.split(separator: "/").last.map(String.init) else { return nil }
+        return call.harness == .claude && name.hasPrefix("claude-") ? String(name.dropFirst(7)) : name
+    }
     var durationMs: Double?
     var cachedFrom: RunEvent.Source?
     var rerun: RunEvent.Rerun?
     var result: String?
     var structuredResult = false
     var error: String?
+    private(set) var errorDetail: String?
+    private(set) var connectionProblem = false
     var id: String { call.callId }
 
     mutating func consume(_ event: RunEvent) {
         switch event.type {
-        case "agent.start": rerun = event.rerun
+        case "agent.start":
+            rerun = event.rerun
+            startedAt = event.ts.map { Date(timeIntervalSince1970: $0 / 1_000) } ?? Date()
         case "agent.cached":
             status = "cached"
             cachedFrom = event.source
@@ -34,11 +61,17 @@ struct LiveAgent: Identifiable {
             }
         case "agent.error":
             status = "error"
-            error = event.error?.description ?? "Le moteur n’a pas précisé la cause de l’échec."
+            error = event.error?.explained(by: call.harness) ?? "Le moteur n’a pas précisé la cause de l’échec."
+            errorDetail = event.error.flatMap { $0.advice(for: call.harness) == nil ? nil : $0.description }
+            connectionProblem = event.error?.code == "AUTH"
         case "agent.activity":
             if let line = event.activity?.summary, !line.isEmpty {
                 if activity.count >= 400 { activity.removeFirst() }
                 activity.append(String(line.prefix(16_000)))
+            }
+            if let reported = event.activity {
+                AgentStep.append(reported, to: &steps)
+                recordEdits(reported)
             }
         case "permission.gap":
             let message = event.message?.trimmed ?? ""
@@ -47,6 +80,11 @@ struct LiveAgent: Identifiable {
         default: break
         }
         if let model = event.harness?.model { actualModel = model }
+        if event.isolation == "worktree" { isolated = true }
+        if let copy = event.worktree {
+            isolated = true
+            if copy.kept { worktree = copy.path }
+        }
         if let duration = event.durationMs { durationMs = duration }
         if let count = event.attempts { attempts = count }
         if let usage = event.usage, status != "cached" {
@@ -85,6 +123,7 @@ struct LiveRun {
     private var lastSequence = -1
     private var endStatus: String?
     private var terminal: RunEvent?
+    private var orderedResult: String?
     private var streamIssue: String?
     private(set) var recovery: Recovery?
     var journalID: String? { id ?? resuming }
@@ -122,6 +161,8 @@ struct LiveRun {
                 }
             }
             if final {
+                // Keep the order of the fields, which the decoded event has lost.
+                if event.result?.isContainer == true { orderedResult = OrderedJSON(line)?["result"]?.formatted }
                 if let terminal {
                     if terminal.status != event.status || terminal.exitCode != event.exitCode || terminal.result != event.result {
                         noteIssue("dw a transmis des bilans contradictoires.")
@@ -191,12 +232,13 @@ struct LiveRun {
                 finalUsage = true
             }
             if let failure = event.error {
-                error = failure.description
+                error = failure.explained(by: harness.isReal ? harness : nil)
+                if error != failure.description, failure.code != "PARTIAL_FAILURE" { diagnostics = [diagnostics, failure.description].filter { !$0.isEmpty }.joined(separator: "\n") }
                 errorLine = failure.issues?.compactMap(\.line).first { $0 > 0 }
             }
             if event.type == "run.result" {
                 status = event.status ?? "failed"
-                result = event.result?.formatted
+                result = orderedResult ?? event.result?.formatted
                 structuredResult = event.result?.isContainer == true
                 warnings = (event.issues ?? []).compactMap { $0.error?.description }
                 if (event.exitCode ?? 0) != 0 && status == "completed" { status = "partial" }

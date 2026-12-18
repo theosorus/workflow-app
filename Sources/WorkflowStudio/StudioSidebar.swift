@@ -16,35 +16,33 @@ struct StudioSidebar: View {
     let expanded: Bool
     @Binding var query: String
     @State private var lastViewport: SelectionViewport?
+    @State private var unfolded: Set<String> = []
 
     private struct SelectionViewport: Equatable {
         let size: CGSize
         let visible: Bool
     }
 
-    private let rowHeight: CGFloat = 42
-    private let rowSpacing: CGFloat = 4
+    private let rowSpacing: CGFloat = 2
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(spacing: 5) {
-                if !expanded { FlowMark().frame(width: 30, height: 30).padding(.bottom, 9) }
+            VStack(spacing: 2) {
                 action("Rechercher", "magnifyingglass", hint: "⌘K") { studio.searchOpen = true }
                     .feedbackTarget("navigation.search")
                     .keyboardShortcut("k", modifiers: .command)
-                action("Bibliothèque", "square.grid.2x2", selected: studio.area == .library) { studio.showLibrary() }
+                action("Tableau", "rectangle.split.3x1", selected: studio.area == .library) { studio.showLibrary() }
                     .feedbackTarget("sidebar.library")
                 action("Builder", "sparkles", selected: studio.inBuilder, busy: studio.builder.busy) { studio.showBuilder() }
                     .feedbackTarget("sidebar.builder")
                 action("Historique", "clock.arrow.circlepath", selected: studio.inHistory) { studio.loadHistory() }
                     .feedbackTarget("navigation.history")
             }
-            .padding(.vertical, 13)
-            Divider().overlay(Palette.line).padding(.horizontal, 5)
+            .padding(.top, 2).padding(.bottom, 10)
             if expanded {
                 files
             } else {
-                VStack(spacing: 5) {
+                VStack(spacing: 2) {
                     action("Créer avec le Builder", "plus") { studio.newBuilder() }
                         .feedbackTarget("sidebar.new")
                         .disabled(studio.builder.busy)
@@ -55,62 +53,63 @@ struct StudioSidebar: View {
                             .feedbackTarget("sidebar.current")
                     }
                 }
-                .padding(.top, 12)
                 Spacer()
             }
-            Divider().overlay(Palette.line).padding(.horizontal, 5)
-            Button { studio.showConnections() } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "gearshape").font(.system(size: 15)).frame(width: 19)
-                    if expanded {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Connexions").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.ink)
-                            let problem = studio.runtime.pathIssue
-                            HStack(spacing: 5) {
-                                Circle().fill(problem == nil ? Palette.mint : Palette.amber).frame(width: 6, height: 6)
-                                Text(problem?.title ?? "Moteur détecté").font(.system(size: 11)).lineLimit(2)
+            connections
+        }
+        .padding(.horizontal, 8)
+    }
+
+    private var connections: some View {
+        let problem = studio.runtime.pathIssue
+        let installed = HarnessProfiles.supported.filter { studio.runtime.executable(for: $0) != nil }
+        return Button { studio.showConnections() } label: {
+            HStack(spacing: 9) {
+                if expanded {
+                    if problem == nil {
+                        HStack(spacing: 5) {
+                            ForEach(HarnessProfiles.supported) { harness in
+                                HarnessLogo(harness: harness, size: 15)
+                                    .opacity(installed.contains(harness) ? 1 : 0.25)
+                                    .saturation(installed.contains(harness) ? 1 : 0)
                             }
                         }
-                        Spacer(minLength: 0)
+                    } else {
+                        Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(Palette.amber)
                     }
+                    Text(problem?.title ?? "Connexions").font(.system(size: 13)).foregroundStyle(Palette.ink).lineLimit(1)
+                        .layoutPriority(1)
+                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 9)
-                .frame(maxWidth: .infinity, minHeight: 46)
+                Image(systemName: "gearshape").font(.system(size: 14))
             }
-            .buttonStyle(StudioPlainButton())
-            .padding(.vertical, 8)
-            .help("Connexions, ressources et runtime  ⌘,")
-            .accessibilityLabel("Connexions et runtime")
-            .feedbackTarget("navigation.settings")
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 38)
         }
-        .padding(.horizontal, 10)
-        .background(Palette.sidebar)
+        .buttonStyle(StudioPlainButton())
+        .padding(.vertical, 8)
+        .help(problem?.errorDescription ?? "Connexions, ressources et runtime  ⌘,\nHarnais détectés : " + (installed.isEmpty ? "aucun" : installed.map(\.title).joined(separator: ", ")))
+        .accessibilityLabel("Connexions et runtime")
+        .feedbackTarget("navigation.settings")
     }
 
     private func action(_ title: String, _ icon: String, selected: Bool = false, busy: Bool = false, hint: String? = nil,
                         _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Image(systemName: icon)
-                    .font(.system(size: 14, weight: .medium)).frame(width: 19)
-                    .overlay(alignment: .topTrailing) {
-                        if busy { Circle().fill(Palette.mint).frame(width: 7, height: 7).offset(x: 3, y: -3) }
-                    }
+                Image(systemName: icon).font(.system(size: 13.5)).frame(width: 18)
                 if expanded {
-                    Text(title)
-                        .font(.system(size: 13, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? Palette.accent : Palette.ink)
-                        .lineLimit(1)
+                    Text(title).font(.system(size: 13)).foregroundStyle(Palette.ink).lineLimit(1)
                     Spacer(minLength: 0)
-                    if let hint {
-                        Text(hint).font(.system(size: 11, weight: .medium))
-                            .padding(.horizontal, 5).padding(.vertical, 2)
-                            .background(Palette.card, in: RoundedRectangle(cornerRadius: 4))
-                    }
+                    if busy { WorkSpinner() }
+                    if let hint { Text(hint).font(.system(size: 11.5)).foregroundStyle(Palette.muted.opacity(0.8)) }
                 }
             }
             .padding(.horizontal, expanded ? 9 : 0)
-            .frame(maxWidth: .infinity, minHeight: 35)
+            .frame(maxWidth: .infinity, minHeight: 31)
+            .overlay(alignment: .topTrailing) {
+                if busy && !expanded { WorkSpinner(size: 10).padding(5) }
+            }
         }
         .buttonStyle(StudioPlainButton(selected: selected))
         .help(hint.map { title + "  " + $0 } ?? title)
@@ -121,13 +120,14 @@ struct StudioSidebar: View {
     private var files: some View {
         let files = studio.library.files
         let labels = WorkflowFile.qualifiers(in: files)
+        let rowHeight: CGFloat = labels.isEmpty ? 32 : 40
         let matching = files.filter { $0.matches(query, qualifier: labels[$0.id]) }
         let selected = studio.area == .workflow ? studio.library.selected : nil
         let selectedIndex = matching.firstIndex { $0.id == selected }
         let visibleSelection = selectedIndex.map { matching[$0].id }
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 1) {
-                SectionCaption(text: "Workflows").padding(.leading, 8)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 0) {
+                SectionCaption(text: "Workflows").padding(.leading, 9)
                 Spacer(minLength: 0)
                 StudioIconButton(icon: "folder", label: "Ouvrir un script  ⌘O") { studio.openScript() }
                     .feedbackTarget("sidebar.open")
@@ -135,7 +135,6 @@ struct StudioSidebar: View {
                     .feedbackTarget("sidebar.new")
                     .disabled(studio.builder.busy)
             }
-            .padding(.top, 9)
             if studio.area != .library && (files.count > 6 || !query.isEmpty) {
                 SearchField(text: $query, placeholder: "Filtrer les workflows")
                     .feedbackTarget("sidebar.search")
@@ -144,7 +143,13 @@ struct StudioSidebar: View {
                 ScrollView {
                     LazyVStack(spacing: rowSpacing) {
                         ForEach(matching) { file in
-                            fileButton(file, selected: selected == file.id, qualifier: labels[file.id])
+                            let runs = studio.recentRuns(of: file)
+                            let open = !runs.isEmpty && (unfolded.contains(file.id) || selected == file.id)
+                            fileRow(file, selected: selected == file.id, qualifier: labels[file.id], height: rowHeight,
+                                    open: open, foldable: !runs.isEmpty && selected != file.id)
+                            if open {
+                                ForEach(runs.prefix(5)) { runRow($0) }
+                            }
                         }
                         if matching.isEmpty {
                             Text(query.trimmed.isEmpty ? "Aucun workflow enregistré" : "Aucun résultat")
@@ -173,40 +178,81 @@ struct StudioSidebar: View {
         }
     }
 
-    private func fileButton(_ file: WorkflowFile, selected: Bool, qualifier: String?) -> some View {
+    private func fileRow(_ file: WorkflowFile, selected: Bool, qualifier: String?, height: CGFloat,
+                         open: Bool, foldable: Bool) -> some View {
         let missing = !FileManager.default.isReadableFile(atPath: file.path)
+        let harnesses = missing ? [] : studio.harnesses(of: file)
         return Button { studio.select(file) } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: missing ? "exclamationmark.triangle" : "doc.text")
-                    .font(.system(size: 12, weight: .medium)).frame(width: 17)
-                    .foregroundStyle(missing ? Palette.amber : selected ? Palette.accent : Palette.muted)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(file.title)
-                        .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                        .foregroundStyle(selected ? Palette.ink : Palette.muted)
-                        .lineLimit(qualifier == nil && !missing ? 2 : 1)
-                    if let detail = qualifier ?? (missing ? "Fichier introuvable" : nil) {
-                        Text(detail).font(.system(size: 11))
-                            .foregroundStyle(missing ? Palette.amber : selected ? Palette.accent : Palette.muted)
+            HStack(spacing: 9) {
+                Group {
+                    if missing {
+                        Image(systemName: "exclamationmark.circle").font(.system(size: 13)).foregroundStyle(Palette.rose)
+                    } else {
+                        HarnessLogo(harness: harnesses.first ?? .fake, size: 15)
+                    }
+                }
+                .frame(width: 18)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(file.title).font(.system(size: 13)).foregroundStyle(Palette.ink).lineLimit(1)
+                    if let detail = qualifier ?? (missing && height > 32 ? "Fichier introuvable" : nil) {
+                        Text(detail).font(.system(size: 11)).foregroundStyle(missing ? Palette.rose : Palette.muted)
                             .lineLimit(1).truncationMode(.middle)
                     }
                 }
-                .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
                 if studio.running && studio.liveRunPath == file.path {
-                    Image(systemName: "waveform").foregroundStyle(Palette.mint)
+                    WorkSpinner()
                 } else if studio.dirty && studio.selectedFile?.id == file.id {
                     Circle().fill(Palette.amber).frame(width: 6, height: 6)
                 }
             }
-            .padding(.horizontal, 9)
-            .frame(maxWidth: .infinity).frame(height: rowHeight)
+            .padding(.leading, 9).padding(.trailing, foldable ? 28 : 9)
+            .frame(maxWidth: .infinity).frame(height: height)
         }
         .buttonStyle(StudioPlainButton(selected: selected))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help("\(file.title)\n\(file.path)")
         .contextMenu { FileActions(studio: studio, file: file) }
         .feedbackTarget("sidebar.file.\(file.id)")
+        .overlay(alignment: .trailing) {
+            if foldable {
+                Button {
+                    if open { unfolded.remove(file.id) } else { unfolded.insert(file.id) }
+                } label: {
+                    Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Palette.muted).frame(width: 26, height: height).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(open ? "Replier les exécutions de \(file.title)" : "Afficher les exécutions de \(file.title)")
+            }
+        }
+        .id(file.id)
+    }
+
+    private func runRow(_ run: HistoryRun) -> some View {
+        let status = studio.displayedStatus(for: run)
+        let mark = StatusMark(status: status)
+        let current = studio.inHistory && studio.historySelection?.id == run.id
+        return Button {
+            if status == "running" { studio.showActiveRun() } else { studio.loadHistory(focusing: run.id) }
+        } label: {
+            HStack(spacing: 9) {
+                Group {
+                    if status == "running" { WorkSpinner(size: 11) }
+                    else { Image(systemName: mark.icon).font(.system(size: 11.5)).foregroundStyle(mark.color) }
+                }
+                .frame(width: 18)
+                Text(status == "completed" ? (run.simulated == true ? "Simulation" : "Exécution") : mark.text)
+                    .font(.system(size: 12.5)).lineLimit(1)
+                Spacer(minLength: 0)
+                Text(relativeAge(run.date)).font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Palette.muted.opacity(0.8))
+            }
+            .padding(.leading, 23).padding(.trailing, 9).frame(maxWidth: .infinity).frame(height: 28)
+        }
+        .buttonStyle(StudioPlainButton(selected: current))
+        .help([mark.text, run.failure?.message, run.date.formatted(date: .abbreviated, time: .shortened)].compactMap { $0 }.joined(separator: "\n"))
+        .accessibilityLabel("Exécution \(mark.text), \(relativeAge(run.date))")
+        .feedbackTarget("sidebar.run.\(run.id)")
     }
 }
 
@@ -218,7 +264,7 @@ struct FileActions: View {
         Button("Ouvrir le workflow") { studio.select(file) }
         Button("Afficher dans le Finder") { studio.revealScript(file) }
         Divider()
-        Button("Retirer de la bibliothèque") { studio.removeFromLibrary(file) }
+        Button("Retirer du tableau") { studio.removeFromLibrary(file) }
             .disabled(studio.running && studio.liveRunPath == file.path)
     }
 }

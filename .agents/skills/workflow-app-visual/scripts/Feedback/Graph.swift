@@ -92,13 +92,14 @@ func verifyGraph(runtime: RuntimeSettings, storage: URL, output: URL, size: CGSi
             guard studio.dirty && studio.source == script else { throw StudioError("Le script a changé trop tôt.") }
             return "Seule la carte modifiée contient la consigne en attente."
         }
-        try await trace.record("appliquer-prompt", expecting: "Le JavaScript est modifié sur l’agent choisi", host: host) {
+        let saved = script.replacingOccurrences(of: prompt, with: replacement)
+        try await trace.record("appliquer-prompt", expecting: "Appliquer modifie le JavaScript de l’agent choisi et enregistre le fichier", host: host) {
             try await host.click("agent.apply")
-            try await wait("le nouveau graphe") { !studio.analyzing && studio.source.contains(replacement) }
-            guard studio.graph != nil, studio.dirty, try String(contentsOf: url, encoding: .utf8) == script else {
-                throw StudioError(studio.graphError ?? "Le fichier a changé avant Enregistrer.")
+            try await wait("le nouveau graphe") { !studio.analyzing && studio.source.contains(replacement) && !studio.dirty }
+            guard studio.graph != nil, try String(contentsOf: url, encoding: .utf8) == saved else {
+                throw StudioError(studio.graphError ?? "Le fichier enregistré ne correspond pas au script.")
             }
-            return "Le script a été réanalysé. Le fichier est intact."
+            return "Le script a été réanalysé puis enregistré."
         }
         try await trace.record("reveler-source", expecting: "L’inspecteur ouvre le code à la ligne de l’agent", host: host) {
             try await host.click("agent.reveal")
@@ -110,15 +111,13 @@ func verifyGraph(runtime: RuntimeSettings, storage: URL, output: URL, size: CGSi
             }
             return "Le curseur de l’éditeur se trouve à la ligne \(agent.line)."
         }
-        try await trace.record("enregistrer", expecting: "Enregistrer écrit la version modifiée et conserve les autres lignes", host: host) {
-            try await host.click("workflow.save")
-            try await wait("la sauvegarde") { !studio.dirty }
-            guard try String(contentsOf: url, encoding: .utf8) == script.replacingOccurrences(of: prompt, with: replacement) else {
-                throw StudioError("Modification inattendue sur disque.")
+        try await trace.record("enregistrer", expecting: "Le fichier ne change que la consigne, et il ne reste rien à enregistrer", host: host) {
+            guard try String(contentsOf: url, encoding: .utf8) == saved, studio.source == saved,
+                  host.rejectsMissingControl("workflow.save") else {
+                throw StudioError("Modification inattendue sur disque, ou Enregistrer reste proposé.")
             }
             return "Seul le prompt a changé."
         }
-        let saved = studio.source
         let invalid = saved + "\nconst nom = ;"
         try await trace.record("signaler-erreur", expecting: "Une erreur JavaScript désactive le graphe et explique la ligne", host: host) {
             try host.replaceText(saved, with: invalid)

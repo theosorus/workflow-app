@@ -102,12 +102,25 @@ struct AgentInspector: View {
     }
 
     private var identity: some View {
-        HStack(spacing: 10) {
-            Image(systemName: node.icon).foregroundStyle(node.tint)
-                .font(.system(size: 15, weight: .semibold))
-                .frame(width: 36, height: 36)
-                .background(node.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
-                .accessibilityHidden(true)
+        let harness = form?.harness.flatMap { $0.isReal ? $0 : nil }
+        let tint = harness?.tint ?? node.tint
+        return HStack(spacing: 10) {
+            Group {
+                if let harness {
+                    HarnessLogo(harness: harness, size: 27)
+                } else {
+                    Image(systemName: node.icon).foregroundStyle(node.tint)
+                        .font(.system(size: 15, weight: .semibold))
+                }
+            }
+            .frame(width: 36, height: 36)
+            .background(tint.opacity(harness == nil ? 0.12 : 0.16), in: RoundedRectangle(cornerRadius: 10))
+            .overlay {
+                if harness != nil {
+                    RoundedRectangle(cornerRadius: 10).strokeBorder(tint.opacity(0.28))
+                }
+            }
+            .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 if let form, form.parameters.available, draft.rawOptions == nil {
                     let name = form.binding(.label)
@@ -290,8 +303,8 @@ struct AgentInspector: View {
     }
 
     private func promptEditor(_ form: AgentForm, viewport: CGFloat) -> some View {
-        let remaining = viewport - (form.defaultHarness == .fake ? 194 : 172)
-        let height = expandedPrompt ? max(74, viewport - 50) : min(246, max(74, remaining))
+        let remaining = viewport - (form.defaultHarness == .fake ? 222 : 204)
+        let height = expandedPrompt ? max(74, viewport - 50) : min(246, max(56, remaining))
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 SectionCaption(text: "Consigne")

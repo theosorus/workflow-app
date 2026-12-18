@@ -212,7 +212,8 @@ struct HistoryResults: View {
             } label: {
                 HStack(spacing: 10) {
                     Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 11, weight: .bold)).frame(width: 14)
+                        .font(.system(size: 10, weight: .semibold)).frame(width: 14)
+                    HarnessLogo(harness: Harness(scriptID: entry.requestedExecutor ?? entry.executor) ?? .fake, size: 18)
                     VStack(alignment: .leading, spacing: 5) {
                         Text(entry.label).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.ink)
                             .lineLimit(2).fixedSize(horizontal: false, vertical: true)

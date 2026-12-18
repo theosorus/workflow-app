@@ -9,15 +9,29 @@ struct LaunchSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var options: LaunchOptions
     @State private var arguments: WorkflowArguments
+    @State private var timeout: WorkflowTimeout
     @State private var jsonNavigation = 0
     @State private var pane: Pane
     @State private var selected: Harness
-    @State private var issue: LaunchIssue?
-    @State private var failure: String?
+    @State private var rejection: (values: Fields, error: Error)?
     @State private var acknowledge = false
+    @State private var trustReadOnly: Bool
     @State private var connectionsOpen = false
     @State private var searchRequest = 0
     @FocusState private var focus: LaunchIssue.Field?
+
+    private struct Fields: Equatable {
+        let options: LaunchOptions
+        let arguments: WorkflowArguments
+        let timeout: WorkflowTimeout
+        let profileRevision: String
+    }
+
+    private var fields: Fields {
+        Fields(options: options, arguments: arguments, timeout: timeout, profileRevision: studio.profiles.revision)
+    }
+
+    private var issue: LaunchIssue? { rejection?.error as? LaunchIssue }
 
     private enum Pane: String, CaseIterable {
         case run, models, resources
@@ -38,13 +52,17 @@ struct LaunchSheet: View {
         self.configureOnly = configureOnly
         let saved = resume.flatMap { studio.library.previousRuns?[$0.id]?.options }
             ?? file.launch ?? LaunchOptions(directory: file.url.deletingLastPathComponent().path)
-        let options = saved.migrated(using: studio.profiles)
+        var options = saved.migrated(using: studio.profiles)
+        // An agent may have been given to another harness since the run being resumed.
+        if resume != nil, options.harness.isReal, let graph = studio.graph { options.adopt(graph, profiles: studio.profiles) }
         _options = State(initialValue: options)
         _arguments = State(initialValue: WorkflowArguments(inputs: studio.graph?.inputs, json: options.args))
+        _timeout = State(initialValue: WorkflowTimeout(milliseconds: options.timeoutMs))
         let preferred = studio.graph?.flattened.compactMap { $0.agent?.executor.flatMap(Harness.init(rawValue:)) }
             .first(where: { $0 != .fake })
             ?? HarnessProfiles.supported.first(where: { options.rules[$0] != nil })
             ?? .claude
+        _trustReadOnly = State(initialValue: studio.resumesFailedAgents)
         _selected = State(initialValue: options.harness == .fake ? preferred : options.harness)
         _pane = State(initialValue: configureOnly ? .models : .run)
     }
@@ -69,9 +87,11 @@ struct LaunchSheet: View {
             RuntimeSheet(studio: studio, initialHarness: selected,
                          initialConnection: ConnectionSelection(providerID: options.rules[selected]?.providerID))
         }
-        .onChange(of: options) { clearErrors() }
-        .onChange(of: arguments) { clearErrors() }
-        .onChange(of: studio.profiles.revision) { clearErrors() }
+        .onChange(of: fields) { _, current in
+            // AppKit can submit a field before SwiftUI delivers its last change.
+            // Keep the error until the user actually changes the rejected values.
+            if let rejection, rejection.values != current { self.rejection = nil }
+        }
     }
 
     private var header: some View {
@@ -114,9 +134,26 @@ struct LaunchSheet: View {
     }
 
     private var simulated: Bool { options.harness == .fake }
-    private var launchTint: Color { simulated ? Palette.sky : Palette.accent }
-    private var launchIcon: String { simulated ? "play.circle" : "cpu" }
+    private var launchTint: Color { options.harness.tint }
+    /// What the script will really start, not only the default harness.
+    private var launchHarnesses: [Harness] {
+        guard !simulated else { return [] }
+        let agents = studio.graph?.flattened.compactMap { node in
+            node.visibleHarness(inheriting: options.harness, source: studio.graph?.source)
+        } ?? []
+        let used = Set(agents)
+        return used.isEmpty ? [options.harness] : HarnessProfiles.supported.filter(used.contains)
+    }
+
+    /// Harnesses named by the script while the launch is still simulated.
+    private var requestedHarnesses: [Harness] {
+        guard simulated, resume == nil, !configureOnly else { return [] }
+        let named = Set((studio.graph?.flattened ?? []).compactMap { $0.visibleHarness(inheriting: .fake, source: studio.graph?.source) })
+        return HarnessProfiles.supported.filter(named.contains)
+    }
+
     private var launchSummary: String {
+        if launchHarnesses.count > 1 { return launchHarnesses.map(\.title).joined(separator: ", ") }
         let model = options.activeRules[options.harness]?.effectiveModel.map { " · " + $0 } ?? ""
         return options.harness.title + model
     }
@@ -125,9 +162,10 @@ struct LaunchSheet: View {
         if resume != nil {
             return simulated
                 ? "Les réponses encore valides seront réutilisées, sans appel à un fournisseur."
-                : "Les réponses encore valides seront réutilisées. Les nouveaux appels peuvent consommer des crédits."
+                : "Les réponses encore valides sont réutilisées. Les autres agents repartent et consomment des crédits."
         }
         if simulated { return "Les agents répondent avec des données fictives, sans appel à un fournisseur." }
+        if launchHarnesses.count > 1 { return "Chaque agent consomme sur le compte de son harnais." }
         let providerID = options.rules[options.harness]?.providerID
         let titles = studio.profiles[options.harness].connectionTitles(for: options.harness)
         let connection = providerID.flatMap { titles[$0] }
@@ -137,12 +175,9 @@ struct LaunchSheet: View {
 
     private var modeCard: some View {
         HStack(spacing: 12) {
-            Image(systemName: launchIcon)
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(launchTint)
-                .frame(width: 38, height: 38)
-                .background(launchTint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
-                .accessibilityHidden(true)
+            let shown = simulated ? requestedHarnesses : launchHarnesses
+            if shown.count > 1 { HarnessStack(harnesses: shown, size: 34) }
+            else { HarnessLogo(harness: shown.first ?? options.harness, size: 26).frame(width: 36, height: 36) }
             VStack(alignment: .leading, spacing: 4) {
                 Text(simulated ? "Simulation" : "Exécution réelle · \(launchSummary)")
                     .font(.system(size: 14, weight: .semibold))
@@ -152,7 +187,12 @@ struct LaunchSheet: View {
                     .lineLimit(2).help(modeDescription)
             }
             Spacer(minLength: 0)
-            if resume == nil || !simulated {
+            if !requestedHarnesses.isEmpty, let graph = studio.graph {
+                Button("Passer en réel") { options.adopt(graph, profiles: studio.profiles) }
+                    .buttonStyle(StudioButton(prominent: true)).fixedSize()
+                    .help("Lancer les agents avec " + requestedHarnesses.map(\.title).joined(separator: ", "))
+                    .feedbackTarget("workflow.setup.real")
+            } else if resume == nil || !simulated {
                 Button(simulated ? "Choisir un modèle" : "Voir les modèles") {
                     if !simulated { selected = options.harness }
                     pane = .models
@@ -163,8 +203,7 @@ struct LaunchSheet: View {
             }
         }
         .padding(12)
-        .background(launchTint.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(launchTint.opacity(0.23)).allowsHitTesting(false) }
+        .studioCard(brand: simulated || launchHarnesses.count > 1 ? nil : launchTint)
     }
 
     private var usesLibraryDirectory: Bool {
@@ -208,16 +247,34 @@ struct LaunchSheet: View {
                     }
                     .padding(.horizontal, 10).frame(height: 34)
                     .background(fieldBackground(.directory))
+                    if !recentDirectories.isEmpty {
+                        Menu {
+                            ForEach(recentDirectories, id: \.self) { path in
+                                Button(NSString(string: path).abbreviatingWithTildeInPath) { options.directory = path }
+                            }
+                        } label: { Text("Récents") }
+                        .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Dossiers récents")
+                    }
                     Button("Choisir…", action: chooseDirectory)
                         .buttonStyle(StudioButton()).accessibilityLabel("Choisir le dossier de travail")
                         .feedbackTarget("workflow.setup.browse")
                 }
             }
+            if resume != nil, !simulated {
+                Toggle(isOn: $trustReadOnly) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Garder les réponses des agents en lecture seule").fontWeight(.medium)
+                        Text("Les harnais ne garantissent pas la lecture seule : un hook ou une extension a pu écrire. Décoche si tes agents en dépendent.")
+                            .font(.system(size: 11)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .feedbackTarget("workflow.setup.trust")
+            }
             WorkflowArgumentFields(arguments: $arguments, focus: $focus, jsonNavigation: jsonNavigation, fieldBackground: fieldBackground)
             HStack(spacing: 14) {
                 limit("Budget de sortie", field: .budget, placeholder: "Illimité", unit: "jetons", $options.budget)
                 limit("Agents simultanés", field: .concurrency, placeholder: "Auto", unit: "agents", $options.concurrency)
-                limit("Délai maximal", field: .timeoutMs, placeholder: "Par défaut", unit: "ms", $options.timeoutMs)
+                limit("Délai maximal", field: .timeoutMs, placeholder: "Par défaut", unit: timeout.unit.name, $timeout.amount)
             }
             Text("Le budget est vérifié avant de lancer chaque agent. Les agents déjà en cours peuvent le dépasser.")
                 .font(.system(size: 11)).foregroundStyle(Palette.muted)
@@ -232,9 +289,25 @@ struct LaunchSheet: View {
                 TextField(placeholder, text: value)
                     .textFieldStyle(.plain).monospacedDigit()
                     .focused($focus, equals: field)
-                    .accessibilityLabel(field == .timeoutMs ? "Délai maximal en millisecondes" : field == .concurrency ? "Nombre d’agents simultanés" : "Budget de sortie en jetons")
+                    .accessibilityLabel(field == .concurrency ? "Nombre d’agents simultanés" : "\(title) en \(unit)")
                     .feedbackTarget("workflow.setup.\(field)")
-                Text(unit).font(.system(size: 11)).foregroundStyle(Palette.muted).fixedSize()
+                if field == .timeoutMs {
+                    HStack(spacing: 2) {
+                        ForEach(WorkflowTimeout.Unit.allCases, id: \.self) { choice in
+                            StudioKeyButton { timeout.unit = choice } label: {
+                                Text(choice.rawValue).font(.system(size: 11, weight: .medium))
+                                    .frame(width: 32, height: 26)
+                            }
+                            .studioTab(selected: timeout.unit == choice)
+                            .accessibilityLabel("Délai en \(choice.name)")
+                            .help("Interpréter le nombre saisi en \(choice.name)")
+                            .feedbackTarget("workflow.setup.unit." + choice.rawValue)
+                        }
+                    }
+                    .fixedSize()
+                } else {
+                    Text(unit).font(.system(size: 11)).foregroundStyle(Palette.muted).fixedSize()
+                }
             }
             .padding(.horizontal, 10).frame(height: 34)
             .background(fieldBackground(field))
@@ -246,6 +319,10 @@ struct LaunchSheet: View {
         let shape = RoundedRectangle(cornerRadius: 8)
         let color = issue?.field == field ? Palette.rose : focus == field ? Palette.accent : Palette.line
         return shape.fill(Palette.background).overlay { shape.strokeBorder(color) }.allowsHitTesting(false)
+    }
+
+    private var recentDirectories: [String] {
+        Array(studio.recentProjects.filter { $0 != options.workingDirectory }.prefix(6))
     }
 
     private func chooseDirectory() {
@@ -262,21 +339,25 @@ struct LaunchSheet: View {
                 SectionCaption(text: "Harnais").padding(.horizontal, 8).padding(.bottom, 4)
                 ForEach(HarnessProfiles.supported) { harness in
                     Button { selected = harness } label: {
-                        HStack(spacing: 9) {
-                            Image(systemName: options.rules[harness] == nil ? "circle" : "checkmark.circle.fill")
-                                .foregroundStyle(options.rules[harness] == nil ? Palette.muted : Palette.mint)
-                                .accessibilityHidden(true)
+                        HStack(spacing: 8) {
+                            HarnessLogo(harness: harness, size: 24)
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(harness.title).fontWeight(.semibold).foregroundStyle(Palette.ink)
+                                HStack(spacing: 5) {
+                                    Text(harness.title).fontWeight(.semibold).foregroundStyle(Palette.ink)
+                                    if options.harness == harness {
+                                        Image(systemName: "play.fill").font(.system(size: 9))
+                                            .foregroundStyle(harness.tint)
+                                            .accessibilityLabel("Au lancement")
+                                    }
+                                }
                                 Text(modelCount(for: harness)).font(.system(size: 11)).foregroundStyle(Palette.muted)
                             }
                             Spacer(minLength: 0)
-                            if options.harness == harness {
-                                Image(systemName: "play.fill").font(.system(size: 10))
-                                    .accessibilityLabel("Au lancement")
-                            }
+                            Image(systemName: options.rules[harness] == nil ? "circle" : "checkmark.circle.fill")
+                                .foregroundStyle(options.rules[harness] == nil ? Palette.muted : Palette.mint)
+                                .accessibilityHidden(true)
                         }
-                        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8).frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .buttonStyle(StudioPlainButton(selected: selected == harness))
                     .accessibilityAddTraits(selected == harness ? .isSelected : [])
@@ -299,7 +380,7 @@ struct LaunchSheet: View {
                 }
             }
             .padding(14).frame(width: 196)
-            .background(Palette.sidebar)
+            .background(Palette.window)
             Divider().overlay(Palette.line)
             Group {
                 if pane == .models {
@@ -324,6 +405,7 @@ struct LaunchSheet: View {
         let active = options.harness == harness
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 9) {
+                HarnessLogo(harness: harness, size: 24)
                 Text(harness.title).font(.system(size: 16, weight: .semibold))
                 if active {
                     Label("Au lancement", systemImage: "checkmark.circle.fill")
@@ -368,18 +450,20 @@ struct LaunchSheet: View {
                     .lineLimit(1).truncationMode(.middle)
                     .help(rule.effectiveModel ?? "")
                     .feedbackTarget("workflow.policy.default-model")
-                    if !active {
-                        Button("Utiliser \(harness.title) au lancement") { options.harness = harness }
-                            .buttonStyle(StudioButton()).fixedSize()
-                            .feedbackTarget("workflow.default.\(harness.rawValue)")
-                    }
+                    if !active { useAtLaunch(harness) }
                 }
                 .frame(minHeight: 32)
             } else {
-                Text("Coche un modèle pour pouvoir l’utiliser au lancement.")
-                    .foregroundStyle(active ? Palette.amber : Palette.muted)
-                    .font(.system(size: 12))
-                    .frame(minHeight: 32)
+                HStack(spacing: 10) {
+                    Text(rule.automatic
+                         ? "Aucune restriction : les agents prennent le modèle réglé dans \(harness.title), ou celui du script."
+                         : "Cette connexion demande un modèle. Coche celui à utiliser au lancement.")
+                        .foregroundStyle(active && !rule.automatic ? Palette.amber : Palette.muted)
+                        .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    if !active, rule.automatic, options.rules[harness] != nil { useAtLaunch(harness) }
+                }
+                .frame(minHeight: 32)
             }
             Divider().overlay(Palette.line)
             Text("Modèles disponibles").fontWeight(.semibold)
@@ -392,10 +476,16 @@ struct LaunchSheet: View {
         .padding(.horizontal, 16).padding(.vertical, 12)
     }
 
+    private func useAtLaunch(_ harness: Harness) -> some View {
+        Button("Utiliser \(harness.title) au lancement") { options.harness = harness }
+            .buttonStyle(StudioButton()).fixedSize()
+            .feedbackTarget("workflow.default.\(harness.rawValue)")
+    }
+
     private func modelCount(for harness: Harness) -> String {
         guard let rule = options.rules[harness] else { return "Désactivé" }
         switch rule.models.count {
-        case 0: return "Choisir un modèle"
+        case 0: return rule.automatic ? "Modèle par défaut" : "Choisir un modèle"
         case 1: return "1 modèle"
         default: return "\(rule.models.count) modèles"
         }
@@ -504,7 +594,7 @@ struct LaunchSheet: View {
                     .feedbackTarget("workflow.setup.disk-issue")
             } else if let issue {
                 problem(issue)
-            } else if let failure {
+            } else if let failure = rejection?.error.localizedDescription {
                 Label(failure, systemImage: "exclamationmark.circle")
                     .font(.system(size: 12)).foregroundStyle(Palette.rose)
                     .lineLimit(3).textSelection(.enabled).help(failure)
@@ -518,9 +608,13 @@ struct LaunchSheet: View {
             }
             HStack(spacing: 9) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Label(launchSummary, systemImage: launchIcon)
-                        .font(.system(size: 12, weight: .medium)).foregroundStyle(launchTint)
-                        .lineLimit(1).truncationMode(.middle).help(launchSummary)
+                    HStack(spacing: 7) {
+                        if launchHarnesses.count > 1 { HarnessStack(harnesses: launchHarnesses, size: 22) }
+                        else { HarnessLogo(harness: launchHarnesses.first ?? options.harness, size: 16) }
+                        Text(launchSummary).foregroundStyle(Palette.ink)
+                            .lineLimit(1).truncationMode(.middle).help(launchSummary)
+                    }
+                    .font(.system(size: 12, weight: .medium))
                     if studio.dirty && !configureOnly {
                         Text("Les modifications du script seront enregistrées avant l’exécution.")
                             .font(.system(size: 11)).foregroundStyle(Palette.amber)
@@ -581,6 +675,7 @@ struct LaunchSheet: View {
         case .directory: "Choisir un dossier…"
         case .connection: "Utiliser la session locale"
         case .models(.fake), .script: "Voir le script"
+        case let .models(harness) where !simulated && options.rules[harness] == nil: "Autoriser \(harness.title)"
         case let .models(harness): pane == .models && selected == harness ? "Rechercher" : "Voir les modèles"
         case let .resources(harness): pane == .resources && selected == harness ? nil : "Voir les permissions"
         default: "Corriger"
@@ -594,6 +689,8 @@ struct LaunchSheet: View {
         case let .connection(harness):
             reveal(field)
             update(harness) { $0.selectProvider(nil) }
+        case let .models(harness) where harness.isReal && !simulated && options.rules[harness] == nil:
+            options.setEnabled(true, for: harness)
         case let .models(harness) where pane == .models && selected == harness:
             searchRequest += 1
         default:
@@ -625,31 +722,25 @@ struct LaunchSheet: View {
         }
     }
 
-    private func clearErrors() {
-        issue = nil
-        failure = nil
-    }
-
     private func submit(simulateOnly: Bool = false) {
-        clearErrors()
+        rejection = nil
         var options = self.options
         options.args = arguments.json
-        if let issue = arguments.issue ?? options.validationIssue(profiles: studio.profiles, simulateOnly: configureOnly || simulateOnly) {
-            self.issue = issue
-            reveal(issue.field)
-            return
-        }
         do {
+            if let issue = arguments.issue { throw issue }
+            options.timeoutMs = try timeout.milliseconds()
+            if let issue = options.validationIssue(profiles: studio.profiles, simulateOnly: configureOnly || simulateOnly) {
+                throw issue
+            }
             if configureOnly {
                 try studio.rememberLaunch(options)
                 dismiss()
             } else {
-                try studio.launch(options, acknowledgeUnconfirmed: acknowledge, simulateOnly: simulateOnly)
+                try studio.launch(options, acknowledgeUnconfirmed: acknowledge, trustReadOnly: trustReadOnly, simulateOnly: simulateOnly)
             }
-        } catch let issue as LaunchIssue {
-            self.issue = issue
         } catch {
-            failure = error.localizedDescription
+            rejection = (fields, error)
+            if let issue = error as? LaunchIssue { reveal(issue.field) }
         }
     }
 

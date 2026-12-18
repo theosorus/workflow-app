@@ -62,7 +62,8 @@ struct BuilderModel: Codable, Equatable {
 
     var title: String {
         if let model { return "\(harness.title) · \(model)" }
-        return harness == .fake ? "Simulation" : "\(harness.title) · Choisir un modèle"
+        if harness == .fake { return "Simulation" }
+        return providerID == nil ? "\(harness.title) · modèle par défaut" : "\(harness.title) · Choisir un modèle"
     }
 }
 
@@ -72,12 +73,39 @@ struct BuilderRequest: Encodable {
         let content: String
     }
 
+    struct Executor: Encodable {
+        let id: String
+        let models: [String]?
+        let defaultModel: String?
+    }
+
     let messages: [Turn]
+    let harnesses: [Executor]
     let script: String?
     let size: WorkflowSize
     let clarify: Bool
     let readOnly: Bool
     let constraints: [String]
+}
+
+struct BuilderEvent: Decodable {
+    let type: String
+    let attempt: Int?
+    let activity: RunEvent.Activity?
+
+    /// The Builder has no tools. Its activity is mostly the script being written.
+    var summary: String? {
+        switch type {
+        case "builder.repair": return "Corrige le script proposé"
+        case "builder.activity":
+            var steps: [AgentStep] = []
+            if let activity { AgentStep.append(activity, to: &steps) }
+            guard let step = steps.first, step.kind != .notice else { return nil }
+            if step.kind == .waiting { return "En attente du fournisseur · \(step.output ?? "")" }
+            return step.kind == .text ? "Écrit sa réponse" : step.headline
+        default: return nil
+        }
+    }
 }
 
 struct BuilderReply: Decodable {
@@ -88,6 +116,7 @@ struct BuilderReply: Decodable {
     let issues: [RuntimeError.Issue]?
     let warnings: [String]?
     let questions: [BuilderQuestion]?
+    var model: String? = nil
 }
 
 struct BuilderConversation: Codable, Identifiable {
@@ -101,6 +130,8 @@ struct BuilderConversation: Codable, Identifiable {
     var constraints: Set<BuilderConstraint> = []
     var outputTokens = 0
     var modelChoice: BuilderModel? = nil
+    /// Project folder the Builder may read and where the workflow's agents will work.
+    var directory: String?
     var draftAuthor: BuilderModel? = nil
     // As with the author, changes to the next request cannot alter an existing proposal.
     var draftReadOnly: Bool?
@@ -125,9 +156,35 @@ struct BuilderConversation: Codable, Identifiable {
         return "Nouvelle conversation"
     }
 
+    /// A folder written in the request is where the agents should work.
+    var namedDirectory: String? {
+        for message in messages.reversed() where message.role == .user {
+            let words = message.content.components(separatedBy: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'`«»()")))
+            for word in words where word.hasPrefix("/") || word.hasPrefix("~/") {
+                let path = NSString(string: word.trimmingCharacters(in: CharacterSet(charactersIn: ",;:.!?"))).expandingTildeInPath
+                var directory: ObjCBool = false
+                guard path.count > 1, FileManager.default.fileExists(atPath: path, isDirectory: &directory) else { continue }
+                return directory.boolValue ? path : Self.project(containing: URL(fileURLWithPath: path))
+            }
+        }
+        return nil
+    }
+
+    /// The agents need the project, not only the folder of the file that was named.
+    private static func project(containing file: URL) -> String {
+        let parent = file.deletingLastPathComponent()
+        let markers = [".git", "package.json", "Package.swift", "pyproject.toml", "Cargo.toml", "go.mod", "README.md"]
+        var folder = parent
+        for _ in 0..<8 where folder.path.count > 1 {
+            if markers.contains(where: { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }) { return folder.path }
+            folder.deleteLastPathComponent()
+        }
+        return parent.path
+    }
+
     var isBlank: Bool {
         messages.isEmpty && draft == nil && origin == nil && unsentText?.isEmpty != false
-            && modelChoice == nil && constraints.isEmpty && clarify && size == .unrestricted
+            && constraints.isEmpty && clarify && size == .unrestricted && directory == nil
     }
 
     static func digest(_ source: String) -> String {
@@ -162,6 +219,8 @@ final class WorkflowBuilder {
     var busy: Bool { requestTask != nil }
 
     private var requestTask: Task<Void, Never>?
+    private(set) var requestStarted: Date?
+    private(set) var progress: String?
     @ObservationIgnored private var analysisTask: Task<Void, Never>?
     @ObservationIgnored private var persistTask: Task<Void, Never>?
 
@@ -206,7 +265,11 @@ final class WorkflowBuilder {
 
     func create(runtime: RuntimeClient, origin: String? = nil, source: String? = nil) {
         guard !busy else { return }
-        let conversation = BuilderConversation(draft: source, origin: origin, originDigest: source.map(BuilderConversation.digest))
+        // Start where the user left off. Choosing the same model again for each
+        // conversation, or sending a request to the simulation by mistake, helps no one.
+        let usual = archive.conversations.first { $0.modelChoice != nil && !$0.messages.isEmpty }?.modelChoice
+        let conversation = BuilderConversation(draft: source, origin: origin, originDigest: source.map(BuilderConversation.digest),
+                                               modelChoice: usual)
         archive.conversations.removeAll(where: \.isBlank)
         archive.conversations.insert(conversation, at: 0)
         select(conversation.id, runtime: runtime)
@@ -232,6 +295,10 @@ final class WorkflowBuilder {
         }
     }
 
+    func setDirectory(_ path: String?) {
+        update { $0.directory = path }
+    }
+
     func link(to path: String, source: String) {
         update {
             $0.origin = path
@@ -240,7 +307,7 @@ final class WorkflowBuilder {
     }
 
     func send(runtime: RuntimeClient, environment: [String: String], authorization: [String],
-              context: [String] = [], retry: Bool = false) {
+              context: [String] = [], harnesses: @escaping @MainActor () async -> [BuilderRequest.Executor] = { [] }, retry: Bool = false) {
         guard !busy else { return }
         if !retry {
             guard canSend else { return }
@@ -261,22 +328,33 @@ final class WorkflowBuilder {
 
         issue = nil
         let conversation = self.conversation
-        let request = BuilderRequest(
+        let makeRequest = { (harnesses: [BuilderRequest.Executor]) in BuilderRequest(
             messages: conversation.messages.map { .init(role: $0.role, content: $0.requestContent) },
+            harnesses: harnesses,
             script: conversation.draft,
             size: conversation.size,
             clarify: conversation.clarify,
             readOnly: conversation.constraints.contains(.readOnly),
             constraints: BuilderConstraint.allCases.filter { conversation.constraints.contains($0) }.map(\.instruction) + context
-        )
+        ) }
         let author = modelChoice
+        let project = conversation.directory.flatMap { path -> String? in
+            var folder: ObjCBool = false
+            return FileManager.default.fileExists(atPath: path, isDirectory: &folder) && folder.boolValue ? path : nil
+        }
         let arguments = ["--executor", author.harness.rawValue] + (author.model.map { ["--model", $0] } ?? []) + authorization
+            + (project.map { ["--cwd", $0] } ?? [])
 
+        requestStarted = Date()
         requestTask = Task {
-            defer { requestTask = nil }
+            defer { requestTask = nil; requestStarted = nil; progress = nil }
             do {
+                let request = makeRequest(await harnesses())
                 let reply = try await withTemporaryFile("conversation.json", contents: try JSONEncoder().encode(request)) { file in
-                    try await runtime.json(BuilderReply.self, ["builder", "--request", "@\(file.path)"] + arguments, environment: environment)
+                    try await runtime.builderTurn(["--request", "@\(file.path)"] + arguments, environment: environment,
+                                                  harness: author.harness) { event in
+                        if let summary = event.summary { progress = summary }
+                    }
                 }
                 try Task.checkCancellation()
                 let diagnostics = (reply.issues ?? []).map { issue in
@@ -297,6 +375,7 @@ final class WorkflowBuilder {
                     graph = nil
                     analyze(runtime: runtime)
                 }
+                StudioNotifier.builderReplied(title: self.conversation.title, proposal: reply.script != nil)
             } catch is CancellationError {
                 issue = StudioError("Réponse interrompue.")
             } catch {

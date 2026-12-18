@@ -17,10 +17,7 @@ extension GraphNode {
 
     var tint: Color {
         switch kind {
-        case .agent: Palette.sky
-        case .parallel, .pipeline, .condition, .workflow: Palette.violet
         case .loop: Palette.amber
-        case .phase: Palette.accent
         default: Palette.muted
         }
     }
@@ -44,10 +41,50 @@ extension GraphNode {
     fileprivate func details(harness: Harness?, source: String?) -> String {
         guard let agent else { return detail ?? "" }
         let options = AgentParameters(source: source ?? "", agent: agent)
-        let executor = agent.executor.map { Harness(rawValue: $0)?.title ?? $0 }
-            ?? (options.computedExecutor ? "Selon le script" : harness?.title)
-        let model = agent.model ?? (options.computedModel && options.span(for: .model) != nil ? "Modèle calculé" : "Ligne \(line)")
+        let executor = agent.executor.map { Harness(scriptID: $0)?.title ?? $0 }
+            ?? (options.computedExecutor ? "Harnais selon le script" : harness?.title)
+        let model = agent.model ?? (options.computedModel && options.span(for: .model) != nil ? "modèle calculé" : nil)
         return [executor, model].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// The harness this agent actually runs with, or nil when it is simulated
+    /// or computed by the script.
+    func visibleHarness(inheriting harness: Harness?, source: String?) -> Harness? {
+        guard let agent else { return nil }
+        let options = AgentParameters(source: source ?? "", agent: agent)
+        guard let resolved = options.resolvedHarness(inheriting: harness ?? .fake) else { return nil }
+        return resolved.isReal ? resolved : nil
+    }
+
+    fileprivate func access(source: String?, readOnly: Bool) -> (icon: String, title: String)? {
+        guard let agent else { return nil }
+        let options = AgentParameters(source: source ?? "", agent: agent)
+        if readOnly || options.text(for: .mode) == "read-only" { return ("lock", "Lecture seule") }
+        if options.isExpression(.mode) { return ("curlybraces", "Accès calculé") }
+        return options.text(for: .isolation) == "worktree" ? ("arrow.triangle.branch", "Worktree isolé") : ("pencil", "Peut écrire")
+    }
+}
+
+/// A run drawn over the script it came from.
+struct GraphRun {
+    let nodes: [String: NodeProgress]
+    let active: Bool
+    let phase: String?
+}
+
+/// Agent titles wrap exactly as they will be drawn, so a card never clips one.
+private enum CardMetrics {
+    static let font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+    nonisolated(unsafe) private static let cache = NSCache<NSString, NSNumber>()
+
+    static func lines(_ title: String, width: CGFloat) -> Int {
+        let key = "\(Int(width))|\(title)" as NSString
+        if let known = cache.object(forKey: key) { return known.intValue }
+        let box = (title as NSString).boundingRect(with: CGSize(width: width - 2, height: .greatestFiniteMagnitude),
+                                                  options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
+        let count = min(4, max(1, Int((box.height / 15.5).rounded())))
+        cache.setObject(NSNumber(value: count), forKey: key)
+        return count
     }
 }
 
@@ -116,10 +153,9 @@ struct GraphLayout {
         let card: CGSize
         switch node.kind {
         case .agent:
-            let long = node.title.count > 55
-            let agentWidth = min(238, max(long ? 192 : 172, floor(width)))
-            let tall = agentWidth < 216 || node.title.count > 40 || node.title.contains("\n")
-            card = CGSize(width: agentWidth, height: long ? 98 : tall ? 82 : 66)
+            let agentWidth = min(248, max(node.title.count > 55 ? 200 : 184, floor(width)))
+            let lines = CardMetrics.lines(node.title, width: agentWidth - GraphCard.textInset)
+            card = CGSize(width: agentWidth, height: 68 + 16 * CGFloat(lines))
         case .phase where node.line == 0: card = CGSize(width: 100, height: 22)
         case .phase: card = CGSize(width: min(320, max(210, width)), height: node.title.count > 30 ? 42 : 26)
         case .lane:
@@ -219,6 +255,10 @@ struct WorkflowCanvas: View {
     var defaultHarness: Harness? = nil
     var openScript: (() -> Void)? = nil
     var navigation = 0
+    var run: GraphRun? = nil
+    var readOnly: Set<Harness> = []
+    /// Route an agent to another harness directly from its card.
+    var route: ((GraphNode, Harness?) -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
@@ -453,7 +493,8 @@ struct WorkflowCanvas: View {
 
     private func closeIndex() {
         indexOpen = false
-        focus(.index)
+        // The list still owns the focus while it disappears.
+        Task { focus(.index) }
     }
 
     private func index(_ layout: GraphLayout, viewport: CGSize) -> some View {
@@ -575,6 +616,18 @@ struct WorkflowCanvas: View {
         }
     }
 
+    @ViewBuilder
+    private func harnessMenu(_ node: GraphNode, current: Harness?, route: @escaping (GraphNode, Harness?) -> Void) -> some View {
+        Section("Harnais de « \(node.title) »") {
+            ForEach(HarnessProfiles.supported) { harness in
+                Button { route(node, harness) } label: {
+                    Text(harness.title + (harness == current ? "  ✓" : ""))
+                }
+            }
+            Button("Suivre le réglage du workflow") { route(node, nil) }
+        }
+    }
+
     private func diagram(_ layout: GraphLayout, zoom: CGFloat) -> some View {
         ZStack(alignment: .topLeading) {
             Canvas { context, _ in
@@ -594,9 +647,13 @@ struct WorkflowCanvas: View {
                     if node.line > 0 {
                         let title = node.kind == .agent ? "Agent, \(node.title)" : node.controlTitle
                         let details = node.details(harness: defaultHarness, source: graph.source)
-                        let line = node.agent != nil && node.agent?.model == nil ? nil : "Ligne \(node.line)"
+                        let harness = node.visibleHarness(inheriting: defaultHarness, source: graph.source)
+                        let line = "Ligne \(node.line)"
                         StudioKeyButton(inTabOrder: selection == node.id) { select(node.id, reveal: false) } label: {
-                            GraphCard(node: node, selected: selection == node.id, details: details, compact: card.frame.width < 216)
+                            GraphCard(node: node, selected: selection == node.id, details: details, harness: harness,
+                                      access: node.access(source: graph.source, readOnly: harness.map(readOnly.contains) ?? false),
+                                      run: run)
+                                .equatable()
                                 .frame(width: card.frame.width, height: card.frame.height)
                         }
                         .buttonStyle(.plain)
@@ -606,6 +663,7 @@ struct WorkflowCanvas: View {
                         .accessibilityLabel(title)
                         .accessibilityValue([details, line].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
                         .accessibilityAddTraits(selection == node.id ? .isSelected : [])
+                        .contextMenu { if node.kind == .agent, let route { harnessMenu(node, current: harness, route: route) } }
                         .feedbackTarget("graph.node.\(node.id)")
                     } else {
                         Label(node.title, systemImage: node.id == "entry" ? "arrow.down.to.line" : "arrow.down.circle")
@@ -622,13 +680,28 @@ struct WorkflowCanvas: View {
     }
 }
 
-private struct GraphCard: View {
+private struct GraphCard: View, Equatable {
+    static let textInset: CGFloat = 54
+
     let node: GraphNode
     let selected: Bool
     let details: String
-    let compact: Bool
+    let harness: Harness?
+    let access: (icon: String, title: String)?
+    let run: GraphRun?
     @State private var hovered = false
     @Environment(\.colorSchemeContrast) private var contrast
+
+    // A run refreshes the graph for every event. Only redraw the card it concerns.
+    nonisolated static func == (a: GraphCard, b: GraphCard) -> Bool {
+        MainActor.assumeIsolated {
+            a.node.id == b.node.id && a.node.title == b.node.title && a.node.detail == b.node.detail && a.node.line == b.node.line
+                && a.node.children.count == b.node.children.count
+                && a.selected == b.selected && a.details == b.details && a.harness == b.harness && a.access?.title == b.access?.title
+                && a.run?.active == b.run?.active && a.run?.phase == b.run?.phase
+                && a.run?.nodes[a.node.id]?.signature == b.run?.nodes[b.node.id]?.signature
+        }
+    }
 
     var body: some View {
         Group {
@@ -642,51 +715,84 @@ private struct GraphCard: View {
         .onHover { hovered = $0 }
     }
 
+    private var progress: NodeProgress? { run?.nodes[node.id] }
+
     private var agent: some View {
-        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
-        let edge = selected ? node.tint : hovered || contrast == .increased ? Palette.muted : Palette.line
-        return HStack(spacing: 10) {
-            if !compact {
-                Image(systemName: node.icon)
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(selected ? Palette.background : node.tint)
-                    .frame(width: 32, height: 32)
-                    .background(selected ? node.tint : node.tint.opacity(0.11),
-                                in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(node.title).font(.system(size: 13, weight: .semibold)).lineLimit(node.title.count > 55 ? 4 : 3)
-                    .foregroundStyle(Palette.ink)
-                HStack(spacing: 5) {
-                    if compact { Image(systemName: node.icon).foregroundStyle(node.tint) }
-                    Text(details).lineLimit(1)
-                        .foregroundStyle(selected ? node.tint : Palette.muted)
+        let failed = progress.map { $0.failed > 0 && $0.running == 0 } ?? false
+        return VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 10) {
+                HarnessLogo(harness: harness ?? .fake, size: 20).padding(.top, 1)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(node.title).font(Font(CardMetrics.font)).foregroundStyle(Palette.ink)
+                        .lineLimit(4).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    Text(details).font(.system(size: 11.5)).foregroundStyle(Palette.muted)
+                        .lineLimit(1).truncationMode(.middle)
                 }
-                .font(.system(size: 11))
+                Spacer(minLength: 0)
             }
+            .padding(.horizontal, 12).padding(.top, 10)
+            Spacer(minLength: 0)
+            Rectangle().fill(Color.white.opacity(0.09)).frame(height: 1)
+            footer.font(.system(size: 11.5)).lineLimit(1).padding(.horizontal, 12).frame(height: 28)
         }
-        .padding(.horizontal, compact ? 10 : 11)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background {
-            shape.fill(hovered ? Palette.elevated : Palette.card)
-            if selected { shape.fill(node.tint.opacity(0.09)) }
+        .studioCard(tone: failed ? Palette.rose : nil, brand: harness?.tint, selected: selected, hovered: hovered)
+        .shadow(color: selected ? .black.opacity(0.35) : .clear, radius: 10, y: 3)
+        .opacity(run?.active == true && progress == nil ? 0.62 : 1)
+    }
+
+    @ViewBuilder private var footer: some View {
+        if let progress {
+            HStack(spacing: 6) {
+                if progress.running > 0 {
+                    WorkSpinner(size: 11)
+                    Text(progress.latest?.headline ?? "Démarre").truncationMode(.middle)
+                        .foregroundStyle(progress.latest?.blocked == nil ? Palette.sky : Palette.amber)
+                        .help(progress.latest?.blocked ?? "")
+                } else if progress.failed > 0 {
+                    Image(systemName: "exclamationmark.circle").foregroundStyle(Palette.rose)
+                    Text(progress.calls.count == 1 ? "Échec" : "\(progress.failed) échec\(progress.failed > 1 ? "s" : "") sur \(progress.calls.count)")
+                        .foregroundStyle(Palette.rose)
+                } else {
+                    Image(systemName: "checkmark.circle").foregroundStyle(Palette.mint)
+                    Text("Terminé").foregroundStyle(Palette.mint)
+                }
+                Spacer(minLength: 4)
+                if progress.calls.count > 1 {
+                    Text("\(progress.done) / \(progress.calls.count)").monospacedDigit().foregroundStyle(Palette.muted).fixedSize()
+                } else if progress.running > 0, let start = progress.latest?.startedAt {
+                    ElapsedTime(since: start).foregroundStyle(Palette.muted)
+                } else if let duration = progress.latest?.durationMs {
+                    Text(runDuration(duration)).monospacedDigit().foregroundStyle(Palette.muted).fixedSize()
+                }
+            }
+        } else {
+            HStack(spacing: 6) {
+                if run?.active == true {
+                    Image(systemName: "circle.dotted")
+                    Text("À venir")
+                } else if let access {
+                    Image(systemName: access.icon)
+                    Text(access.title)
+                }
+                Spacer(minLength: 4)
+                Text("L. \(node.line)").monospacedDigit().fixedSize()
+            }
+            .foregroundStyle(Palette.muted)
         }
-        .overlay { shape.strokeBorder(edge, lineWidth: selected ? 1.5 : 1) }
-        .shadow(color: selected ? node.tint.opacity(0.08) : .clear, radius: 10)
     }
 
     private var phase: some View {
         HStack(spacing: 9) {
-            Rectangle().fill(Palette.accent.opacity(0.3)).frame(height: 1)
+            Rectangle().fill(Palette.line).frame(height: 1)
             HStack(spacing: 6) {
                 Image(systemName: node.icon).font(.system(size: 11))
                 Text(node.title).lineLimit(2).font(.system(size: 13, weight: .semibold)).multilineTextAlignment(.center)
             }
-            .foregroundStyle(selected || hovered ? Palette.ink : Palette.accent)
+            .foregroundStyle(run?.active == true && run?.phase == node.title ? Palette.sky : selected || hovered ? Palette.ink : Palette.muted)
             .padding(.horizontal, 7).frame(maxHeight: .infinity)
             .background(activeFill, in: RoundedRectangle(cornerRadius: 6))
             .layoutPriority(1)
-            Rectangle().fill(Palette.accent.opacity(0.3)).frame(height: 1)
+            Rectangle().fill(Palette.line).frame(height: 1)
         }
     }
 
@@ -822,7 +928,11 @@ private struct GraphIndex: View {
                                 let node = card.node
                                 Button { choose(node) } label: {
                                     HStack(spacing: 8) {
-                                        Image(systemName: node.icon).foregroundStyle(node.tint).frame(width: 18)
+                                        if let nodeHarness = node.visibleHarness(inheriting: harness, source: source) {
+                                            HarnessLogo(harness: nodeHarness, size: 18).frame(width: 18)
+                                        } else {
+                                            Image(systemName: node.icon).foregroundStyle(node.tint).frame(width: 18)
+                                        }
                                         Text(node.indexTitle).lineLimit(3).multilineTextAlignment(.leading)
                                         Spacer(minLength: 4)
                                         if node.id == selection { Image(systemName: "checkmark") }

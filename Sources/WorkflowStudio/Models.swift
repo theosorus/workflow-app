@@ -183,6 +183,10 @@ struct AgentCall: Decodable {
     let requestedExecutor: String?
     let model: String?
     let phase: String?
+    /// The node of `dw graph` that issued this call, when dw could locate it.
+    var node: String? = nil
+
+    var harness: Harness? { Harness(scriptID: requestedExecutor ?? executor) }
 }
 
 struct RuntimePermissionGap: Decodable {
@@ -201,9 +205,17 @@ struct RunEvent: Decodable {
         let effectsUncertain: Bool?
     }
     struct HarnessInfo: Decodable { let model: String? }
+    struct Worktree: Decodable {
+        let path: String
+        let kept: Bool
+    }
 
     struct Activity: Decodable {
         let kind: String
+        var id: String? = nil
+        var ok: Bool? = nil
+        var level: String? = nil
+        var code: String? = nil
         let text: String?
         let tool: String?
         let message: String?
@@ -232,6 +244,8 @@ struct RunEvent: Decodable {
     let originalPermissionGaps: [RuntimePermissionGap]?
     let rerun: Rerun?
     let harness: HarnessInfo?
+    var worktree: Worktree? = nil
+    var isolation: String? = nil
     let attempts: Int?
     let call: AgentCall?
     let usage: RunUsage?
@@ -266,6 +280,15 @@ struct HistoryRun: Decodable, Identifiable {
     let generation: Int?
     let unfinishedWriters: Int?
     let incompleteTail: Bool?
+    var failure: RuntimeError? = nil
+    var executors: [String]? = nil
+    var durationMs: Double? = nil
+    var usage: RunUsage? = nil
+
+    var harnesses: [Harness] {
+        let known = Set((executors ?? []).compactMap(Harness.init(scriptID:)))
+        return HarnessProfiles.supported.filter(known.contains)
+    }
 
     var id: String { runId }
     var date: Date { Date(timeIntervalSince1970: updatedAt / 1_000) }
@@ -279,6 +302,8 @@ struct RunInspection: Decodable {
         let reused: Int
         let status: String?
         let unconfirmed: Bool?
+        var failure: RuntimeError? = nil
+        var durationMs: Double? = nil
     }
 
     struct Entry: Decodable, Identifiable {

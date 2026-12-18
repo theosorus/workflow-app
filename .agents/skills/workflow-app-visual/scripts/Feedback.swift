@@ -121,6 +121,16 @@ final class FeedbackHost {
         }
     }
 
+    /// A list that scrolls itself (ScrollViewReader) does not report the new
+    /// positions of its controls. A one-point resize makes SwiftUI measure again.
+    func refreshFrames() async throws {
+        let size = window.contentLayoutRect.size
+        window.setContentSize(CGSize(width: size.width, height: size.height + 1))
+        try await Task.sleep(for: .milliseconds(120))
+        window.setContentSize(size)
+        try await Task.sleep(for: .milliseconds(120))
+    }
+
     func rejectsMissingControl(_ identifier: String) -> Bool {
         frames.controls[identifier] == nil && (try? control(identifier)) == nil
     }
@@ -416,7 +426,7 @@ private func verifyBuilderModel(runtime: RuntimeSettings, storage: URL, output: 
             }
             return "Le contrôle du catalogue a sélectionné dw-balanced sur Claude Code."
         }
-        try await trace.record("retrouver-modele", expecting: "Une nouvelle conversation reste en simulation et l’ancienne retrouve son modèle", host: host) {
+        try await trace.record("retrouver-modele", expecting: "Le choix d’une conversation sans échange reste propre à cette conversation", host: host) {
             studio.builder.create(runtime: studio.runtime)
             guard studio.builder.modelChoice.harness == .fake else {
                 throw StudioError("Le choix du premier échange s’est propagé à l’autre conversation.")
@@ -469,6 +479,10 @@ struct Feedback {
         if suite == "codex-local" {
             return try await LocalCodexProof.run(runtime: runtime, storage: work, output: output, size: sizes[0], endpoint: arguments[5])
         }
+        // Real accounts and real credits. Only ever on explicit request.
+        if suite == "real" {
+            return try await RealHarnessJourney.run(runtime: runtime, storage: work, output: output, size: sizes[0])
+        }
         var runs: [FeedbackRun] = []
         let fixture = RuntimeSettings(cli: arguments[5])
         for size in sizes {
@@ -480,6 +494,9 @@ struct Feedback {
             }
             if enabled("library") {
                 runs.append(await verifyLibrary(runtime: runtime, storage: work, output: output, size: size))
+            }
+            if enabled("harnesses") {
+                runs.append(await verifyHarnesses(runtime: runtime, storage: work, output: output, size: size))
             }
             if enabled("accessibility") {
                 runs.append(await verifyAccessibility(runtime: fixture, storage: work, output: output, size: size))

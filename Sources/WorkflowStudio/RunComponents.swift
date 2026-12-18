@@ -6,26 +6,33 @@ struct StatusMark: View {
 
     private var style: (text: String, icon: String, color: Color) {
         switch status {
-        case "running": ("En cours", "waveform", Palette.sky)
-        case "completed", "ok": ("Terminé", "checkmark.circle.fill", Palette.mint)
-        case "cached": ("Réutilisé", "arrow.counterclockwise.circle.fill", Palette.sky)
+        case "running": ("En cours", "circle.dotted", Palette.sky)
+        case "completed", "ok": ("Terminé", "checkmark.circle", Palette.mint)
+        case "cached": ("Réutilisé", "arrow.counterclockwise.circle", Palette.mint)
         case "aborted": ("Arrêté", "stop.circle", Palette.amber)
         case "skipped": ("Ignoré", "forward.end.circle", Palette.muted)
         case "partial": ("Résultat partiel", "exclamationmark.circle", Palette.amber)
-        case "incomplete", "unfinished": ("Incomplet", "clock.badge.exclamationmark", Palette.amber)
-        case "unconfirmed": ("Arrêt non confirmé", "exclamationmark.triangle", Palette.amber)
-        case "corrupt": ("Journal endommagé", "exclamationmark.triangle", Palette.rose)
-        case "unreadable": ("Illisible", "exclamationmark.triangle", Palette.rose)
-        default: ("Échec", "xmark.circle.fill", Palette.rose)
+        case "incomplete", "unfinished": ("Incomplet", "exclamationmark.circle", Palette.amber)
+        case "unconfirmed": ("Arrêt non confirmé", "exclamationmark.circle", Palette.amber)
+        case "corrupt": ("Journal endommagé", "exclamationmark.circle", Palette.rose)
+        case "unreadable": ("Illisible", "exclamationmark.circle", Palette.rose)
+        default: ("Échec", "exclamationmark.circle", Palette.rose)
         }
     }
 
+    var text: String { style.text }
+    var icon: String { style.icon }
+    var color: Color { style.color }
+
     var body: some View {
-        Label(style.text, systemImage: style.icon)
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(style.color)
-            .lineLimit(1)
-            .accessibilityElement(children: .combine)
+        HStack(spacing: 6) {
+            if status == "running" { WorkSpinner() } else { Image(systemName: icon) }
+            Text(text)
+        }
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(color)
+        .lineLimit(1)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -65,11 +72,24 @@ struct RunMetric: View {
     }
 }
 
+struct ElapsedTime: View {
+    let since: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: since, by: 1)) { time in
+            let seconds = Int(max(0, time.date.timeIntervalSince(since)))
+            let clock = String(format: "%d:%02d", seconds / 60 % 60, seconds % 60)
+            Text(seconds < 3_600 ? clock : String(format: "%d:%02d:%02d", seconds / 3_600, seconds / 60 % 60, seconds % 60))
+                .monospacedDigit().fixedSize()
+        }
+    }
+}
+
 func runDuration(_ milliseconds: Double) -> String {
     guard milliseconds.isFinite, milliseconds / 1_000 < Double(Int.max) else { return "Inconnue" }
     let ms = max(0, milliseconds)
     if ms < 1_000 { return "\(Int(ms)) ms" }
-    if ms < 60_000 { return (ms / 1_000).formatted(.number.precision(.fractionLength(1))) + " s" }
+    if ms < 60_000 { return (ms / 1_000).formatted(.number.precision(.fractionLength(ms < 10_000 ? 1 : 0))) + " s" }
     let seconds = Int(ms / 1_000)
     if seconds < 3_600 { return "\(seconds / 60) min \(seconds % 60) s" }
     return "\(seconds / 3_600) h \((seconds % 3_600) / 60) min"
@@ -90,8 +110,10 @@ extension EnvironmentValues {
 /// Only offer a formatted view when the complete result fits on screen in a
 /// reasonable number of rows. Copy and export always use the original string.
 enum ResultPreview {
-    static let byteLimit = 6_000
-    static let rowLimit = 80
+    static let byteLimit = 60_000
+    static let rowLimit = 400
+    /// Unformatted text starts with an excerpt. The full text stays one click away.
+    static let excerpt = 12_000
 
     case fields(ResultOutline)
     case report(AgentReport)
@@ -122,9 +144,10 @@ struct ResultCard: View {
     @State private var formatted: ResultPreview?
 
     var body: some View {
-        let shortened = !expanded && value.utf8.count > ResultPreview.byteLimit
-        let preview = shortened ? String(value.prefix(ResultPreview.byteLimit)) : value
-        let canExpand = expanded || preview.utf8.count < value.utf8.count
+        let raw = formatted == nil || showSource
+        let shortened = raw && !expanded && value.utf8.count > ResultPreview.excerpt
+        let preview = shortened ? String(value.prefix(ResultPreview.excerpt)) : value
+        let canExpand = raw && (expanded || preview.utf8.count < value.utf8.count)
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 9) {
                 Image(systemName: "text.alignleft").foregroundStyle(kind == .workflow ? Palette.mint : Palette.sky)

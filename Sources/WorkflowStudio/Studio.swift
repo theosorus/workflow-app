@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 @Observable
 final class Studio {
     enum Area: String {
-        case library = "Bibliothèque", workflow = "Workflow", builder = "Builder", history = "Historique"
+        case library = "Tableau", workflow = "Workflow", builder = "Builder", history = "Historique"
     }
 
     enum Tab: String, CaseIterable {
@@ -90,7 +90,7 @@ final class Studio {
     var searchOpen = false
     var notice: String?
     var runSetup = false {
-        didSet { if !runSetup { resumeRun = nil } }
+        didSet { if !runSetup { resumeRun = nil; resumesFailedAgents = false } }
     }
     private struct LaunchRequest {
         let path: String
@@ -99,6 +99,8 @@ final class Studio {
     private var pendingLaunch: LaunchRequest?
     var workflowSettingsOpen = false
     private(set) var resumeRun: HistoryRun?
+    /// Retrying an agent from its run means keeping what the others found.
+    private(set) var resumesFailedAgents = false
     var settingsOpen = false
     let historyBrowser = HistoryBrowser()
     var history: [HistoryRun] { historyBrowser.runs }
@@ -110,10 +112,21 @@ final class Studio {
         get { library.keepReceipts ?? true }
         set { library.keepReceipts = newValue; persist() }
     }
+    /// The most recent executions, for the board and the sidebar. The history
+    /// screen keeps its own selection, filters and pagination.
+    private(set) var recentRuns: [HistoryRun] = []
+    @ObservationIgnored private var recentTask: Task<Void, Never>?
+    @ObservationIgnored private var scriptProfiles: [String: (date: Date?, profile: ScriptProfile)] = [:]
     var liveRun: LiveRun?
     var liveRunPath: String?
     var visibleRun: LiveRun? { liveRunPath == selectedFile?.path ? liveRun : nil }
     private var liveRunSource: String?
+
+    /// Progress can only be drawn over the exact script that was launched.
+    var liveNodes: [String: NodeProgress] {
+        guard let run = visibleRun, let liveRunSource, source.utf8.elementsEqual(liveRunSource.utf8) else { return [:] }
+        return NodeProgress.byNode(run)
+    }
 
     /// The location describes the exact bytes submitted, never a subsequent edit.
     var runErrorLine: Int? {
@@ -180,6 +193,37 @@ final class Studio {
 
     func showLibrary() {
         area = .library
+        refreshRecentRuns()
+    }
+
+    func refreshRecentRuns() {
+        recentTask?.cancel()
+        let runtime = self.runtime, journal = self.journal
+        guard runtime.pathIssue == nil, FileManager.default.fileExists(atPath: journal.path) else { return }
+        recentTask = Task {
+            guard let history = try? await runtime.json(RunHistory.self, ["runs", "--journal-dir", journal.path, "--limit", "80"]),
+                  !Task.isCancelled else { return }
+            recentRuns = history.runs
+        }
+    }
+
+    func recentRuns(of file: WorkflowFile) -> [HistoryRun] {
+        recentRuns.filter { library.previousRuns?[$0.id]?.path == file.path }
+    }
+
+    /// What a script asks for, without starting dw for every file of the library.
+    func scriptProfile(_ file: WorkflowFile) -> ScriptProfile {
+        let date = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
+        if let cached = scriptProfiles[file.path], cached.date == date { return cached.profile }
+        let profile = ScriptProfile(source: (try? String(contentsOf: file.url, encoding: .utf8)) ?? "")
+        scriptProfiles[file.path] = (date, profile)
+        return profile
+    }
+
+    func harnesses(of file: WorkflowFile) -> [Harness] {
+        let profile = scriptProfile(file)
+        guard let launch = file.launch, launch.harness.isReal, profile.inherits else { return profile.harnesses }
+        return HarnessProfiles.supported.filter { $0 == launch.harness || profile.harnesses.contains($0) }
     }
 
     private func navigate(to area: Area) {
@@ -388,12 +432,11 @@ final class Studio {
     }
 
     func createScript() {
-        let panel = NSSavePanel()
-        panel.title = "Créer un workflow"
-        panel.allowedContentTypes = [.javaScript]
-        panel.nameFieldStringValue = "workflow.js"
-        guard panel.runModal() == .OK, let url = panel.url, allowSwitch() else { return }
-        let name = JSONValue.literal(url.deletingPathExtension().lastPathComponent)
+        guard allowSwitch() else { return }
+        let url: URL
+        do { url = try WorkflowTemplate.destination(in: storage, named: "nouveau workflow") }
+        catch { notice = error.localizedDescription; return }
+        let name = JSONValue.literal("Nouveau workflow")
         let source = """
         export const meta = {
           name: \(name),
@@ -434,8 +477,9 @@ final class Studio {
             let choice = builder.modelChoice
             var author: [Harness: WorkflowHarness] = [:]
             if choice.harness != .fake {
-                guard let model = choice.model, !model.isEmpty else { throw StudioError("Choisis le modèle du builder.") }
-                author[choice.harness] = WorkflowHarness(providerID: choice.providerID, models: [model], defaultModel: model)
+                let model = choice.model.flatMap { $0.isEmpty ? nil : $0 }
+                guard model != nil || choice.providerID == nil else { throw StudioError("Choisis le modèle du Builder pour cette connexion.") }
+                author[choice.harness] = WorkflowHarness(providerID: choice.providerID, models: model.map { [$0] } ?? [], defaultModel: model)
             }
             let authorization = try WorkflowHarness.authorization(author)
             let environment = try profiles.runtimeEnvironment(for: author, connectionsOnly: true)
@@ -448,8 +492,42 @@ final class Studio {
                 let servers = profile.mcpServers.filter { rule.mcpServers?.contains($0.id) == true }.map(\.name).joined(separator: ", ")
                 return "Harnais autorisé pour l’exécution de ce workflow \(harness.rawValue). Modèles autorisés \(rule.models.joined(separator: ", ")). Skills sélectionnables \(names). Serveurs MCP sélectionnables \(servers)."
             }
-            builder.send(runtime: runtime, environment: environment, authorization: authorization, context: context, retry: retry)
+            let text = builder.conversation.messages.filter { $0.role == .user }.map(\.content).joined(separator: "\n") + "\n" + builder.input
+            let named = HarnessMention.all(in: text)
+            builder.send(runtime: runtime, environment: environment, authorization: authorization, context: context, harnesses: { [self] in
+                if choice.harness.isReal { await loadCatalogs(for: named.filter { policy[$0]?.models.isEmpty != false }) }
+                return HarnessProfiles.supported.map { harness in
+                    let rule = policy[harness]
+                    // The whole catalog, or nothing: a partial list would make dw reject a valid model.
+                    let known = rule.flatMap { $0.models.isEmpty ? nil : $0.models }
+                        ?? (named.contains(harness) ? modelCatalog.identifiers(for: catalogKey(harness, providerID: rule?.providerID)) : nil)
+                    return BuilderRequest.Executor(id: harness.rawValue, models: known, defaultModel: rule?.effectiveModel)
+                }
+            }, retry: retry)
         } catch { builder.issue = StudioError(cause: error) }
+    }
+
+    func catalogKey(_ harness: Harness, providerID: UUID?) -> ModelCatalog.Key {
+        ModelCatalog.Key(harness: harness, providerID: providerID, revision: profiles.revision, runtime: library.settings)
+    }
+
+    /// Catalogs load in the background so a model named in a prompt resolves to
+    /// its exact id. Simulated conversations never start a harness.
+    func prepareBuilderCatalogs() {
+        guard builder.modelChoice.harness.isReal else { return }
+        for harness in HarnessMention.all(in: builder.input) where runtime.executable(for: harness) != nil {
+            modelCatalog.load(catalogKey(harness, providerID: nil), runtime: runtime, profiles: profiles)
+        }
+    }
+
+    /// Give the catalogs a few seconds. The request is still useful without them.
+    private func loadCatalogs(for harnesses: [Harness]) async {
+        let keys = harnesses.filter { runtime.executable(for: $0) != nil }.map { catalogKey($0, providerID: nil) }
+        for key in keys { modelCatalog.load(key, runtime: runtime, profiles: profiles) }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(6))
+        while keys.contains(where: { modelCatalog.state(for: $0) == .loading }), ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(80))
+        }
     }
 
     func applyBuilderDraft(createNew: Bool) {
@@ -530,27 +608,11 @@ final class Studio {
         let initial = (file.launch ?? LaunchOptions(directory: file.url.deletingLastPathComponent().path))
             .migrated(using: profiles)
         var options = initial
+        if file.launch == nil, let project = proposal.directory ?? proposal.namedDirectory ?? recentProjects.first { options.directory = project }
         if proposal.draftReadOnly == true { options.requestReadOnly() }
         defer { if options != initial { storeLaunch(options, for: file) } }
-        guard let author = proposal.proposalAuthor, author.harness != .fake, let model = author.model, !model.isEmpty else { return }
-        let agents = graph?.flattened.compactMap(\.agent) ?? []
-        let routedToAuthor: (AgentSource) -> Bool = { agent in
-            AgentParameters(source: graph?.source ?? "", agent: agent)
-                .resolvedHarness(inheriting: author.harness) == author.harness
-        }
-        guard agents.contains(where: routedToAuthor) else { return }
-        if var rule = options.rules[author.harness] {
-            if rule.models.isEmpty {
-                rule.selectProvider(author.providerID)
-                rule.selectModel(model, selected: true)
-                options.rules[author.harness] = rule
-            }
-        } else {
-            options.rules[author.harness] = .fromProfile(profiles[author.harness], providerID: author.providerID,
-                                                         models: [model], defaultModel: model)
-            if options.defaultAccess == .readOnly { options.rules[author.harness]?.permissions = .readOnly }
-        }
-        if options.harness == .fake || agents.allSatisfy(routedToAuthor) { options.harness = author.harness }
+        guard let author = proposal.proposalAuthor, author.harness.isReal, let graph else { return }
+        options.adopt(graph, profiles: profiles, author: author)
     }
 
     private func remember(_ url: URL) {
@@ -628,15 +690,17 @@ final class Studio {
         guard selectedFile != nil else { return true }
         refreshDocument()
         guard dirty || fileIssue == .missing else { return true }
-        let saveElsewhere = fileIssue != nil
+        // A plain unsaved edit is written silently: asking would only repeat
+        // what the user already decided by moving on.
+        guard fileIssue != nil else { return save() }
         let alert = NSAlert()
-        alert.messageText = saveElsewhere ? "Conserver une copie du script en mémoire ?" : "Enregistrer les modifications du script ?"
-        alert.informativeText = selectedFile?.url.lastPathComponent ?? ""
-        alert.addButton(withTitle: saveElsewhere ? "Enregistrer une copie…" : "Enregistrer")
-        alert.addButton(withTitle: "Fermer sans enregistrer")
+        alert.messageText = fileIssue == .missing ? "Le fichier a disparu" : "Le fichier a changé sur le disque"
+        alert.informativeText = "Conserver une copie de ta version de « \(selectedFile?.title ?? "ce workflow") » ?"
+        alert.addButton(withTitle: "Enregistrer une copie…")
+        alert.addButton(withTitle: "Continuer sans copie")
         alert.addButton(withTitle: "Annuler")
         switch alert.runModal() {
-        case .alertFirstButtonReturn: return saveElsewhere ? saveCopy() : save()
+        case .alertFirstButtonReturn: return saveCopy()
         case .alertSecondButtonReturn: return true
         default: return false
         }
@@ -686,6 +750,42 @@ final class Studio {
         change(&draft)
         agentDrafts[id] = draft.isEmpty ? nil : draft
         draftReview.schedule(agentDrafts, graph: graph, runtime: runtime, filename: file.url.lastPathComponent)
+    }
+
+    /// Project folders already used for a launch, latest first. The folders of
+    /// the app itself only hold scripts.
+    var recentProjects: [String] {
+        let runs = recentRuns.compactMap { library.previousRuns?[$0.id]?.options.directory }
+        let others = (library.previousRuns ?? [:]).values.map(\.options.directory) + library.files.compactMap { $0.launch?.directory }
+        var seen: Set<String> = []
+        return (runs + others.sorted()).filter { path in
+            var directory: ObjCBool = false
+            return !path.hasPrefix(storage.path) && FileManager.default.fileExists(atPath: path, isDirectory: &directory)
+                && directory.boolValue && seen.insert(path).inserted
+        }
+    }
+
+    var readOnlyHarnesses: Set<Harness> {
+        Set((selectedFile?.launch?.rules ?? [:]).filter { $0.value.permissions == .readOnly }.map(\.key))
+    }
+
+    /// Change the harness of one agent in the script, right away. Other pending
+    /// edits of the inspector stay pending.
+    func route(_ node: GraphNode, to harness: Harness?) {
+        guard node.agent != nil, !analyzing else { return }
+        let alone = agentDrafts.isEmpty
+        changeAgent(node.id) { $0.fields[.executor] = harness?.rawValue ?? "" }
+        if let harness { allow(harness) }
+        if alone, !agentDrafts.isEmpty { applyAgentDrafts() }
+    }
+
+    /// Picking a harness for an agent is also the decision to use it here.
+    func allow(_ harness: Harness) {
+        guard harness.isReal, let file = selectedFile else { return }
+        var options = (file.launch ?? LaunchOptions(directory: file.url.deletingLastPathComponent().path)).migrated(using: profiles)
+        guard options.rules[harness] == nil else { return }
+        options.setEnabled(true, for: harness)
+        storeLaunch(options, for: file)
     }
 
     @discardableResult
@@ -807,6 +907,40 @@ final class Studio {
         prepareLaunch(resuming: run)
     }
 
+    private func historyRun(of run: LiveRun) -> HistoryRun? { recentRuns.first { $0.id == run.id } }
+
+    func canRetry(_ agents: [LiveAgent]) -> Bool {
+        guard !running, let run = visibleRun, let saved = historyRun(of: run) else { return false }
+        return canResume(saved) && !agents.isEmpty && !dirty && fileIssue == nil
+    }
+
+    /// Their cards must still match the script that was launched.
+    func canReroute(_ agents: [LiveAgent]) -> Bool {
+        let nodes = liveNodes
+        return visibleRun?.harness.isReal == true && !analyzing
+            && agents.allSatisfy { agent in agent.call.node.map { nodes[$0] != nil } ?? false }
+    }
+
+    /// The change is a change of the script, like any other. dw then decides
+    /// what can be reused: only these calls and what depends on them run again.
+    func retry(_ agents: [LiveAgent], with harness: Harness?) {
+        guard canRetry(agents), let run = visibleRun, let saved = historyRun(of: run) else { return }
+        if let harness {
+            guard canReroute(agents) else { return }
+            allow(harness)
+            for node in Set(agents.compactMap(\.call.node)) {
+                changeAgent(node) { draft in
+                    draft.fields[.executor] = harness.rawValue
+                    // A model belongs to the harness it was chosen for.
+                    if let agent = graph?.flattened.first(where: { $0.id == node })?.agent, agent.model != nil { draft.fields[.model] = "" }
+                }
+            }
+            guard save() else { return }
+        }
+        resumesFailedAgents = true
+        showResume(saved)
+    }
+
     func file(for run: HistoryRun) -> WorkflowFile? {
         guard let path = library.previousRuns?[run.id]?.path else { return nil }
         return library.files.first { $0.path == path }
@@ -826,7 +960,8 @@ final class Studio {
         return run.status
     }
 
-    func launch(_ configuration: LaunchOptions, acknowledgeUnconfirmed: Bool = false, simulateOnly: Bool = false) throws {
+    func launch(_ configuration: LaunchOptions, acknowledgeUnconfirmed: Bool = false, trustReadOnly: Bool = false,
+                simulateOnly: Bool = false) throws {
         guard !running, let file = selectedFile else { return }
         try verifyDisk(file)
         guard graph != nil, !analyzing, agentDrafts.isEmpty else { throw StudioError("Applique les modifications et attends la validation du script avant le lancement.") }
@@ -845,7 +980,7 @@ final class Studio {
         let simulate = resumeRun.map { $0.simulated == true || library.previousRuns?[$0.id]?.simulated == true }
         let arguments = try options.command(for: file.url, journal: journal,
                                             resume: resumeRun?.id, simulate: simulate,
-                                            acknowledgeUnconfirmed: acknowledgeUnconfirmed)
+                                            acknowledgeUnconfirmed: acknowledgeUnconfirmed, trustReadOnly: trustReadOnly)
         let environment = try profiles.runtimeEnvironment(for: options.activeRules)
         guard save() else { throw StudioError(notice ?? "Le script n’a pas été enregistré.") }
         try verifyDisk(file)
@@ -899,6 +1034,8 @@ final class Studio {
             stopping = false
             runJob = nil
             readLiveResultsIfNeeded()
+            refreshRecentRuns()
+            if let run = liveRun { StudioNotifier.finished(run) }
             if inHistory { loadHistory() }
         }
     }

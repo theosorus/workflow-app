@@ -32,18 +32,18 @@ if (command === "run" && simulated && mode === "drop-final") {
   json({ version: 42, runId: args[1], generations: [], replayEntries: [], incompleteTail: false });
 } else if (command === "builder" && args.includes("fake")) {
   if (mode === "new-builder") {
-    json({ version: 42, message: "Réponse incompatible." });
+    json({ version: 42, type: "builder.result", message: "Réponse incompatible." });
   } else if (mode === "builder-stop") {
     process.on("SIGTERM", async () => {
       await pause(800);
       writeFileSync(file("old-reply"), "late");
-      json({ version: 1, message: "Ancienne réponse." });
+      json({ version: 1, type: "builder.result", message: "Ancienne réponse." });
       process.exit(0);
     });
     writeFileSync(file("builder-ready"), "ready");
     await pause(5000);
   } else {
-    json({ version: 1, message: "Réponse de la relance." });
+    json({ version: 1, type: "builder.result", message: "Réponse de la relance." });
   }
 } else if (command === "run" && simulated) {
   const runId = "wf_" + randomUUID().replaceAll("-", "").slice(0, 12);

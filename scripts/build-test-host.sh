@@ -14,7 +14,8 @@ build_test_host() {
         printf 'Installe les dépendances du runtime avec npm ci dans %s.\n' "$runtime" >&2
         return 1
     fi
-    npm --prefix "$runtime" run build >&2
+    # Set WORKFLOW_SKIP_RUNTIME_BUILD=1 to test against the dist already built.
+    if [[ -z "${WORKFLOW_SKIP_RUNTIME_BUILD:-}" ]]; then npm --prefix "$runtime" run build >&2; fi
     mkdir -p "$scratch/clang-cache"
     export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$scratch/clang-cache}"
     swift build --package-path "$project" --scratch-path "$scratch" "$@" >&2

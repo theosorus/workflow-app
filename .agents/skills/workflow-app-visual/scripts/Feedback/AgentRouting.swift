@@ -41,14 +41,14 @@ func verifyAgentRouting(runtime: RuntimeSettings, storage: URL, output: URL) asy
         let nodes = graph.flattened
         try await trace.record("harnais-calcule", expecting: "Un harnais calculé ne propose pas les modèles du harnais par défaut", host: host) {
             try await host.click("graph.node." + nodes[0].id)
-            try await wait("le sélecteur de harnais") { host.menu(containing: "OpenCode")?.title == "Expression du script" }
+            try await wait("le sélecteur de harnais") { host.isEnabled("agent.harness.selected.inherit") }
             guard host.menu(containing: "gpt-test") == nil, launch.routingWarning(in: graph) == nil else {
                 throw StudioError("Le harnais par défaut a remplacé une expression.")
             }
             return "Le modèle dépend du harnais calculé. Aucune fausse alerte hors sélection."
         }
         try await trace.record("choix-explicite", expecting: "Une sélection explicite propose les modèles associés", host: host) {
-            try host.choose("OpenCode", inMenuContaining: "OpenCode")
+            try await host.click("agent.harness.opencode")
             try await wait("la liste OpenCode") { host.menu(containing: "coder-base")?.title == "coder-pro · par défaut" }
             guard studio.agentDrafts[nodes[0].id]?.fields[.executor] == "opencode" else {
                 throw StudioError("Le choix du harnais n’est pas dans le brouillon.")
@@ -56,7 +56,7 @@ func verifyAgentRouting(runtime: RuntimeSettings, storage: URL, output: URL) asy
             return "Le brouillon utilise OpenCode et propose coder-base et coder-pro."
         }
         try await trace.record("retour-expression", expecting: "Rétablir l’expression conserve le script initial", host: host) {
-            try host.choose("Expression du script", inMenuContaining: "OpenCode")
+            try await host.click("agent.harness.inherit")
             try await wait("le retour au script") { studio.agentDrafts.isEmpty && host.menu(containing: "coder-base") == nil }
             try await host.click("graph.node." + nodes[1].id)
             try await wait("le modèle calculé") { host.menu(containing: "gpt-test")?.title == "Expression du script" }
@@ -70,7 +70,7 @@ func verifyAgentRouting(runtime: RuntimeSettings, storage: URL, output: URL) asy
         try await trace.record("heritage", expecting: "Sans options, l’agent reprend les choix du workflow", host: host) {
             try await host.click("graph.node." + nodes[4].id)
             try await wait("les valeurs du workflow") {
-                host.menu(containing: "OpenCode")?.title == "Codex · par défaut"
+                host.isEnabled("agent.harness.selected.inherit")
                     && host.menu(containing: "gpt-test")?.title == "gpt-test · par défaut"
             }
             return "L’agent hérite de Codex et de gpt-test."
@@ -78,12 +78,12 @@ func verifyAgentRouting(runtime: RuntimeSettings, storage: URL, output: URL) asy
         try await trace.record("litteraux", expecting: "Le script impose le harnais et le modèle", host: host) {
             try await host.click("graph.node." + nodes[2].id)
             try await wait("les valeurs littérales") {
-                host.menu(containing: "OpenCode")?.title == "OpenCode" && host.menu(containing: "coder-pro")?.title == "coder-base"
+                host.isEnabled("agent.harness.selected.opencode") && host.menu(containing: "coder-pro")?.title == "coder-base"
             }
             return "OpenCode et coder-base sont sélectionnés."
         }
-        try await trace.record("retour-defaut", expecting: "Après application, les deux valeurs héritent des choix du workflow", host: host) {
-            try host.choose("Codex · par défaut", inMenuContaining: "OpenCode")
+        try await trace.record("retour-defaut", expecting: "Après application, les deux valeurs héritent des choix du workflow et le fichier est enregistré", host: host) {
+            try await host.click("agent.harness.inherit")
             try await wait("le changement de harnais") {
                 host.menu(containing: "gpt-test")?.title == "coder-base · hors sélection"
             }
@@ -91,16 +91,16 @@ func verifyAgentRouting(runtime: RuntimeSettings, storage: URL, output: URL) asy
             try await host.click("agent.apply")
             try await wait("la nouvelle analyse") { !studio.analyzing && studio.source.contains("executor: void 0") }
             try await wait("l’héritage") {
-                host.menu(containing: "OpenCode")?.title == "Codex · par défaut"
+                host.isEnabled("agent.harness.selected.inherit")
                     && host.menu(containing: "gpt-test")?.title == "gpt-test · par défaut"
             }
             guard let graph = studio.graph, launch.routingWarning(in: graph) == nil,
                   let agent = graph.flattened.first(where: { $0.id == nodes[2].id })?.agent,
                   AgentParameters(source: graph.source ?? "", agent: agent).resolvedHarness(inheriting: .codex) == .codex,
-                  studio.source.contains("model: void 0"), try String(contentsOf: url, encoding: .utf8) == script else {
-                throw StudioError(studio.graphError ?? "La répartition ou le fichier a changé.")
+                  studio.source.contains("model: void 0"), !studio.dirty, try String(contentsOf: url, encoding: .utf8) == studio.source else {
+                throw StudioError(studio.graphError ?? "La répartition a changé, ou le fichier ne correspond pas au script.")
             }
-            return "Le script en mémoire hérite des choix de Codex sans modifier le fichier."
+            return "Le script hérite des choix de Codex et le fichier est enregistré."
         }
     } catch {
         trace.recordPreparationError(error)

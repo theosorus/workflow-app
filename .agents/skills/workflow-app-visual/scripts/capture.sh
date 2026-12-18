@@ -4,7 +4,7 @@ set -euo pipefail
 usage() {
     cat <<'HELP'
 Usage : capture.sh [--screens LISTE] [--size LARGEURxHAUTEUR] [--output DOSSIER] [-- options SwiftPM]
-Vues : library, empty, search, welcome, invalid, inspector-closed, graph, script, builder, settings, workflow, launch, builder-models, activity, history, all
+Vues : library, empty, search, welcome, invalid, inspector-closed, graph, script, builder, settings, workflow, launch, builder-models, activity, history, board, harnesses, live, live-graph, live-agent, all
 Par défaut : graph,builder,settings en 1200x780 points
 Destination par défaut : un nouveau dossier dans .build/visual/
 HELP
@@ -65,4 +65,5 @@ trap 'rm -rf -- "$work"' EXIT
 source "$project/scripts/build-test-host.sh"
 build_test_host "$project" "$script_dir/Capture.swift" "$work/WorkflowStudioCapture" "$@"
 DW_VISUAL_RUNTIME="$runtime/dist/cli.js" DW_VISUAL_CATALOG_FIXTURE="$script_dir/catalog-fixture.js" \
+    DW_VISUAL_LIVE_FIXTURE="$script_dir/live-fixture.mjs" DW_VISUAL_DEMO_SCRIPT="$script_dir/demo-workflow.js" \
     "$work/WorkflowStudioCapture" "$runtime/dist/cli.js" "$work" "$output" "$size" "$screens"

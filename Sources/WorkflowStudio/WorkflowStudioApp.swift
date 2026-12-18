@@ -17,6 +17,7 @@ struct WorkflowStudioApp: App {
                 .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { titleBarInset = $0 }
                 .modifier(IncomingScripts(studio: studio))
                 .onAppear { delegate.studio = studio }
+                .background { TallTitleBar().accessibilityHidden(true) }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1200, height: 770)
@@ -36,7 +37,7 @@ struct WorkflowStudioApp: App {
             }
             CommandMenu("Workflow") {
                 Button("Rechercher…") { studio.searchOpen = true }.keyboardShortcut("k")
-                Button("Bibliothèque") { studio.showLibrary() }.keyboardShortcut("l", modifiers: [.command, .shift])
+                Button("Tableau") { studio.showLibrary() }.keyboardShortcut("l", modifiers: [.command, .shift])
                 Button("Historique") { studio.loadHistory() }.keyboardShortcut("h", modifiers: [.command, .shift])
                 Divider()
                 Group {
@@ -58,6 +59,54 @@ struct WorkflowStudioApp: App {
             }
         }
     }
+}
+
+/// Center the window controls on the height of the studio's own title bar.
+/// An empty unified toolbar would do it too, but it swallows the clicks meant
+/// for the buttons below it. AppKit resets the positions on every layout.
+private struct TallTitleBar: NSViewRepresentable {
+    static let height: CGFloat = 52
+
+    final class Probe: NSView {
+        private var observers: [NSObjectProtocol] = []
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            guard let window else { return }
+            let changes = [NSWindow.didResizeNotification, NSWindow.didExitFullScreenNotification, NSWindow.didBecomeKeyNotification,
+                           NSWindow.didResignKeyNotification, NSWindow.didEndSheetNotification]
+            observers = changes.map { name in
+                NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.align() }
+                }
+            }
+            DispatchQueue.main.async { [weak self] in self?.align() }
+        }
+
+        override func layout() {
+            super.layout()
+            align()
+        }
+
+        private func align() {
+            guard let window, !window.styleMask.contains(.fullScreen),
+                  let close = window.standardWindowButton(.closeButton), let bar = close.superview, let container = bar.superview else { return }
+            let height = TallTitleBar.height
+            container.frame = NSRect(x: container.frame.minX, y: window.frame.height - height, width: container.frame.width, height: height)
+            bar.frame = container.bounds
+            var x: CGFloat = 18
+            for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                guard let button = window.standardWindowButton(kind) else { continue }
+                button.setFrameOrigin(NSPoint(x: x, y: ((height - button.frame.height) / 2).rounded()))
+                x += 21
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) { view.needsLayout = true }
 }
 
 @MainActor

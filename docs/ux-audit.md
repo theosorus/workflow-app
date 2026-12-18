@@ -1,4 +1,19 @@
-# Audit UX de la version 0.3
+# Audit UX
+
+## Version 0.4, avec de vrais agents
+
+2026-12-17. Parcours complets sur un petit projet, du message au Builder jusqu’au résultat, avec Claude Code et OpenCode. La clé Codex de la machine était refusée, ce qui a permis d’observer ce cas. Les données enregistrées de l’app ont aussi servi de point de départ.
+
+| Parcours | Friction observée | Correction |
+| --- | --- | --- |
+| Imposer un harnais | « Que des harnais Codex » a produit `dw.harness`, refusé seulement à l’exécution. Trois runs sans agent ni explication. | Alias et contrôle au chargement dans `dw`, correction automatique par le Builder, cause affichée dans l’historique. |
+| Lancer | Le workflow créé restait en simulation et demandait de cocher des modèles harnais par harnais. | Harnais du script autorisés à la création, modèle réglé dans le harnais par défaut. |
+| Choisir le dossier | Le dossier de l’app était proposé à chaque création. | Dossier cité dans la demande, sinon dernier projet utilisé. |
+| Suivre | Aucun lien entre les appels et le graphe. Un fournisseur en attente ressemblait à un agent au travail. | État sur les cartes, tableau des agents, attente signalée en orange. |
+| Lire le résultat | Tableaux Markdown en texte brut, champs triés par ordre alphabétique, bandeau de permissions avant la réponse. | Mise en forme complète, ordre du script, permissions après le résultat. |
+| Récupérer d’un échec | Message d’API brut. La reprise relançait tous les agents. | Cause et action en clair, relance sur un autre harnais, réponses valides conservées. |
+
+## Version 0.3
 
 Le parcours de référence est la création ou l’itération d’un workflow, sa préparation avec une connexion existante, sa simulation et la consultation du résultat. L’audit a utilisé les vues SwiftUI réelles à 940 × 570 et à 1200 × 780, avec des bibliothèques temporaires.
 

@@ -60,14 +60,26 @@ func verifyArguments(runtime: RuntimeSettings, storage: URL, output: URL, size: 
             }
             return "Les valeurs du formulaire sont lisibles dans l’éditeur de code."
         }
-        try await trace.record("simuler", expecting: "La simulation utilise les deux entrées après un aller-retour par le JSON", host: host) {
+        try await trace.record("delai", expecting: "Le délai se corrige dans l’unité choisie, sans lancer le script", host: host) {
             try await host.click(toggle)
             try await wait("le retour au formulaire") { host.isEnabled(inputs + "sujet") }
+            try await host.click("workflow.setup.unit.s")
+            try await host.enterText("0", into: "workflow.setup.timeoutMs")
+            try await host.click("workflow.setup.submit")
+            try await wait("la correction du délai") { host.isEnabled("workflow.setup.recover") }
+            guard studio.liveRun == nil, studio.runSetup, (host.window.firstResponder as? NSTextView)?.string == "0" else {
+                throw StudioError("Le délai nul n’a pas été ciblé.")
+            }
+            return "Le champ est resté accessible, sans simulation prématurée."
+        }
+        try await trace.record("simuler", expecting: "La simulation utilise le délai et les entrées après un aller-retour par le JSON", host: host) {
+            try await host.replaceFocusedText("90")
             try await host.click("workflow.setup.submit")
             try await wait("la simulation des paramètres") { studio.visibleRun != nil && !studio.running }
             guard let run = studio.visibleRun, run.status == "completed", run.agents.count == 5,
+                  studio.selectedFile?.launch?.timeoutMs == "90000",
                   run.result?.contains(subject) == true else { throw StudioError(studio.visibleRun?.error ?? "Paramètres perdus.") }
-            return "Le bilan contient le sujet personnalisé et les deux relectures demandées."
+            return "Le délai vaut 90 secondes. Le bilan contient le sujet personnalisé et les deux relectures demandées."
         }
         try await trace.record("rouvrir", expecting: "La prochaine exécution affiche les valeurs mémorisées", host: host) {
             try await host.click("workflow.launch")

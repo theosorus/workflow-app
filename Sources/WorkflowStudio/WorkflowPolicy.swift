@@ -10,6 +10,57 @@ struct LaunchIssue: LocalizedError {
     var errorDescription: String? { message }
 }
 
+/// Present a saved CLI timeout in the largest lossless whole unit. The
+/// stored preference and the wire format both remain milliseconds.
+struct WorkflowTimeout: Equatable {
+    static let maximum = 2_147_483_647
+
+    enum Unit: String, CaseIterable {
+        case minutes = "min", seconds = "s", milliseconds = "ms"
+
+        var name: String {
+            switch self {
+            case .minutes: "minutes"
+            case .seconds: "secondes"
+            case .milliseconds: "millisecondes"
+            }
+        }
+
+        var factor: Int {
+            switch self {
+            case .minutes: 60_000
+            case .seconds: 1_000
+            case .milliseconds: 1
+            }
+        }
+    }
+
+    var amount = ""
+    var unit = Unit.minutes
+
+    init(milliseconds: String) {
+        let value = milliseconds.trimmed
+        guard !value.isEmpty else { return }
+        guard let number = Int(value), (1...Self.maximum).contains(number) else {
+            amount = value
+            unit = .milliseconds
+            return
+        }
+        unit = Unit.allCases.first { number.isMultiple(of: $0.factor) } ?? .milliseconds
+        amount = String(number / unit.factor)
+    }
+
+    func milliseconds() throws -> String {
+        let text = amount.trimmed
+        guard !text.isEmpty else { return "" }
+        let max = Self.maximum / unit.factor
+        guard let number = Int(text), (1...max).contains(number) else {
+            throw LaunchIssue(field: .timeoutMs, message: "Indique un nombre entier de 1 à \(max.formatted()) \(unit.name), ou laisse le délai vide.")
+        }
+        return String(number * unit.factor)
+    }
+}
+
 struct WorkflowHarness: Codable, Equatable {
     var providerID: UUID?
     var models: [String] = []
@@ -24,6 +75,12 @@ struct WorkflowHarness: Codable, Equatable {
         if let defaultModel, models.contains(defaultModel) { return defaultModel }
         return models.first
     }
+
+    /// No selection means no restriction: each agent uses the model configured
+    /// in the harness itself. A custom endpoint has no such default.
+    var automatic: Bool { models.isEmpty && providerID == nil }
+
+    func allows(_ model: String) -> Bool { automatic || models.contains(model) }
 
     mutating func selectModel(_ model: String, selected: Bool) {
         if selected && !models.contains(model) {
@@ -52,17 +109,25 @@ struct WorkflowHarness: Codable, Equatable {
 
     static func authorization(_ harnesses: [Harness: Self]) throws -> [String] {
         struct Rule: Encodable {
-            let enabled = true
             let models: [String]
-            let defaultModel: String
+            let defaultModel: String?
+            private enum Key: String, CodingKey { case enabled, models, defaultModel }
+
+            func encode(to encoder: Encoder) throws {
+                var fields = encoder.container(keyedBy: Key.self)
+                try fields.encode(true, forKey: .enabled)
+                if models.isEmpty { try fields.encode("*", forKey: .models) }
+                else { try fields.encode(models, forKey: .models) }
+                try fields.encodeIfPresent(defaultModel, forKey: .defaultModel)
+            }
         }
         guard !harnesses.isEmpty else { return [] }
         var rules: [String: Rule] = [:]
         for (harness, policy) in harnesses {
-            guard let model = policy.effectiveModel else {
+            guard policy.automatic || policy.effectiveModel != nil else {
                 throw StudioError("Coche au moins un modèle pour \(harness.title).")
             }
-            rules[harness.rawValue] = Rule(models: policy.models, defaultModel: model)
+            rules[harness.rawValue] = Rule(models: policy.models, defaultModel: policy.effectiveModel)
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
@@ -116,6 +181,35 @@ struct LaunchOptions: Codable, Equatable {
         } else {
             rules.removeValue(forKey: harness)
             if self.harness == harness { self.harness = .fake }
+        }
+    }
+
+    /// Enable every harness the script names, so that choosing one in a prompt
+    /// or on a card is enough to launch it. Existing rules are never relaxed,
+    /// except for a model that an agent of this same script asks for.
+    mutating func adopt(_ graph: WorkflowGraph, profiles: HarnessProfiles, author: BuilderModel? = nil) {
+        var usage: [Harness: Int] = [:]
+        for agent in graph.flattened.compactMap(\.agent) {
+            let parameters = AgentParameters(source: graph.source ?? "", agent: agent)
+            guard let harness = parameters.resolvedHarness(inheriting: author?.harness ?? .fake), harness.isReal else { continue }
+            usage[harness, default: 0] += 1
+            let written = author?.harness == harness ? author : nil
+            if rules[harness] == nil {
+                var rule = WorkflowHarness.fromProfile(profiles[harness], providerID: written?.providerID, models: [], defaultModel: nil)
+                if let model = written?.model { rule.selectModel(model, selected: true) }
+                if defaultAccess == .readOnly { rule.permissions = .readOnly }
+                rules[harness] = rule
+            } else if let written, let model = written.model, rules[harness]?.models.isEmpty == true {
+                rules[harness]?.selectProvider(written.providerID)
+                rules[harness]?.selectModel(model, selected: true)
+            }
+            if let model = agent.model, rules[harness]?.allows(model) == false {
+                rules[harness]?.selectModel(model, selected: true)
+            }
+        }
+        guard let preferred = usage.max(by: { ($0.value, $1.key.rawValue) < ($1.value, $0.key.rawValue) })?.key else { return }
+        if harness == .fake || usage[harness] == nil {
+            harness = author.flatMap { usage[$0.harness] == nil ? nil : $0.harness } ?? preferred
         }
     }
 
@@ -176,7 +270,7 @@ struct LaunchOptions: Codable, Equatable {
             return LaunchIssue(field: .args, message: "Les arguments doivent être du JSON valide. Utilise {} si tu n’as rien à transmettre.")
         }
         for (field, _, value, message) in limits where !value.trimmed.isEmpty {
-            let max = field == .timeoutMs ? 2_147_483_647 : 9_007_199_254_740_991
+            let max = field == .timeoutMs ? WorkflowTimeout.maximum : 9_007_199_254_740_991
             guard let number = Int(value.trimmed), (1...max).contains(number) else {
                 return LaunchIssue(field: field, message: message)
             }
@@ -188,7 +282,7 @@ struct LaunchOptions: Codable, Equatable {
         if let issue = inputIssue { return issue }
         guard harness != .fake, !simulateOnly else { return nil }
         for executor in orderedHarnesses {
-            guard let rule = activeRules[executor], rule.effectiveModel != nil else {
+            guard let rule = activeRules[executor], rule.automatic || rule.effectiveModel != nil else {
                 return LaunchIssue(field: .models(executor), message: "Choisis au moins un modèle pour \(executor.title).")
             }
             let profile = profiles[executor]
@@ -215,7 +309,7 @@ struct LaunchOptions: Codable, Equatable {
             guard let rule = activeRules[executor] else {
                 return LaunchIssue(field: .models(executor), message: "« \(node.title) » demande \(executor.title), désactivé pour ce workflow.")
             }
-            if let model = agent.model, !rule.models.contains(model) {
+            if let model = agent.model, !rule.allows(model) {
                 return LaunchIssue(field: .models(executor), message: "« \(node.title) » demande \(model), hors des modèles autorisés de \(executor.title).")
             }
         }
@@ -223,7 +317,7 @@ struct LaunchOptions: Codable, Equatable {
     }
 
     func command(for file: URL, journal: URL, resume: String? = nil, simulate: Bool? = nil,
-                 acknowledgeUnconfirmed: Bool = false) throws -> [String] {
+                 acknowledgeUnconfirmed: Bool = false, trustReadOnly: Bool = false) throws -> [String] {
         if let inputIssue { throw inputIssue }
         if harness != .fake && activeRules[harness] == nil {
             throw StudioError("Sélectionne un harnais par défaut dans les réglages du workflow.")
@@ -234,6 +328,7 @@ struct LaunchOptions: Codable, Equatable {
         if simulate ?? (harness == .fake && resume == nil) { arguments.append("--simulate") }
         arguments += try WorkflowHarness.authorization(activeRules)
         if resume != nil && acknowledgeUnconfirmed { arguments.append("--acknowledge-unconfirmed") }
+        if resume != nil && trustReadOnly { arguments.append("--trust-read-only") }
         for (_, flag, value, _) in limits where !value.trimmed.isEmpty {
             guard let number = Int(value.trimmed) else { continue }
             arguments += [flag, String(number)]
