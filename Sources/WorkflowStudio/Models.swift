@@ -251,6 +251,10 @@ struct WorkflowFile: Codable, Identifiable {
 struct RunUsage: Decodable {
     let input: Int
     let output: Int
+    var cacheRead: Int?
+    var cacheWrite: Int?
+    /// What the harness says the call cost, when it says it.
+    var costUsd: Double?
 }
 
 struct AgentCall: Decodable {

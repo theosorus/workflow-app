@@ -118,7 +118,7 @@ func verifyScript(runtime: RuntimeSettings, storage: URL, output: URL, size: CGS
             return "Le premier agent et son inspecteur sont actifs."
         }
         try await trace.record("bloc", expecting: "Tab et Maj-Tab décalent les lignes sans les remplacer", host: host) {
-            try await host.click("workflow.tab.Script")
+            try await host.click("workflow.tab.code")
             try await wait("le retour au document") { host.codeEditor === editor && host.window.firstResponder === editor }
             let start = (script as NSString).range(of: "  label:").location
             let end = (script as NSString).range(of: "};", options: .backwards).location
@@ -152,9 +152,9 @@ func verifyScript(runtime: RuntimeSettings, storage: URL, output: URL, size: CGS
         }
         let caret = editor.selectedRange()
         try await trace.record("annulation", expecting: "Un aller-retour par le graphe conserve curseur, Annuler et Rétablir", host: host) {
-            try await host.click("workflow.tab.Graphe")
+            try await host.click("workflow.tab.graph")
             try await wait("le graphe") { studio.tab == .graph }
-            try await host.click("workflow.tab.Script")
+            try await host.click("workflow.tab.code")
             try await wait("la reprise du script") { host.window.firstResponder === editor }
             guard editor.selectedRange() == caret, editor.undoManager?.canUndo == true else {
                 throw StudioError("Le curseur ou l’historique a été perdu.")
@@ -185,19 +185,19 @@ func verifyScript(runtime: RuntimeSettings, storage: URL, output: URL, size: CGS
             editor.setSelectedRange(NSRange(location: offset, length: 0))
             editor.insertText("const erreur = ;\r\n", replacementRange: editor.selectedRange())
             editor.breakUndoCoalescing()
-            try await host.click("workflow.tab.Graphe")
+            try await host.click("workflow.tab.graph")
             try await wait("la sortie de l’éditeur") { studio.tab == .graph && host.rejectsMissingControl("script.line") }
             guard host.rejectsMissingControl("graph.node." + agent.id) else {
                 throw StudioError("L’ancien graphe reste cliquable pendant l’analyse.")
             }
-            try await host.click("workflow.tab.Script")
+            try await host.click("workflow.tab.code")
             try await wait("le diagnostic") { !studio.analyzing && studio.graphErrorLine == agent.line }
             try await host.click("script.error")
             try await wait("le retour à la ligne en erreur") { editor.selectedRange().location == offset }
             return "L’erreur est signalée à la ligne \(agent.line)."
         }
         try await trace.record("corriger", expecting: "Annuler fonctionne après Corriger à la ligne", host: host) {
-            try await host.click("workflow.tab.Graphe")
+            try await host.click("workflow.tab.graph")
             try await host.click("workflow.repair")
             try await wait("la correction") { host.window.firstResponder === editor && editor.selectedRange().location == offset }
             editor.undoManager?.undo()
@@ -208,7 +208,7 @@ func verifyScript(runtime: RuntimeSettings, storage: URL, output: URL, size: CGS
         try await trace.record("autre-document", expecting: "Même contenu, autre fichier et historique distinct", host: host) {
             studio.select(second)
             try await wait("le second document") { studio.tab == .graph && !studio.analyzing }
-            try await host.click("workflow.tab.Script")
+            try await host.click("workflow.tab.code")
             try await wait("le nouvel éditeur") { host.codeEditor != nil && host.codeEditor !== editor }
             guard let other = host.codeEditor, other.selectedRange().location == 0,
                   other.undoManager?.canUndo == false, other.undoManager?.canRedo == false else {

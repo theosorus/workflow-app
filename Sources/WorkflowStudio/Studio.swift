@@ -11,9 +11,16 @@ final class Studio {
         var title: String { AppLocalization.text(rawValue) }
     }
 
+    /// Building the workflow, following its runs, then its source: the order of the tabs.
     enum Tab: String, CaseIterable {
-        case graph = "Graphe", code = "Script", run = "Activité"
-        var title: String { AppLocalization.text(rawValue) }
+        case graph, run, code
+        var title: String {
+            switch self {
+            case .graph: AppLocalization.text("Conception")
+            case .run: AppLocalization.text("Exécution")
+            case .code: AppLocalization.text("Script")
+            }
+        }
         var icon: String {
             switch self {
             case .graph: "point.3.connected.trianglepath.dotted"
@@ -23,6 +30,13 @@ final class Studio {
         }
     }
 
+    /// How the Exécution tab shows a run: the graph that was launched, or a board of agents.
+    enum RunLayout: String, CaseIterable {
+        case graph, board
+        var title: String { AppLocalization.text(self == .graph ? "Graphe" : "Tableau des agents") }
+        var icon: String { self == .graph ? "point.3.connected.trianglepath.dotted" : "rectangle.split.3x1" }
+    }
+
     struct Library: Codable {
         var files: [WorkflowFile]
         var selected: String?
@@ -30,6 +44,8 @@ final class Studio {
         var previousRuns: [String: RunSetup]? = nil
         var keepReceipts: Bool? = nil
         var language: AppLocalization.Preference? = nil
+        /// Graph or board in the Exécution tab, as last chosen.
+        var runLayout: String? = nil
     }
 
     struct RunSetup: Codable {
@@ -86,6 +102,16 @@ final class Studio {
     var nodeID: String?
     var nodeNavigation = 0
     var tab: Tab = .graph
+    var runLayout: RunLayout {
+        get { library.runLayout.flatMap(RunLayout.init(rawValue:)) ?? .board }
+        set {
+            guard newValue != runLayout else { return }
+            library.runLayout = newValue.rawValue
+            persist()
+        }
+    }
+    /// The step of the launched graph whose agents the Exécution tab shows.
+    var runNodeID: String?
     private(set) var area: Area = .library {
         didSet { if oldValue != area { pendingLaunch = nil } }
     }
@@ -274,6 +300,39 @@ final class Studio {
         area = returnArea == .workflow && selectedFile != nil ? .workflow : .library
     }
 
+    /// In the Exécution tab, going back first leaves the agent being read.
+    var canLeaveAgent: Bool { area == .workflow && tab == .run && (liveAgentID != nil || runNodeID != nil) }
+
+    func leaveAgent() {
+        if runLayout == .graph, let node = runNodeID {
+            // A step with several agents goes back to their list, a single agent closes the panel.
+            let calls = liveNodes[node]?.calls.count ?? 0
+            if liveAgentID != nil && calls > 1 { liveAgentID = nil } else { runNodeID = nil; liveAgentID = nil }
+        } else {
+            liveAgentID = nil
+        }
+    }
+
+    /// Selecting a step of the run opens its agent directly when it has only one.
+    func selectRunNode(_ id: String?) {
+        runNodeID = id
+        let calls = id.flatMap { liveNodes[$0]?.calls } ?? []
+        liveAgentID = calls.count == 1 ? calls[0].id : nil
+    }
+
+    /// The graph can show the run only while the script is the one that was launched.
+    var liveRunMatchesSource: Bool {
+        guard visibleRun != nil, let liveRunSource else { return false }
+        return source.utf8.elementsEqual(liveRunSource.utf8)
+    }
+
+    /// Steps of the launched graph that have not started yet.
+    var upcomingNodes: [GraphNode] {
+        guard liveRunMatchesSource, let run = visibleRun, run.status == "running" else { return [] }
+        let started = Set(liveNodes.keys)
+        return (graph?.flattened ?? []).filter { $0.agent != nil && !started.contains($0.id) }
+    }
+
     func showConnections(for harness: Harness? = nil, providerID: UUID? = nil, showRuntime: Bool = false) {
         settingsHarness = harness ?? (inBuilder ? builder.modelChoice.harness : selectedFile?.launch?.harness) ?? .claude
         if settingsHarness == .fake { settingsHarness = .claude }
@@ -335,6 +394,7 @@ final class Studio {
             runSetup = false
             analyzing = false
             nodeID = nil
+            runNodeID = nil
             let previousArea = area
             if let replacement = library.files.first(where: { FileManager.default.isReadableFile(atPath: $0.path) }) {
                 open(replacement)
@@ -358,6 +418,7 @@ final class Studio {
             observe(file)
             graph = nil
             nodeID = nil
+            runNodeID = nil
             graphIssue = nil
             graphErrorLine = nil
             pendingLaunch = nil
@@ -1057,6 +1118,7 @@ final class Studio {
         liveRun = LiveRun(workflow: graph?.meta.name ?? file.title, harness: options.harness,
                           budget: Int(options.budget), resuming: resumeRun?.id)
         liveAgentID = nil
+        runNodeID = nil
         stopping = false
         area = .workflow
         tab = .run

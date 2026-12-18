@@ -191,7 +191,7 @@ func verifyNavigation(runtime: RuntimeSettings, storage: URL, output: URL, size:
             return "Le résultat est visible dans le graphe et son inspecteur est ouvert."
         }
         try await trace.record("08-annuler", expecting: "Échap conserve le script, l’onglet et l’agent", host: host) {
-            try await host.click("workflow.tab.Script")
+            try await host.click("workflow.tab.code")
             try await wait("le script") { studio.tab == .code }
             _ = try await host.search("aucun résultat possible")
             try await host.cancelSheet()

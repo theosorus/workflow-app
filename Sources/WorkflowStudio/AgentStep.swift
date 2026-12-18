@@ -52,6 +52,11 @@ struct AgentStep: Identifiable, Equatable {
                 steps.append(AgentStep(id: next, kind: .waiting, icon: "hourglass", title: "En attente",
                                        output: message, call: nil, localizationKey: "En attente",
                                        outputDescriptor: activity.descriptor))
+            } else if activity.code == "AGENT_STALLED" {
+                // The runtime restarted a silent attempt from the same prompt.
+                let title = "L’agent ne produisait plus rien : il repart du même prompt."
+                steps.append(AgentStep(id: next, kind: .notice, icon: "arrow.clockwise", title: title,
+                                       output: message, call: nil, localizationKey: title))
             } else {
                 steps.append(AgentStep(id: next, kind: .notice, icon: activity.level == "warning" ? "exclamationmark.circle" : "info.circle",
                                        title: message, descriptor: activity.descriptor))

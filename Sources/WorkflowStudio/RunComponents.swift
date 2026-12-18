@@ -163,7 +163,7 @@ struct ResultCard: View {
                     .accessibilityHidden(true)
                 ViewThatFits(in: .horizontal) {
                     Text(title).fixedSize()
-                    Text(kind == .workflow ? "Résultat" : "Réponse")
+                    Text(kind == .workflow ? "Résultat" : "Réponse").fixedSize()
                 }
                 .font(.system(size: 15, weight: .semibold)).layoutPriority(1)
                 .accessibilityLabel(title).accessibilityAddTraits(.isHeader)

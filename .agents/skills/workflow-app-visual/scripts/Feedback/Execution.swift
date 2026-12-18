@@ -120,6 +120,48 @@ func verifyExecution(runtime: RuntimeSettings, storage: URL, output: URL, size: 
             try await wait("le retour au bilan") { studio.liveAgentID == nil && host.isEnabled("run.copy-result") }
             return "Le résultat de la simulation est de nouveau accessible."
         }
+        try await trace.record("suivre-encart", expecting: "L’encart de suivi résume agents, durée, jetons, coût et budget", host: host) {
+            for cell in ["agents", "duration", "tokens", "cost", "budget"] where !host.isEnabled("run.overview.\(cell)") {
+                throw StudioError("La case « \(cell) » manque dans l’encart de suivi.")
+            }
+            guard let run = studio.visibleRun, run.agents.count == 4, studio.upcomingNodes.isEmpty, run.budget == 500 else {
+                throw StudioError("L’encart ne repose pas sur les quatre agents terminés et le budget de 500 jetons.")
+            }
+            return "Agents 4 / 4, durée, jetons, coût de simulation et budget de 500 jetons sont affichés."
+        }
+        try await trace.record("graphe-execution", expecting: "La vue Graphe de l’exécution ouvre l’agent d’une étape, puis Retour rend le bilan", host: host) {
+            try await host.click("run.layout.graph")
+            try await wait("la vue graphe de l’exécution") { studio.runLayout == .graph && host.isEnabled("graph.viewport") }
+            let nodes = studio.liveNodes
+            guard let agent = studio.visibleRun?.agents.first(where: { $0.call.node.flatMap { nodes[$0]?.calls.count } == 1 }),
+                  let node = agent.call.node else {
+                throw StudioError("Aucune étape du graphe n’a lancé un seul agent.")
+            }
+            try await host.click("graph.node.\(node)")
+            try await wait("le détail de l’agent à côté du graphe") {
+                studio.runNodeID == node && studio.liveAgentID == agent.id && host.isEnabled("run.back")
+            }
+            try await host.click("run.back")
+            try await wait("la fermeture du panneau") {
+                studio.runNodeID == nil && studio.liveAgentID == nil && host.isEnabled("run.copy-result")
+            }
+            return "« \(agent.call.label) » s’ouvre depuis son étape ; Retour rend le graphe et le bilan."
+        }
+        try await trace.record("retour-tableau", expecting: "Dans le tableau, Retour et ⌘[ quittent l’agent sans quitter l’exécution", host: host) {
+            try await host.click("run.layout.board")
+            guard let agent = studio.visibleRun?.agents.first else { throw StudioError("Agent absent du tableau.") }
+            try await host.click("run.agent.\(agent.id)")
+            try await wait("l’agent ouvert") { studio.liveAgentID == agent.id && host.isEnabled("run.back") }
+            try await host.click("run.back")
+            try await wait("le retour au bilan") { studio.liveAgentID == nil && host.isEnabled("run.copy-result") }
+            try await host.click("run.agent.\(agent.id)")
+            try await wait("l’agent rouvert") { studio.liveAgentID == agent.id }
+            try await host.click("navigation.back")
+            try await wait("le retour depuis la barre de titre") {
+                studio.liveAgentID == nil && studio.area == .workflow && studio.tab == .run
+            }
+            return "Retour et le bouton de la barre de titre ramènent au bilan ; l’exécution reste affichée."
+        }
         try await trace.record("ouvrir-historique", expecting: "L’historique relate les quatre appels du bon workflow", host: host) {
             try await host.click("navigation.history")
             try await wait("l’historique de la simulation") { studio.inHistory && !studio.loadingHistory }

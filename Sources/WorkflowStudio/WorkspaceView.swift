@@ -4,8 +4,8 @@ extension Studio.Tab {
     var shortcut: KeyEquivalent {
         switch self {
         case .graph: "1"
-        case .code: "2"
-        case .run: "3"
+        case .run: "2"
+        case .code: "3"
         }
     }
 }
@@ -45,12 +45,6 @@ struct WorkspaceView: View {
         guard let graph = studio.graph else { return nil }
         if studio.analyzing, graph.source?.utf8.elementsEqual(studio.source.utf8) != true { return nil }
         return graph
-    }
-
-    private var graphRun: GraphRun? {
-        let nodes = studio.liveNodes
-        guard let run = studio.visibleRun, !nodes.isEmpty || run.status == "running" else { return nil }
-        return GraphRun(nodes: nodes, active: run.status == "running", phase: run.phase)
     }
 
     private var toolbar: some View {
@@ -107,12 +101,16 @@ struct WorkspaceView: View {
     @ViewBuilder
     private var graph: some View {
         if let graph = currentGraph {
+            if let run = studio.visibleRun, run.status == "running" {
+                RunningBanner(studio: studio, run: run)
+                Divider().overlay(Palette.line)
+            }
             GeometryReader { viewport in
                 HStack(spacing: 0) {
                     WorkflowCanvas(graph: graph, selection: Binding(get: { studio.nodeID }, set: studio.selectNode),
                                    defaultHarness: studio.selectedFile?.launch?.harness ?? .fake,
                                    openScript: { studio.showTab(.code) }, navigation: studio.nodeNavigation,
-                                   run: graphRun, readOnly: studio.readOnlyHarnesses,
+                                   readOnly: studio.readOnlyHarnesses,
                                    route: studio.analyzing ? nil : { studio.route($0, to: $1) })
                         // Leave initial keyboard focus on the graph. Without a focus target,
                         // AppKit selects the full agent name before the user asks to edit it.
@@ -221,5 +219,33 @@ struct WorkspaceView: View {
             Divider().overlay(Palette.line)
             AgentInspector(studio: studio, node: node).id("\(node.id)/\(studio.revision)")
         }
+    }
+}
+
+/// The Conception tab edits the script. While it runs, this line leads to the Exécution tab.
+private struct RunningBanner: View {
+    let studio: Studio
+    let run: LiveRun
+
+    var body: some View {
+        let working = run.agents.lazy.filter { $0.status == "running" }.count
+        HStack(spacing: 10) {
+            WorkSpinner().accessibilityHidden(true)
+            Text(AppLocalization.text("Exécution en cours")).font(.system(size: 12.5, weight: .semibold))
+            Text([run.phase, working > 0 ? AppLocalization.plural("run.activeAgents", count: working) : nil]
+                .compactMap { $0 }.joined(separator: " · "))
+                .font(.system(size: 12.5)).foregroundStyle(Palette.muted).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 8)
+            Button { studio.showTab(.run) } label: {
+                Label(AppLocalization.text("Suivre l’exécution"), systemImage: "arrow.right")
+                    .font(.system(size: 12, weight: .medium)).padding(.horizontal, 9).frame(height: 26)
+            }
+            .buttonStyle(StudioPlainButton())
+            .help(AppLocalization.text("Voir les agents en direct  ⌘2"))
+            .feedbackTarget("workflow.follow-run")
+        }
+        .padding(.horizontal, 12).frame(height: 38)
+        .background(Palette.sky.opacity(0.07))
+        .accessibilityElement(children: .contain)
     }
 }

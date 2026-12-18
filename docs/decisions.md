@@ -104,3 +104,10 @@ Raison : le Builder avait écrit `mistral/mistral-5-flash` au lieu de `openroute
 2026-12-18. L’indicateur « en cours » est animé par Core Animation, dans le serveur d’affichage, et non par une `TimelineView` SwiftUI. Les horloges périodiques partagent la même origine (`Date.wholeSeconds`) : plusieurs chronomètres déclenchent une seule mise à jour par seconde.
 
 Raison : mesuré pendant un run, chaque indicateur faisait recalculer et remettre en page toute la fenêtre dix fois par seconde. L’app occupait un cœur entier (environ 100 % de CPU) tant qu’un run tournait, quel que soit l’écran. Après correction : environ 0,5 %.
+
+## A22. Construire et suivre dans deux onglets distincts
+
+2026-12-18. Les onglets du workflow sont, dans l’ordre, Conception, Exécution et Script. Conception sert à éditer le graphe, sans état de run sur les cartes ; pendant un run, un bandeau y mène à Exécution. Exécution montre un encart de suivi (agents terminés sur le total prévu avec ceux en cours, en échec et à venir, durée, jetons d’entrée, de sortie et de cache, coût annoncé par les harnais, budget consommé), puis, au choix mémorisé dans la bibliothèque, le graphe lancé ou le tableau des agents. Sur le graphe, une étape ouvre son agent ou la liste de ses agents dans un panneau ; après le run, ce panneau montre le bilan. Le détail d’un agent a un bouton Retour (Échap) et le bouton de la barre de titre (⌘[) quitte d’abord l’agent avant de quitter le workflow.
+
+Raison : sur le graphe, un clic pendant un run ouvrait l’inspecteur d’édition au lieu des outils de l’agent, et revenir du détail d’un agent demandait de trouver « Tableau des agents » dans la liste. Comme dans n8n, l’édition et le suivi d’exécution ont chacun leur espace. Le script, moins utilisé au quotidien, passe en dernier.
+

@@ -43,7 +43,7 @@ Chaque carte porte le logo de son harnais, son accès et sa ligne dans le script
 
 1. **Lancer** (⌘R) ouvre la feuille avec les harnais du script, le dossier de travail, les paramètres et les limites. Si le script nomme des harnais alors que le workflow est en simulation, **Passer en réel** les autorise. **Simuler** teste le parcours sans fournisseur.
 2. Sans modèle coché, chaque harnais utilise le modèle de sa propre configuration. L’onglet **Modèles** permet de restreindre le choix.
-3. Pendant l’exécution, **Activité** range les agents en colonnes et **Graphe** affiche leur état sur les cartes. Un clic sur un agent montre son déroulé en direct. Une notification signale la fin si l’app est en arrière-plan.
+3. Les onglets séparent la construction du suivi : **Conception** (⌘1) édite le graphe, **Exécution** (⌘2) suit les runs, **Script** (⌘3) montre la source. Pendant un run, un bandeau de Conception mène à Exécution. Exécution commence par un encart (agents terminés sur le total prévu, durée, jetons, coût annoncé par les harnais, budget), puis montre le graphe lancé ou le tableau des agents. Un clic sur une étape ou une carte montre le déroulé de l’agent en direct ; **Retour**, Échap ou ⌘[ y ramènent. Une notification signale la fin si l’app est en arrière-plan.
 4. Si un agent échoue, le bilan donne la cause et propose de se reconnecter, de le relancer ou de le confier à un autre harnais. Les réponses encore valides sont réutilisées.
 
 L’accueil range les workflows selon leur dernier état. Les choix de lancement sont mémorisés par fichier. **⌘⇧N** crée un script à la main, **⌘O** en ajoute un et **⌘K** recherche partout. Retirer un workflow du tableau laisse son fichier sur disque.

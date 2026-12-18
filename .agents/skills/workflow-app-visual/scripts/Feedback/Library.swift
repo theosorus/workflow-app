@@ -87,7 +87,7 @@ func verifyLibrary(runtime: RuntimeSettings, storage: URL, output: URL, size: CG
         }
         let marker = "// Mes notes\n"
         try await trace.record("enregistrer", expecting: "Une modification dans l’éditeur est enregistrée sur la première copie", host: host) {
-            try await host.click("workflow.tab.Script")
+            try await host.click("workflow.tab.code")
             try await wait("le chargement du script") { host.codeEditor?.string == studio.source && host.codeEditor?.isEditable == true }
             host.codeEditor?.insertText(marker, replacementRange: NSRange(location: 0, length: 0))
             try await wait("la modification du script") { studio.dirty }

@@ -128,7 +128,7 @@ func verifyGraph(runtime: RuntimeSettings, storage: URL, output: URL, size: CGSi
             return error
         }
         try await trace.record("graphe-indisponible", expecting: "Le graphe dégradé ne montre aucun agent obsolète", host: host) {
-            try await host.click("workflow.tab.Graphe")
+            try await host.click("workflow.tab.graph")
             try await wait("le graphe invalide") { studio.tab == .graph }
             guard host.rejectsMissingControl(target) else { throw StudioError("Nœud périmé toujours visible.") }
             return "Graphe absent pour le script invalide."
@@ -138,7 +138,7 @@ func verifyGraph(runtime: RuntimeSettings, storage: URL, output: URL, size: CGSi
             try await wait("le code invalide") { (try? host.textView(withContents: invalid)) != nil }
             try host.replaceText(invalid, with: saved)
             try await wait("le rétablissement du graphe") { studio.graph != nil && !studio.analyzing && !studio.dirty }
-            try await host.click("workflow.tab.Graphe")
+            try await host.click("workflow.tab.graph")
             try await wait("le retour au graphe") { studio.tab == .graph && host.isEnabled(target) }
             return "Le graphe est valide."
         }

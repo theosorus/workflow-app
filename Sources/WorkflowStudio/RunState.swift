@@ -5,6 +5,9 @@ struct LiveAgent: Identifiable {
     var status = "running"
     var input = 0
     var output = 0
+    var cacheRead = 0
+    var cacheWrite = 0
+    var costUsd: Double?
     var activity: [String] = []
     private(set) var steps: [AgentStep] = []
     private(set) var startedAt: Date?
@@ -116,6 +119,9 @@ struct LiveAgent: Identifiable {
         if let usage = event.usage, status != "cached" {
             input = usage.input
             output = usage.output
+            cacheRead = usage.cacheRead ?? 0
+            cacheWrite = usage.cacheWrite ?? 0
+            costUsd = usage.costUsd
         }
     }
 }
@@ -135,6 +141,9 @@ struct LiveRun {
     var status = "running"
     var input = 0
     var output = 0
+    var cacheRead = 0
+    var cacheWrite = 0
+    var costUsd: Double?
     var result: String?
     private(set) var structuredResult = false
     var error: String?
@@ -170,6 +179,10 @@ struct LiveRun {
     private(set) var recovery: Recovery?
     var journalID: String? { id ?? resuming }
     var reused: Int { agents.lazy.filter { $0.status == "cached" }.count }
+    /// Finished agents that used tokens without saying what they cost (Codex, for one).
+    var costMissing: Int {
+        agents.lazy.filter { !["running", "cached"].contains($0.status) && $0.costUsd == nil && $0.input + $0.output > 0 }.count
+    }
 
     init(workflow: String, harness: Harness, budget: Int? = nil, resuming: String? = nil) {
         self.workflow = workflow
@@ -281,6 +294,9 @@ struct LiveRun {
             if let usage = event.usage {
                 input = usage.input
                 output = usage.output
+                cacheRead = usage.cacheRead ?? 0
+                cacheWrite = usage.cacheWrite ?? 0
+                if let cost = usage.costUsd { costUsd = cost }
                 finalUsage = true
             }
             if let failure = event.error {
@@ -312,15 +328,20 @@ struct LiveRun {
             agents.append(LiveAgent(call: call))
         }
         // Usage events are cumulative per call. Cached calls only describe prior costs.
-        let previousInput = agents[index].input
-        let previousOutput = agents[index].output
+        let previous = agents[index]
         agents[index].consume(event)
         if agents[index].status == "unfinished" {
             noteIssue("Le moteur n’a pas précisé l’état final d’un agent.")
         }
         if !finalUsage, event.usage != nil {
-            input += agents[index].input - previousInput
-            output += agents[index].output - previousOutput
+            let agent = agents[index]
+            input += agent.input - previous.input
+            output += agent.output - previous.output
+            cacheRead += agent.cacheRead - previous.cacheRead
+            cacheWrite += agent.cacheWrite - previous.cacheWrite
+            if agent.costUsd != nil || previous.costUsd != nil {
+                costUsd = (costUsd ?? 0) + (agent.costUsd ?? 0) - (previous.costUsd ?? 0)
+            }
         }
     }
 

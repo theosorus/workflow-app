@@ -105,7 +105,8 @@ struct StudioView: View {
             }
             if studio.area != .library {
                 StudioIconButton(icon: "chevron.left", label: backLabel) {
-                    if studio.area == .workflow { studio.showLibrary() }
+                    if studio.canLeaveAgent { studio.leaveAgent() }
+                    else if studio.area == .workflow { studio.showLibrary() }
                     else { studio.goBack() }
                 }
                 .feedbackTarget("navigation.back")
@@ -137,6 +138,7 @@ struct StudioView: View {
     }
 
     private var backLabel: String {
+        if studio.canLeaveAgent { return AppLocalization.text("Revenir à l’exécution") }
         let toFile = studio.area != .workflow && studio.returnArea == .workflow && studio.selectedFile != nil
         return toFile ? AppLocalization.text("Revenir au workflow") : AppLocalization.text("Revenir au tableau")
     }

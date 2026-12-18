@@ -1,26 +1,22 @@
 import SwiftUI
 
+/// The Exécution tab: where the run stands, then the launched graph or the board of agents.
 struct RunView: View {
     let studio: Studio
 
     private var selection: String? { studio.liveAgentID }
-    private enum Anchor: Hashable { case latest }
 
     var body: some View {
         if let run = studio.visibleRun {
             GeometryReader { bounds in
                 VStack(spacing: 0) {
-                    header(run, compact: bounds.size.width < 840)
+                    header(run)
+                    RunOverview(run: run, upcoming: studio.upcomingNodes.count)
+                        .padding(.horizontal, 12).padding(.bottom, 10)
                     Divider().overlay(Palette.line)
-                    if run.status == "running", selection == nil, !run.agents.isEmpty {
-                        // While agents work, the question is who is doing what.
-                        RunBoard(studio: studio, run: run)
-                    } else {
-                        HStack(spacing: 0) {
-                            navigation(run).frame(width: min(290, max(228, bounds.size.width * 0.27)))
-                            Rectangle().fill(Palette.line).frame(width: 1)
-                            content(run)
-                        }
+                    switch studio.runLayout {
+                    case .graph: RunGraphView(studio: studio, run: run)
+                    case .board: board(run, width: bounds.size.width)
                     }
                 }
                 .id(run.executionID)
@@ -37,7 +33,7 @@ struct RunView: View {
         }
     }
 
-    private func header(_ run: LiveRun, compact: Bool) -> some View {
+    private func header(_ run: LiveRun) -> some View {
         let harnesses = run.harnesses
         return HStack(spacing: 12) {
             if harnesses.count > 1 { HarnessStack(harnesses: harnesses, size: 24) }
@@ -47,30 +43,25 @@ struct RunView: View {
                 .font(.system(size: 12)).lineLimit(1).truncationMode(.middle).foregroundStyle(Palette.muted)
                 .textSelection(.enabled).help([run.harness.title, run.id].compactMap { $0 }.joined(separator: " · "))
             Spacer(minLength: 0)
-            if run.harness == .fake, !compact { Text("Simulation").font(.system(size: 12)).foregroundStyle(Palette.muted) }
-            if !compact, run.reused > 0 {
-                RunMetric(name: run.reused == 1 ? "Réutilisé" : "Réutilisés", value: "\(run.reused)")
-            }
-            if let duration = run.durationMs {
-                RunMetric(name: "Durée", value: runDuration(duration))
-            } else if run.status == "running" {
-                HStack(spacing: 6) {
-                    Text("Durée").foregroundStyle(Palette.muted)
-                    ElapsedTime(since: run.startedAt).fontWeight(.semibold)
+            if run.harness == .fake { Text("Simulation").font(.system(size: 12)).foregroundStyle(Palette.muted).fixedSize() }
+            HStack(spacing: 2) {
+                ForEach(Studio.RunLayout.allCases, id: \.self) { layout in
+                    Button { show(layout, run: run) } label: {
+                        Label(layout.title, systemImage: layout.icon)
+                            .font(.system(size: 12, weight: .medium)).padding(.horizontal, 9).frame(height: 26)
+                    }
+                    .studioTab(selected: studio.runLayout == layout)
+                    .feedbackTarget("run.layout.\(layout.rawValue)")
                 }
-                .font(.system(size: 12)).fixedSize()
-            }
-            let value = run.budget.map { "\(run.output.formatted()) / \($0.formatted())" } ?? run.output.formatted()
-            RunMetric(name: "Jetons", value: value).help("Jetons de sortie")
-            if let cap = run.budget, cap > 0 {
-                ProgressView(value: min(1, Double(run.output) / Double(cap)))
-                    .tint(run.output >= cap ? Palette.amber : Palette.mint)
-                    .frame(width: 70)
-                    .accessibilityLabel("Budget de jetons de sortie")
-                    .accessibilityValue("\(run.output.formatted()) sur \(cap.formatted())")
             }
         }
         .padding(.horizontal, 15).frame(height: 44)
+    }
+
+    /// The agent being read stays open from one layout to the other.
+    private func show(_ layout: Studio.RunLayout, run: LiveRun) {
+        if layout == .graph, let node = run.agent(selection)?.call.node { studio.runNodeID = node }
+        studio.runLayout = layout
     }
 
     private func headerDetail(_ run: LiveRun) -> String {
@@ -78,6 +69,19 @@ struct RunView: View {
         let count = run.agents.count
         let generation = run.generation.flatMap { $0 > 0 ? "Reprise \($0)" : nil }
         return ["\(count) agent\(count > 1 ? "s" : "")", generation].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    @ViewBuilder private func board(_ run: LiveRun, width: CGFloat) -> some View {
+        if run.status == "running", selection == nil, !run.agents.isEmpty {
+            // While agents work, the question is who is doing what.
+            RunBoard(studio: studio, run: run)
+        } else {
+            HStack(spacing: 0) {
+                navigation(run).frame(width: min(290, max(228, width * 0.27)))
+                Rectangle().fill(Palette.line).frame(width: 1)
+                content(run)
+            }
+        }
     }
 
     private func navigation(_ run: LiveRun) -> some View {
@@ -125,23 +129,25 @@ struct RunView: View {
         }
     }
 
-    private func content(_ run: LiveRun) -> some View {
-        ScrollViewReader { proxy in
+    @ViewBuilder private func content(_ run: LiveRun) -> some View {
+        if let agent = run.agent(selection) {
+            AgentRunDetails(studio: studio, run: run, agent: agent,
+                            back: AppLocalization.text(run.status == "running" ? "Tableau des agents" : "Bilan"))
+        } else {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    if let agent = run.agent(selection) {
-                        details(agent, run: run) { proxy.scrollTo(Anchor.latest, anchor: .bottom) }
-                    } else {
-                        summary(run)
-                    }
-                }
-                .padding(18).frame(maxWidth: .infinity, alignment: .leading)
+                LazyVStack(alignment: .leading, spacing: 14) { RunSummary(studio: studio, run: run) }
+                    .padding(18).frame(maxWidth: .infinity, alignment: .leading)
             }
-            .id(selection)
         }
     }
+}
 
-    @ViewBuilder private func summary(_ run: LiveRun) -> some View {
+/// The outcome of a run: errors, changed files, the result and the way forward.
+struct RunSummary: View {
+    let studio: Studio
+    let run: LiveRun
+
+    var body: some View {
         if run.status == "aborted" {
             RunNotice(message: "Exécution arrêtée. Tu peux reprendre depuis l’historique pour retrouver les appels réutilisables.",
                       icon: "stop.circle")
@@ -253,8 +259,45 @@ struct RunView: View {
         .font(.system(size: 13))
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
 
-    @ViewBuilder private func details(_ agent: LiveAgent, run: LiveRun, latest: @escaping () -> Void) -> some View {
+/// What one agent did, live. The board and the graph of the Exécution tab both open it.
+struct AgentRunDetails: View {
+    let studio: Studio
+    let run: LiveRun
+    let agent: LiveAgent
+    /// Where the back button leads.
+    let back: String
+    private enum Anchor: Hashable { case latest }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Button(action: studio.leaveAgent) {
+                    Label(back, systemImage: "chevron.left")
+                        .font(.system(size: 12.5, weight: .medium)).padding(.horizontal, 8).frame(height: 28)
+                }
+                .buttonStyle(StudioPlainButton())
+                .keyboardShortcut(.escape, modifiers: [])
+                .help(AppLocalization.text("Revenir en arrière  Échap"))
+                .feedbackTarget("run.back")
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8).frame(height: 40)
+            Divider().overlay(Palette.line)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        details { proxy.scrollTo(Anchor.latest, anchor: .bottom) }
+                    }
+                    .padding(18).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+        .id(agent.id)
+    }
+
+    @ViewBuilder private func details(latest: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .center) {
                 HarnessLogo(harness: agent.call.harness ?? .fake, size: 22)
@@ -572,11 +615,7 @@ private struct RunBoard: View {
     let studio: Studio
     let run: LiveRun
 
-    private var upcoming: [GraphNode] {
-        let started = Set(studio.liveNodes.keys)
-        guard !started.isEmpty else { return [] }
-        return (studio.graph?.flattened ?? []).filter { $0.agent != nil && !started.contains($0.id) }
-    }
+    private var upcoming: [GraphNode] { studio.upcomingNodes }
 
     var body: some View {
         let working = run.agents.filter { $0.status == "running" }

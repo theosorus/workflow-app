@@ -62,10 +62,10 @@ func verifyRuntimeErrors(runtime: RuntimeSettings, storage: URL, output: URL, si
             studio.settingsOpen = false // No native sheet in this isolated window.
         }
         try await checkSettings("02b-graphe", target: "workflow.runtime")
-        try await host.click("workflow.tab.Script")
+        try await host.click("workflow.tab.code")
         try await wait("le diagnostic de l’éditeur") { host.isEnabled("script.runtime") }
         try await checkSettings("02c-editeur", target: "script.runtime")
-        try await host.click("workflow.tab.Graphe")
+        try await host.click("workflow.tab.graph")
         try setMode("normal")
         studio.configure(settings)
         try await wait("le retour du bon moteur") { !studio.analyzing && studio.canLaunch }

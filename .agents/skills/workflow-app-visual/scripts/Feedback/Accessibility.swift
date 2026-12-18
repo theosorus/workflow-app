@@ -205,7 +205,7 @@ func verifyAccessibility(runtime: RuntimeSettings, storage: URL, output: URL, si
             guard let id = studio.nodeID else { throw StudioError("Carte absente.") }
             try await host.click("script.graph")
             try await wait("le retour à la carte") { studio.nodeID == id && host.focused("graph.node.\(id)") }
-            for (code, tab) in [(UInt16(20), Studio.Tab.run), (19, .code), (18, .graph)] {
+            for (code, tab) in [(UInt16(20), Studio.Tab.code), (19, .run), (18, .graph)] {
                 try host.window.key(code, String(tab.shortcut.character), modifiers: .command)
                 try await wait("l’onglet \(tab.rawValue)") {
                     studio.tab == tab && Studio.Tab.allCases.allSatisfy {
