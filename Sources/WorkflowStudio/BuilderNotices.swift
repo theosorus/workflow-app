@@ -6,6 +6,16 @@ struct BuilderNotices: View {
     let message: BuilderMessage
 
     var body: some View {
+        if let consulted = message.consulted, !consulted.isEmpty {
+            let reads = consulted.filter { $0.hasPrefix("Lit ") }.count
+            let searches = consulted.count - reads
+            let title = ["Structure explorée",
+                         reads == 0 ? nil : reads == 1 ? "1 fichier lu" : "\(reads) fichiers lus",
+                         searches == 0 ? nil : searches == 1 ? "1 recherche" : "\(searches) recherches"]
+                .compactMap { $0 }.joined(separator: " · ")
+            Details(title: title, symbol: "folder", tint: Palette.muted,
+                    entries: consulted, target: "builder.consulted.\(message.id)")
+        }
         if let warnings = message.permissionWarnings, !warnings.isEmpty {
             let title = warnings.count == 1 ? "1 limite de permissions" : "\(warnings.count) limites de permissions"
             Details(title: title, symbol: "lock", tint: Palette.muted,

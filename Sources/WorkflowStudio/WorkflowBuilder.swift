@@ -43,6 +43,8 @@ struct BuilderMessage: Codable, Identifiable {
     var diagnostics: [String]? = nil
     var permissionWarnings: [String]? = nil
     var displayContent: String? = nil
+    /// What the Builder read or searched in the project folder for this reply.
+    var consulted: [String]? = nil
 
     var requestContent: String {
         let prompts = (questions ?? []).map { "\($0.prompt)\n\($0.choices.joined(separator: " · "))" }
@@ -93,7 +95,34 @@ struct BuilderEvent: Decodable {
     let attempt: Int?
     let activity: RunEvent.Activity?
 
-    /// The Builder has no tools. Its activity is mostly the script being written.
+    /// A read or a search in the project folder, said relative to its root.
+    func lookup(root: String?) -> String? {
+        guard type == "builder.activity", let activity, activity.kind == "tool-call",
+              let tool = activity.tool?.lowercased() else { return nil }
+        func text(_ names: String...) -> String? {
+            if case let .text(value)? = activity.input { return value.trimmed.isEmpty ? nil : value.trimmed }
+            guard case let .object(fields)? = activity.input else { return nil }
+            for name in names { if case let .text(value)? = fields[name], !value.trimmed.isEmpty { return value.trimmed } }
+            return nil
+        }
+        func relative(_ path: String) -> String {
+            guard let root else { return path }
+            for prefix in [root, "/private" + root] {
+                if path == prefix { return "." }
+                if path.hasPrefix(prefix + "/") { return String(path.dropFirst(prefix.count + 1)) }
+            }
+            return path
+        }
+        switch tool {
+        case "read": return text("file_path", "filePath", "path").map { "Lit " + relative($0) }
+        case "grep": return text("pattern").map { "Cherche « \($0) »" + (text("path").map { " dans " + relative($0) } ?? "") }
+        case "glob": return text("pattern").map { "Liste " + $0 + (text("path").map { " dans " + relative($0) } ?? "") }
+        case "list", "ls": return "Parcourt " + (text("path").map(relative) ?? ".")
+        default: return nil
+        }
+    }
+
+    /// With a project folder the Builder reads files. Its activity is otherwise the script being written.
     var summary: String? {
         switch type {
         case "builder.repair": return "Corrige le script proposé"
@@ -171,7 +200,7 @@ struct BuilderConversation: Codable, Identifiable {
     }
 
     /// The agents need the project, not only the folder of the file that was named.
-    private static func project(containing file: URL) -> String {
+    static func project(containing file: URL) -> String {
         let parent = file.deletingLastPathComponent()
         let markers = [".git", "package.json", "Package.swift", "pyproject.toml", "Cargo.toml", "go.mod", "README.md"]
         var folder = parent
@@ -219,6 +248,7 @@ final class WorkflowBuilder {
     var busy: Bool { requestTask != nil }
 
     private var requestTask: Task<Void, Never>?
+    private var lookups: [String] = []
     private(set) var requestStarted: Date?
     private(set) var progress: String?
     @ObservationIgnored private var analysisTask: Task<Void, Never>?
@@ -297,6 +327,8 @@ final class WorkflowBuilder {
 
     func setDirectory(_ path: String?) {
         update { $0.directory = path }
+        // A missing folder was the reason the last send stopped.
+        if !busy, conversation.messages.last?.role != .user { issue = nil }
     }
 
     func link(to path: String, source: String) {
@@ -309,6 +341,10 @@ final class WorkflowBuilder {
     func send(runtime: RuntimeClient, environment: [String: String], authorization: [String],
               context: [String] = [], harnesses: @escaping @MainActor () async -> [BuilderRequest.Executor] = { [] }, retry: Bool = false) {
         guard !busy else { return }
+        if let path = conversation.directory, !Self.isFolder(path) {
+            issue = StudioError("Le dossier « \(URL(fileURLWithPath: path).lastPathComponent) » est introuvable. Choisis-le à nouveau ou retire-le du Builder.")
+            return
+        }
         if !retry {
             guard canSend else { return }
             let answers = questions.enumerated().compactMap { index, question in
@@ -338,10 +374,8 @@ final class WorkflowBuilder {
             constraints: BuilderConstraint.allCases.filter { conversation.constraints.contains($0) }.map(\.instruction) + context
         ) }
         let author = modelChoice
-        let project = conversation.directory.flatMap { path -> String? in
-            var folder: ObjCBool = false
-            return FileManager.default.fileExists(atPath: path, isDirectory: &folder) && folder.boolValue ? path : nil
-        }
+        let project = conversation.directory.flatMap { Self.isFolder($0) ? $0 : nil }
+        lookups = []
         let arguments = ["--executor", author.harness.rawValue] + (author.model.map { ["--model", $0] } ?? []) + authorization
             + (project.map { ["--cwd", $0] } ?? [])
 
@@ -354,6 +388,7 @@ final class WorkflowBuilder {
                     try await runtime.builderTurn(["--request", "@\(file.path)"] + arguments, environment: environment,
                                                   harness: author.harness) { event in
                         if let summary = event.summary { progress = summary }
+                        if let lookup = event.lookup(root: project), !lookups.contains(lookup) { lookups.append(lookup) }
                     }
                 }
                 try Task.checkCancellation()
@@ -363,7 +398,8 @@ final class WorkflowBuilder {
                 update { active in
                     active.messages.append(BuilderMessage(role: .assistant, content: reply.message, author: author,
                                                           questions: reply.questions, diagnostics: diagnostics,
-                                                          permissionWarnings: reply.warnings))
+                                                          permissionWarnings: reply.warnings,
+                                                          consulted: lookups.isEmpty ? nil : lookups))
                     if let script = reply.script {
                         active.draft = script
                         active.draftAuthor = author
@@ -385,6 +421,19 @@ final class WorkflowBuilder {
     }
 
     func stop() { requestTask?.cancel() }
+
+    static func isFolder(_ path: String) -> Bool {
+        var folder: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &folder) && folder.boolValue
+    }
+
+    /// A dropped folder, or the project that holds a dropped file.
+    func adopt(dropped url: URL) -> Bool {
+        guard !busy, url.isFileURL else { return false }
+        let path = url.standardizedFileURL.path
+        setDirectory(Self.isFolder(path) ? path : BuilderConversation.project(containing: url))
+        return true
+    }
 
     func analyze(runtime: RuntimeClient) {
         analysisTask?.cancel()

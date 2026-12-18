@@ -514,6 +514,7 @@ struct Feedback {
                 runs.append(await multiQuestions(runtime: runtime, storage: work, output: output, size: size))
                 runs.append(await resumeComposer(runtime: runtime, storage: work, output: output, size: size))
                 runs.append(await recover(runtime: runtime, storage: work, output: output, size: size))
+                runs.append(await builderFolder(runtime: runtime, storage: work, output: output, size: size))
             }
             if enabled("inspector") {
                 runs.append(await verifyInspector(runtime: runtime, storage: work, output: output, size: size))

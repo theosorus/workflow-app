@@ -377,3 +377,54 @@ func recover(runtime: RuntimeSettings, storage: URL, output: URL, size: CGSize) 
     } catch { trace.recordPreparationError(error) }
     return trace.result(scenario: "builder.reprise")
 }
+
+/// The Builder works on a project folder: chosen, dropped, or gone since.
+@MainActor
+func builderFolder(runtime: RuntimeSettings, storage: URL, output: URL, size: CGSize) async -> FeedbackRun {
+    let resolution = "\(Int(size.width))x\(Int(size.height))"
+    let name = "builder-folder-\(resolution)"
+    let root = storage.appendingPathComponent(name, isDirectory: true)
+    let trace = FeedbackTrace(output: output, relativeOutput: name, size: resolution)
+    let studio = Studio(storage: root.appendingPathComponent("studio", isDirectory: true))
+    studio.configure(runtime)
+    let host = FeedbackHost(studio: studio, size: size)
+    defer { host.close() }
+    let project = root.appendingPathComponent("boutique", isDirectory: true)
+    do {
+        try trace.setup()
+        try FileManager.default.createDirectory(at: project.appendingPathComponent("src"), withIntermediateDirectories: true)
+        try Data(#"{"name":"boutique","scripts":{"test":"node --test"}}"#.utf8).write(to: project.appendingPathComponent("package.json"))
+        try Data("export const total = () => 0;\n".utf8).write(to: project.appendingPathComponent("src/panier.js"))
+        try await wait("le workflow d’exemple") { !studio.analyzing }
+        try await host.click("library.create")
+        try await wait("l’ouverture du Builder") { studio.inBuilder && host.isEnabled("builder.input") }
+        try await trace.record("01-deposer", expecting: "Un fichier déposé désigne le projet qui le contient", host: host) {
+            guard studio.builder.adopt(dropped: project.appendingPathComponent("src/panier.js")),
+                  studio.builder.conversation.directory == project.path else {
+                throw StudioError("Le dossier retenu est \(studio.builder.conversation.directory ?? "absent").")
+            }
+            guard host.isEnabled("builder.folder") else { throw StudioError("Le dossier n’apparaît pas dans la demande.") }
+            return "Dossier retenu : \(project.lastPathComponent)."
+        }
+        try await trace.record("02-envoyer", expecting: "La demande part avec le dossier du projet", host: host) {
+            try host.typeMessage("Corrige les bugs et vérifie avec les tests.")
+            try await wait("la saisie") { host.isEnabled("builder.send") }
+            try await host.click("builder.send")
+            try await wait("la réponse") { !studio.builder.busy && studio.builder.conversation.messages.count == 2 }
+            guard studio.builder.error == nil else { throw StudioError(studio.builder.error ?? "") }
+            return "Réponse reçue, dossier conservé : \(studio.builder.conversation.directory == project.path)."
+        }
+        try await trace.record("03-introuvable", expecting: "Un dossier disparu bloque l’envoi et dit quoi faire", host: host) {
+            try FileManager.default.moveItem(at: project, to: root.appendingPathComponent("ailleurs"))
+            try host.typeMessage("Ajoute une relecture.")
+            try await wait("la saisie") { host.isEnabled("builder.send") }
+            try await host.click("builder.send")
+            try await wait("l’explication") { studio.builder.error?.contains("introuvable") == true }
+            guard studio.builder.conversation.messages.count == 2, !studio.builder.busy else {
+                throw StudioError("La demande est partie sans son dossier.")
+            }
+            return studio.builder.error ?? ""
+        }
+    } catch { trace.recordPreparationError(error) }
+    return trace.result(scenario: "builder.dossier")
+}

@@ -5,6 +5,7 @@ struct BuilderView: View {
     @Bindable private var builder: WorkflowBuilder
     @State private var chooseModel = false
     @State private var showBrief = false
+    @State private var dropping = false
     @FocusState private var composing: Bool
 
     init(studio: Studio) {
@@ -62,7 +63,7 @@ struct BuilderView: View {
                     .multilineTextAlignment(.center)
                     .padding(.top, compact ? 12 : 18)
                     .accessibilityAddTraits(.isHeader)
-                Text("Nomme un harnais pour l’imposer : « Codex code, Claude Code relit ». Tu choisiras le dossier au lancement.")
+                Text("Choisis le dossier du projet : le Builder s’appuie sur sa structure, et tes agents y travailleront. Nomme un harnais pour l’imposer : « Codex code, Claude Code relit ».")
                     .font(.system(size: 13))
                     .foregroundStyle(Palette.muted)
                     .multilineTextAlignment(.center)
@@ -439,7 +440,12 @@ struct BuilderView: View {
         }
         .padding(welcome ? 12 : 8)
         .background(shape.fill(Palette.panel))
-        .overlay { shape.strokeBorder(Color.white.opacity(composing ? 0.3 : 0.12)).allowsHitTesting(false) }
+        .overlay { shape.strokeBorder(dropping ? Palette.accent : Color.white.opacity(composing ? 0.3 : 0.12), lineWidth: dropping ? 2 : 1).allowsHitTesting(false) }
+        // Like a terminal agent: drop the project folder, or one of its files, on the request.
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let url = urls.first else { return false }
+            return builder.adopt(dropped: url)
+        } isTargeted: { dropping = $0 && !builder.busy }
         .task(id: builder.selectedID) {
             if builder.conversation.messages.isEmpty { composing = true }
         }
@@ -448,14 +454,24 @@ struct BuilderView: View {
     private var folderButton: some View {
         let path = builder.conversation.directory
         let name = path.map { URL(fileURLWithPath: $0).lastPathComponent }
+        let missing = path.map { !WorkflowBuilder.isFolder($0) } ?? false
         return Menu {
             Button("Choisir un dossier…") { chooseFolder() }
-            let recent = studio.recentProjects.filter { $0 != path }.prefix(6)
+            let recent = studio.recentProjects.filter { $0 != path && WorkflowBuilder.isFolder($0) }.prefix(6)
             if !recent.isEmpty {
-                Divider()
-                ForEach(Array(recent), id: \.self) { folder in
-                    Button(URL(fileURLWithPath: folder).lastPathComponent) { builder.setDirectory(folder) }
+                Section("Récents") {
+                    ForEach(Array(recent), id: \.self) { folder in
+                        let url = URL(fileURLWithPath: folder)
+                        // Two projects often share a name: the parent tells them apart.
+                        Button("\(url.lastPathComponent)  ·  \(NSString(string: url.deletingLastPathComponent().path).abbreviatingWithTildeInPath)") {
+                            builder.setDirectory(folder)
+                        }
+                    }
                 }
+            }
+            if let path, !missing {
+                Divider()
+                Button("Afficher dans le Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
             }
             if path != nil {
                 Divider()
@@ -463,15 +479,18 @@ struct BuilderView: View {
             }
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: path == nil ? "folder.badge.plus" : "folder")
+                Image(systemName: path == nil ? "folder.badge.plus" : missing ? "exclamationmark.triangle" : "folder")
                 if let name { Text(name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 130) }
             }
             .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(missing ? Palette.amber : Palette.ink)
         }
         .menuStyle(.borderlessButton).fixedSize()
         .disabled(builder.busy)
-        .help(path.map { "Dossier de travail : \($0)\nLe Builder le lit en lecture seule." } ?? "Choisir le dossier du projet sur lequel travailler")
-        .accessibilityLabel(path.map { "Dossier de travail : \($0)" } ?? "Choisir un dossier de travail")
+        .help(path.map { missing ? "Dossier introuvable : \($0)\nChoisis-le à nouveau ou retire-le."
+                : "Dossier du projet : \($0)\nLe Builder en voit la structure, sans lire le code. Les agents y travailleront." }
+              ?? "Choisir le dossier du projet. Tu peux aussi y glisser un dossier.")
+        .accessibilityLabel(path.map { missing ? "Dossier introuvable : \($0)" : "Dossier du projet : \($0)" } ?? "Choisir le dossier du projet")
         .feedbackTarget("builder.folder")
     }
 

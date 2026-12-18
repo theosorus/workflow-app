@@ -76,3 +76,9 @@ Raison : « que des harnais Codex » produisait un workflow resté en simulation
 « Appliquer » dans l’inspecteur d’un agent reporte ses modifications dans le script et enregistre le fichier dans le même geste (commit 7fc43a4). « Enregistrer » ne reste proposé que pour une modification faite ailleurs, par exemple dans l’éditeur JavaScript.
 
 Les fichiers modifiés précèdent le résultat, avec un accès au Finder. L’app ne liste que les éditions confirmées par l’outil de l’agent. Une commande shell peut modifier d’autres fichiers : la liste ne remplace pas `git diff`. Les copies isolées (`worktree`) qui contiennent des changements sont listées à part, car leur contenu n’est pas dans le dossier de travail.
+
+## A17. Le Builder travaille sur un dossier de projet
+
+2026-12-18. Le Builder reçoit le dossier du projet (`dw builder --cwd`) pour concevoir un workflow adapté. Il voit la carte du projet préparée par le runtime (arborescence, instructions, commandes, état Git) et peut en explorer la structure. Il ne lit pas le code : diagnostiquer revient au workflow. On choisit le dossier dans la demande : menu, dossiers récents avec leur dossier parent, ou glisser-déposer d’un dossier ou d’un de ses fichiers. Chaque réponse indique ce que le Builder a exploré (« Structure explorée »). Un dossier disparu bloque l’envoi avec une explication. Le workflow créé reprend ce dossier comme dossier de travail.
+
+Raison : sans le dossier, le Builder concevait le workflow à l’aveugle. Avec la lecture du code, il diagnostiquait à la place du workflow et figeait ses hypothèses dans les consignes.

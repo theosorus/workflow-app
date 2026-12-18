@@ -17,6 +17,7 @@ struct Smoke {
             try checkResultOutline()
             try checkAgentReport()
             try checkEditedFiles()
+            try checkBuilderLookups()
             try checkResultExport()
             try checkRunState()
             try checkArchiveRecovery()
@@ -217,6 +218,22 @@ struct Smoke {
         let legacy = #"{"runID":"id","executionID":"e","status":"completed","result":"{}","warnings":[],"permissions":[],"input":0,"output":0}"#
         let receipt = try JSONDecoder().decode(RunReceipt.self, from: Data(legacy.utf8))
         try check(receipt.structuredResult == nil && receipt.result == "{}", "Un ancien bilan n’est plus lisible.")
+    }
+
+    private static func checkBuilderLookups() throws {
+        func lookup(_ activity: String, root: String? = "/p") throws -> String? {
+            try JSONDecoder().decode(BuilderEvent.self, from: Data(#"{"type":"builder.activity","attempt":1,"activity":{\#(activity)}}"#.utf8)).lookup(root: root)
+        }
+        let found = try [
+            lookup(#""kind":"tool-call","id":"1","tool":"Read","input":{"file_path":"/private/p/src/a.js"}"#),
+            lookup(#""kind":"tool-call","id":"2","tool":"grep","input":{"pattern":"TODO","path":"/p/src"}"#),
+            lookup(#""kind":"tool-call","id":"3","tool":"glob","input":{"pattern":"**/*.test.js"}"#),
+            lookup(#""kind":"tool-call","id":"4","tool":"list","input":{"path":"/p"}"#),
+            lookup(#""kind":"tool-call","id":"5","tool":"StructuredOutput","input":{}"#),
+            lookup(#""kind":"tool-result","id":"1","tool":"Read","ok":true"#),
+        ]
+        try check(found == ["Lit src/a.js", "Cherche « TODO » dans src", "Liste **/*.test.js", "Parcourt .", nil, nil],
+                  "Les lectures du Builder sont mal décrites.")
     }
 
     private static func checkEditedFiles() throws {

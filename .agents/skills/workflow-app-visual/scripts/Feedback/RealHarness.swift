@@ -36,6 +36,7 @@ enum RealHarnessJourney {
                 try await host.click("library.create")
                 studio.builder.chooseModel(BuilderModel(harness: author, model: model))
                 studio.builder.updateBrief(clarify: false)
+                studio.builder.setDirectory(project)
                 studio.builder.input = request
                 try await wait("la demande") { host.isEnabled("builder.send") }
                 return HarnessMention.all(in: request).map(\.title).joined(separator: ", ")
@@ -51,7 +52,9 @@ enum RealHarnessJourney {
                 guard let graph = studio.builder.graph else {
                     throw StudioError(studio.builder.error ?? studio.builder.graphError ?? "Aucune proposition.")
                 }
-                return graph.flattened.compactMap { node in node.agent.map { "\(node.title) → \($0.executor ?? "défaut")" } }.joined(separator: " ; ")
+                let consulted = studio.builder.conversation.messages.last?.consulted ?? []
+                return "Structure explorée : \(consulted.joined(separator: ", ")). "
+                    + graph.flattened.compactMap { node in node.agent.map { "\(node.title) → \($0.executor ?? "défaut")" } }.joined(separator: " ; ")
             }
             try await trace.record("4-workflow", expecting: "Le workflow créé est prêt à lancer avec ses harnais", host: host) {
                 try await host.click("builder.create")
