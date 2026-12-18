@@ -502,7 +502,9 @@ final class Studio {
                     // The whole catalog, or nothing: a partial list would make dw reject a valid model.
                     let known = rule.flatMap { $0.models.isEmpty ? nil : $0.models }
                         ?? (named.contains(harness) ? modelCatalog.identifiers(for: catalogKey(harness, providerID: rule?.providerID)) : nil)
-                    return BuilderRequest.Executor(id: harness.rawValue, models: known, defaultModel: rule?.effectiveModel)
+                    // The Builder's own model is known to work with this account: it settles an ambiguous name.
+                    let builderModel = harness == choice.harness ? choice.model.flatMap { $0.isEmpty ? nil : $0 } : nil
+                    return BuilderRequest.Executor(id: harness.rawValue, models: known, defaultModel: rule?.effectiveModel ?? builderModel)
                 }
             }, retry: retry)
         } catch { builder.issue = StudioError(cause: error) }
@@ -938,6 +940,26 @@ final class Studio {
             }
             guard save() else { return }
         }
+        resumesFailedAgents = true
+        showResume(saved)
+    }
+
+    /// The workflow's own model for agents refused because of theirs, when it is a different one.
+    func workflowModel(for agents: [LiveAgent]) -> String? {
+        guard canReroute(agents), agents.allSatisfy({ $0.errorCode == "MODEL" }),
+              let harness = agents.first?.call.harness, agents.allSatisfy({ $0.call.harness == harness }),
+              let model = selectedFile?.launch?.rules[harness]?.effectiveModel,
+              agents.contains(where: { ($0.actualModel ?? $0.call.model) != model }) else { return nil }
+        return model
+    }
+
+    /// Removes the model written in these agents: they take the workflow's, then the run resumes.
+    func retryWithWorkflowModel(_ agents: [LiveAgent]) {
+        guard workflowModel(for: agents) != nil, let run = visibleRun, let saved = historyRun(of: run) else { return }
+        for node in Set(agents.compactMap(\.call.node)) {
+            changeAgent(node) { draft in draft.fields[.model] = "" }
+        }
+        guard save() else { return }
         resumesFailedAgents = true
         showResume(saved)
     }

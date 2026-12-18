@@ -88,3 +88,9 @@ Raison : sans le dossier, le Builder concevait le workflow à l’aveugle. Avec 
 2026-12-18. Un clic sur un logo de harnais dans la demande l’impose au workflow, un second clic le retire. Le choix est mémorisé dans la conversation et envoyé à part du texte (`allowedHarnesses`). Le runtime le donne au Builder, puis vérifie chaque agent du script proposé et fait corriger les écarts. Ta bulle de message indique les harnais imposés. Nommer un harnais dans le texte reste possible pour un rôle précis, mais ce n’est qu’une indication.
 
 Raison : une phrase ajoutée au texte (« Avec OpenCode : … ») restait une suggestion que le modèle pouvait ignorer, et rien ne vérifiait la proposition.
+
+## A19. Un modèle refusé se remplace, il ne se reconnecte pas
+
+2026-12-18. Quand un fournisseur refuse un modèle (abonnement, accès), l’erreur le dit et ne propose pas de se reconnecter. La relance propose « avec <modèle du workflow> », qui retire le modèle écrit dans les agents en échec puis reprend le run. Les cartes OpenCode montrent le fournisseur (« openrouter · mistral-5-flash »), car le même modèle peut passer par un fournisseur et être refusé par un autre. Le Builder reçoit son propre modèle comme modèle par défaut de son harnais.
+
+Raison : le Builder avait écrit `mistral/mistral-5-flash` au lieu de `openrouter/mistralai/mistral-5-flash`. L’app conseillait alors de se reconnecter, et la relance refaisait le même appel.

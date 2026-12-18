@@ -255,9 +255,13 @@ struct Smoke {
         agent.consume(try activity(#""kind":"tool-call","id":"5","tool":"read","input":{"filePath":"/p/e.js"}"#))
         agent.consume(try activity(#""kind":"tool-result","id":"5","tool":"read","ok":true"#))
         try check(agent.editedFiles == ["/p/a.js", "c.js", "d.js"], "Fichiers modifiés inattendus : \(agent.editedFiles).")
-        try check(agent.shortModel == "mistral-5-flash" && !agent.isolated, "Modèle ou isolation mal lus.")
+        try check(agent.shortModel == "openrouter · mistral-5-flash" && !agent.isolated, "Modèle ou isolation mal lus.")
         agent.consume(try event(#""type":"agent.end","status":"ok","attempts":1,"durationMs":1,"usage":{"input":1,"output":1},"worktree":{"path":"/tmp/wt","kept":true}"#))
         try check(agent.isolated && agent.worktree == "/tmp/wt", "La copie isolée à relire est perdue.")
+        var refused = LiveAgent(call: call)
+        refused.consume(try event(#""type":"agent.error","error":{"code":"MODEL","message":"This model is not available in your subscription tier"},"thrown":false,"attempts":1,"durationMs":1,"usage":{"input":0,"output":0}"#))
+        try check(refused.errorCode == "MODEL" && !refused.connectionProblem && refused.error?.contains("Ta clé n’est pas en cause") == true,
+                  "Un modèle refusé par l’abonnement ne doit pas renvoyer vers la connexion.")
     }
 
     private static func checkAgentReport() throws {

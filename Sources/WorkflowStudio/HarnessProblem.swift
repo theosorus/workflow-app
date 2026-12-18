@@ -46,7 +46,7 @@ extension RuntimeError {
             return "\(name) refuse la session ou la clé enregistrée. \(login) dans un terminal, ou choisis une autre connexion."
         case "USAGE_LIMIT": return "La limite d’utilisation de \(name) est atteinte. Change le harnais de cet agent ou reprends plus tard."
         case "BILLING": return "Le compte utilisé par \(name) n’a plus de crédit."
-        case "MODEL": return "\(name) ne connaît pas ce modèle. Vérifie les modèles du workflow."
+        case "MODEL": return "Ce modèle n’est pas accessible avec ton compte chez ce fournisseur, ou \(name) ne le connaît pas. Ta clé n’est pas en cause : choisis un autre modèle pour cet agent."
         case "PROVIDER": return "\(name) n’arrive pas à joindre son fournisseur. Vérifie ta connexion, puis relance cet agent."
         case "CONTEXT": return "La consigne et ses données dépassent ce que le modèle peut lire. Découpe cette étape."
         case "RUN_TIMEOUT": return "Le délai maximal est dépassé. Augmente-le au lancement si les agents ont besoin de plus de temps."

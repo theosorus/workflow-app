@@ -480,6 +480,14 @@ private struct RetryMenu: View {
                     .buttonStyle(StudioButton(prominent: true)).fixedSize()
                     .help("Reprendre cette exécution. Tu choisis dans la feuille ce qui est réutilisé.")
                     .feedbackTarget("run.retry")
+                if let model = studio.workflowModel(for: agents) {
+                    Button { studio.retryWithWorkflowModel(agents) } label: {
+                        Label("avec \(model)", systemImage: "cpu").lineLimit(1).truncationMode(.middle)
+                    }
+                    .buttonStyle(StudioButton()).fixedSize()
+                    .help("Retirer le modèle écrit dans \(agents.count > 1 ? "ces agents" : "cet agent") pour qu’ils prennent celui du workflow, \(model), puis reprendre")
+                    .feedbackTarget("run.retry.model")
+                }
                 if studio.canReroute(agents) {
                     ForEach(HarnessProfiles.supported.filter { !current.contains($0) && studio.runtime.executable(for: $0) != nil }) { harness in
                         Button { studio.retry(agents, with: harness) } label: {

@@ -29,8 +29,11 @@ struct LiveAgent: Identifiable {
 
     /// A card has room for the model, not for its provider: the report keeps the full identifier.
     var shortModel: String? {
-        guard let name = (actualModel ?? call.model)?.split(separator: "/").last.map(String.init) else { return nil }
-        return call.harness == .claude && name.hasPrefix("claude-") ? String(name.dropFirst(7)) : name
+        guard let model = actualModel ?? call.model, let name = model.split(separator: "/").last.map(String.init) else { return nil }
+        if call.harness == .claude && name.hasPrefix("claude-") { return String(name.dropFirst(7)) }
+        // In OpenCode the provider is the account: the same model can work through one and be refused by another.
+        if call.harness == .opencode, let provider = model.split(separator: "/").first, model.contains("/") { return "\(provider) · \(name)" }
+        return name
     }
     var durationMs: Double?
     var cachedFrom: RunEvent.Source?
@@ -40,6 +43,7 @@ struct LiveAgent: Identifiable {
     var error: String?
     private(set) var errorDetail: String?
     private(set) var connectionProblem = false
+    private(set) var errorCode: String?
     var id: String { call.callId }
 
     mutating func consume(_ event: RunEvent) {
@@ -64,6 +68,7 @@ struct LiveAgent: Identifiable {
             error = event.error?.explained(by: call.harness) ?? "Le moteur n’a pas précisé la cause de l’échec."
             errorDetail = event.error.flatMap { $0.advice(for: call.harness) == nil ? nil : $0.description }
             connectionProblem = event.error?.code == "AUTH"
+            errorCode = event.error?.code
         case "agent.activity":
             if let line = event.activity?.summary, !line.isEmpty {
                 if activity.count >= 400 { activity.removeFirst() }
