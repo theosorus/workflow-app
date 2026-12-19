@@ -953,7 +953,7 @@ private struct GraphIndex: View {
                                         if node.id == selection { Image(systemName: "checkmark") }
                                         VStack(alignment: .trailing, spacing: 2) {
                                             if let branch = card.branch { Text(branch.title) }
-                                            Text("L. \(node.line)")
+                                            Text(AppLocalization.text("L. {line}", params: ["line": "\(node.line)"]))
                                         }
                                         .font(.system(size: 11)).monospacedDigit().fixedSize()
                                     }

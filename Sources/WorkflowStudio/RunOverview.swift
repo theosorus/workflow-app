@@ -36,7 +36,7 @@ struct RunOverview: View {
             cell(AppLocalization.text("Budget"), target: "budget") {
                 if let cap = run.budget, cap > 0 {
                     HStack(spacing: 8) {
-                        Text("\(Int((Double(run.output) / Double(cap) * 100).rounded())) %").monospacedDigit()
+                        Text(AppLocalization.text("graph.zoomValue", params: ["count": "\(Int((Double(run.output) / Double(cap) * 100).rounded()))"])).monospacedDigit()
                         ProgressView(value: min(1, Double(run.output) / Double(cap)))
                             .tint(run.output >= cap ? Palette.amber : Palette.mint)
                             .frame(maxWidth: 64)
@@ -87,7 +87,7 @@ struct RunOverview: View {
     }
 
     private var costValue: String {
-        guard let cost = run.costUsd else { return run.harness == .fake ? "0 $" : "—" }
+        guard let cost = run.costUsd else { return run.harness == .fake ? AppLocalization.text("0 $") : "—" }
         let amount = cost.formatted(.currency(code: "USD").precision(.fractionLength(cost < 1 ? 3 : 2)).locale(AppLocalization.locale))
         return run.costMissing > 0 ? "≥ \(amount)" : amount
     }

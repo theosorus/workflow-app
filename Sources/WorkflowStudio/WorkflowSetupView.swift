@@ -106,7 +106,7 @@ struct LaunchSheet: View {
             }
             Spacer(minLength: 0)
             if let resume, simulated {
-                Text("Journal · \(resume.runId)")
+                Text(AppLocalization.text("Journal · {id}", params: ["id": resume.runId]))
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(Palette.muted).textSelection(.enabled)
             } else {

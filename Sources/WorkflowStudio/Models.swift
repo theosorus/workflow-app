@@ -112,7 +112,7 @@ struct RuntimeError: Codable, Equatable {
     var description: String {
         guard let issues, !issues.isEmpty else { return message }
         return issues.map { issue in
-            issue.line.map { "Ligne \($0) · \(issue.message)" } ?? issue.message
+            issue.line.map { "\(AppLocalization.text("runtime.lineNumber", params: ["line": AppLocalization.number($0)])) · \(issue.message)" } ?? issue.message
         }.joined(separator: "\n")
     }
 
