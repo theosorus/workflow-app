@@ -66,7 +66,7 @@ struct HistoryView: View {
                             .buttonStyle(StudioButton())
                             .feedbackTarget("history.more")
                             .disabled(browser.loading)
-                            .help("Afficher les exécutions précédentes")
+                            .localizedHelp("Afficher les exécutions précédentes")
                             .padding(.leading, 8)
                         }
                         storageOptions
@@ -112,8 +112,8 @@ struct HistoryView: View {
                 }
                 .buttonStyle(.plain).foregroundStyle(Palette.muted)
                 .keyboardShortcut("f", modifiers: .command)
-                .help("Rechercher dans tout l’historique  ⌘F")
-                .accessibilityLabel("Rechercher dans tout l’historique")
+                .localizedHelp("Rechercher dans tout l’historique  ⌘F")
+                .localizedAccessibilityLabel("Rechercher dans tout l’historique")
                 .feedbackTarget("history.find")
                 TextField("Rechercher une exécution", text: $query)
                     .textFieldStyle(.plain).focused($searching)
@@ -128,7 +128,7 @@ struct HistoryView: View {
                 if !query.isEmpty {
                     Button { query = "" } label: { Image(systemName: "xmark.circle.fill").frame(width: 20, height: 25) }
                         .buttonStyle(.plain).foregroundStyle(Palette.muted)
-                        .accessibilityLabel("Effacer la recherche")
+                        .localizedAccessibilityLabel("Effacer la recherche")
                         .feedbackTarget("history.clear")
                 }
             }
@@ -146,7 +146,7 @@ struct HistoryView: View {
                 Spacer()
                 if searchingArchive || browser.loading {
                     ProgressView().controlSize(.small)
-                        .accessibilityLabel(searchingArchive ? "Recherche dans les journaux précédents" : "Actualisation")
+                        .accessibilityLabel(AppLocalization.text(searchingArchive ? "Recherche dans les journaux précédents" : "Actualisation"))
                 } else if browser.error == nil {
                     Text(AppLocalization.plural("history.results", count: items.count) + (browser.hasMore ? "+" : ""))
                         .font(.system(size: 11)).foregroundStyle(Palette.muted)
@@ -258,7 +258,7 @@ struct HistoryView: View {
         }
         .buttonStyle(StudioPlainButton())
         .padding(6)
-        .accessibilityLabel("Bilans sur ce Mac")
+        .localizedAccessibilityLabel("Bilans sur ce Mac")
         .feedbackTarget("history.storage")
         .popover(isPresented: $optionsOpen, arrowEdge: .top) {
             @Bindable var studio = studio
@@ -311,8 +311,8 @@ struct HistoryView: View {
                 Divider().overlay(Palette.line)
                 if let error = browser.inspectionError {
                     VStack {
-                        EmptyPanel(icon: "doc.badge.ellipsis", title: run.status == "corrupt" ? "Journal endommagé" : "Journal inaccessible",
-                                   message: run.status == "corrupt" ? "Certaines lignes du journal sont illisibles. La reprise est indisponible pour cette exécution." : error)
+                        EmptyPanel(icon: "doc.badge.ellipsis", title: AppLocalization.text(run.status == "corrupt" ? "Journal endommagé" : "Journal inaccessible"),
+                                   message: run.status == "corrupt" ? AppLocalization.text("Certaines lignes du journal sont illisibles. La reprise est indisponible pour cette exécution.") : error)
                         if run.status == "corrupt" {
                             DisclosureGroup("Détail technique") {
                                 Text(error).textSelection(.enabled).foregroundStyle(Palette.muted)
@@ -375,12 +375,12 @@ struct HistoryView: View {
                     .buttonStyle(StudioButton()).fixedSize()
                     .feedbackTarget("history.open")
                     .help(file.path)
-                    .accessibilityLabel("Ouvrir le workflow")
+                    .localizedAccessibilityLabel("Ouvrir le workflow")
                 Button { studio.showResume(run) } label: { Label("Reprendre", systemImage: "arrow.clockwise") }
                     .buttonStyle(StudioButton(prominent: true)).fixedSize()
                     .feedbackTarget("history.resume")
                     .disabled(studio.running || browser.inspection == nil || browser.loading)
-                    .help("Vérifier les paramètres, puis reprendre cette exécution")
+                    .localizedHelp("Vérifier les paramètres, puis reprendre cette exécution")
             }
         }
         .padding(.horizontal, 19).padding(.vertical, 16)
@@ -402,7 +402,7 @@ private struct HistoryDisclosureStyle: DisclosureGroupStyle {
                 .frame(minHeight: 24)
             }
             .buttonStyle(StudioPlainButton())
-            .accessibilityValue(configuration.isExpanded ? "Déplié" : "Replié")
+            .accessibilityValue(AppLocalization.text(configuration.isExpanded ? "Déplié" : "Replié"))
             if configuration.isExpanded { configuration.content }
         }
     }

@@ -37,11 +37,12 @@ struct LaunchSheet: View {
         case run, models, resources
 
         var title: String {
-            switch self {
+            let key = switch self {
             case .run: "Exécution"
             case .models: "Modèles"
             case .resources: "Permissions"
             }
+            return AppLocalization.text(key)
         }
     }
 
@@ -83,6 +84,7 @@ struct LaunchSheet: View {
         .font(.system(size: 13))
         .foregroundStyle(Palette.ink)
         .background(Palette.panel)
+        .environment(\.locale, AppLocalization.locale)
         .sheet(isPresented: $connectionsOpen) {
             RuntimeSheet(studio: studio, initialHarness: selected,
                          initialConnection: ConnectionSelection(providerID: options.rules[selected]?.providerID))
@@ -128,9 +130,9 @@ struct LaunchSheet: View {
     }
 
     private var sheetTitle: String {
-        if configureOnly { return "Réglages du workflow" }
-        if resume != nil { return simulated ? "Reprendre la simulation" : "Reprendre l’exécution" }
-        return "Lancer le workflow"
+        if configureOnly { return AppLocalization.text("Réglages du workflow") }
+        if resume != nil { return AppLocalization.text(simulated ? "Reprendre la simulation" : "Reprendre l’exécution") }
+        return AppLocalization.text("Lancer le workflow")
     }
 
     private var simulated: Bool { options.harness == .fake }
@@ -160,17 +162,17 @@ struct LaunchSheet: View {
 
     private var modeDescription: String {
         if resume != nil {
-            return simulated
+            return AppLocalization.text(simulated
                 ? "Les réponses encore valides seront réutilisées, sans appel à un fournisseur."
-                : "Les réponses encore valides sont réutilisées. Les autres agents repartent et consomment des crédits."
+                : "Les réponses encore valides sont réutilisées. Les autres agents repartent et consomment des crédits.")
         }
-        if simulated { return "Les agents répondent avec des données fictives, sans appel à un fournisseur." }
-        if launchHarnesses.count > 1 { return "Chaque agent consomme sur le compte de son harnais." }
+        if simulated { return AppLocalization.text("Les agents répondent avec des données fictives, sans appel à un fournisseur.") }
+        if launchHarnesses.count > 1 { return AppLocalization.text("Chaque agent consomme sur le compte de son harnais.") }
         let providerID = options.rules[options.harness]?.providerID
         let titles = studio.profiles[options.harness].connectionTitles(for: options.harness)
         let connection = providerID.flatMap { titles[$0] }
-            ?? (providerID == nil ? "Session locale" : "Connexion retirée")
-        return "Cette exécution peut consommer des crédits · \(connection)"
+            ?? (providerID == nil ? AppLocalization.text("Session locale") : AppLocalization.text("Connexion retirée"))
+        return AppLocalization.text("launch.creditDescription", params: ["connection": connection])
     }
 
     private var modeCard: some View {
@@ -179,7 +181,8 @@ struct LaunchSheet: View {
             if shown.count > 1 { HarnessStack(harnesses: shown, size: 34) }
             else { HarnessLogo(harness: shown.first ?? options.harness, size: 26).frame(width: 36, height: 36) }
             VStack(alignment: .leading, spacing: 4) {
-                Text(simulated ? "Simulation" : "Exécution réelle · \(launchSummary)")
+                Text(simulated ? AppLocalization.text("Simulation")
+                     : AppLocalization.text("launch.realWithSummary", params: ["summary": launchSummary]))
                     .font(.system(size: 14, weight: .semibold))
                     .lineLimit(1).truncationMode(.middle).help(launchSummary)
                 Text(modeDescription)
@@ -190,10 +193,10 @@ struct LaunchSheet: View {
             if !requestedHarnesses.isEmpty, let graph = studio.graph {
                 Button("Passer en réel") { options.adopt(graph, profiles: studio.profiles) }
                     .buttonStyle(StudioButton(prominent: true)).fixedSize()
-                    .help("Lancer les agents avec " + requestedHarnesses.map(\.title).joined(separator: ", "))
+                    .help(AppLocalization.text("launch.agentsWith", params: ["harnesses": requestedHarnesses.map(\.title).joined(separator: ", ")]))
                     .feedbackTarget("workflow.setup.real")
             } else if resume == nil || !simulated {
-                Button(simulated ? "Choisir un modèle" : "Voir les modèles") {
+                Button(AppLocalization.text(simulated ? "Choisir un modèle" : "Voir les modèles")) {
                     if !simulated { selected = options.harness }
                     pane = .models
                 }
@@ -242,7 +245,7 @@ struct LaunchSheet: View {
                             .font(.system(size: 12, design: .monospaced))
                             .focused($focus, equals: .directory)
                             .truncationMode(.middle)
-                            .accessibilityLabel("Dossier de travail").help(options.workingDirectory)
+                            .localizedAccessibilityLabel("Dossier de travail").help(options.workingDirectory)
                             .feedbackTarget("workflow.setup.directory")
                     }
                     .padding(.horizontal, 10).frame(height: 34)
@@ -253,10 +256,10 @@ struct LaunchSheet: View {
                                 Button(NSString(string: path).abbreviatingWithTildeInPath) { options.directory = path }
                             }
                         } label: { Text("Récents") }
-                        .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Dossiers récents")
+                        .menuStyle(.borderlessButton).fixedSize().localizedAccessibilityLabel("Dossiers récents")
                     }
                     Button("Choisir…", action: chooseDirectory)
-                        .buttonStyle(StudioButton()).accessibilityLabel("Choisir le dossier de travail")
+                        .buttonStyle(StudioButton()).localizedAccessibilityLabel("Choisir le dossier de travail")
                         .feedbackTarget("workflow.setup.browse")
                 }
             }
@@ -284,12 +287,16 @@ struct LaunchSheet: View {
     private func limit(_ title: String, field: LaunchIssue.Field, placeholder: String,
                        unit: String, _ value: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(title).fontWeight(.semibold)
+            Text(AppLocalization.viewText(title)).fontWeight(.semibold)
             HStack(spacing: 6) {
-                TextField(placeholder, text: value)
+                TextField(AppLocalization.viewText(placeholder), text: value)
                     .textFieldStyle(.plain).monospacedDigit()
                     .focused($focus, equals: field)
-                    .accessibilityLabel(field == .concurrency ? "Nombre d’agents simultanés" : "\(title) en \(unit)")
+                    .accessibilityLabel(field == .concurrency ? AppLocalization.text("Nombre d’agents simultanés")
+                                        : AppLocalization.text("launch.limitAccessibility", params: [
+                                            "title": AppLocalization.viewText(title),
+                                            "unit": AppLocalization.viewText(unit),
+                                        ]))
                     .feedbackTarget("workflow.setup.\(field)")
                 if field == .timeoutMs {
                     HStack(spacing: 2) {
@@ -299,14 +306,14 @@ struct LaunchSheet: View {
                                     .frame(width: 32, height: 26)
                             }
                             .studioTab(selected: timeout.unit == choice)
-                            .accessibilityLabel("Délai en \(choice.name)")
-                            .help("Interpréter le nombre saisi en \(choice.name)")
+                            .accessibilityLabel(AppLocalization.text("launch.timeoutUnitAccessibility", params: ["unit": choice.name]))
+                            .help(AppLocalization.text("launch.timeoutUnitHelp", params: ["unit": choice.name]))
                             .feedbackTarget("workflow.setup.unit." + choice.rawValue)
                         }
                     }
                     .fixedSize()
                 } else {
-                    Text(unit).font(.system(size: 11)).foregroundStyle(Palette.muted).fixedSize()
+                    Text(AppLocalization.viewText(unit)).font(.system(size: 11)).foregroundStyle(Palette.muted).fixedSize()
                 }
             }
             .padding(.horizontal, 10).frame(height: 34)
@@ -327,6 +334,7 @@ struct LaunchSheet: View {
 
     private func chooseDirectory() {
         let panel = NSOpenPanel()
+        panel.title = AppLocalization.text("Choisir le dossier de travail")
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.directoryURL = URL(fileURLWithPath: options.workingDirectory)
@@ -347,7 +355,7 @@ struct LaunchSheet: View {
                                     if options.harness == harness {
                                         Image(systemName: "play.fill").font(.system(size: 9))
                                             .foregroundStyle(harness.tint)
-                                            .accessibilityLabel("Au lancement")
+                                            .localizedAccessibilityLabel("Au lancement")
                                     }
                                 }
                                 Text(modelCount(for: harness)).font(.system(size: 11)).foregroundStyle(Palette.muted)
@@ -374,7 +382,7 @@ struct LaunchSheet: View {
                             .buttonStyle(StudioButton())
                             .feedbackTarget("workflow.default.fake")
                     }
-                    Text(simulated ? "Les agents renvoient des réponses fictives." : "Tes modèles autorisés sont conservés.")
+                    Text(AppLocalization.text(simulated ? "Les agents renvoient des réponses fictives." : "Tes modèles autorisés sont conservés."))
                         .font(.system(size: 11)).foregroundStyle(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -389,7 +397,7 @@ struct LaunchSheet: View {
                     ScrollView { resources(selected).padding(16) }
                 } else {
                     VStack(spacing: 4) {
-                        EmptyPanel(icon: "lock.shield", title: "\(selected.title) est désactivé",
+                        EmptyPanel(icon: "lock.shield", title: AppLocalization.text("launch.harnessDisabledTitle", params: ["harness": selected.title]),
                                    message: "Autorise un modèle pour régler ses permissions dans ce workflow.")
                         Button("Voir les modèles") { pane = .models }.buttonStyle(StudioButton())
                     }
@@ -416,7 +424,7 @@ struct LaunchSheet: View {
                     if resume == nil {
                         Button("Désactiver et simuler") { options.setEnabled(false, for: harness) }
                             .buttonStyle(StudioButton())
-                            .help("Retirer les réglages de \(harness.title) pour ce workflow et passer en simulation")
+                            .help(AppLocalization.text("launch.disableHarnessHelp", params: ["harness": harness.title]))
                             .feedbackTarget("workflow.disable.\(harness.rawValue)")
                     }
                 } else {
@@ -425,7 +433,7 @@ struct LaunchSheet: View {
                         set: { options.setEnabled($0, for: harness) }
                     ))
                     .toggleStyle(.switch).controlSize(.small)
-                    .studioControlLabel("Autoriser \(harness.title) dans ce workflow")
+                    .studioControlLabel(AppLocalization.text("launch.allowHarnessInWorkflow", params: ["harness": harness.title]))
                     .feedbackTarget("workflow.enable.\(harness.rawValue)")
                 }
             }
@@ -456,8 +464,8 @@ struct LaunchSheet: View {
             } else {
                 HStack(spacing: 10) {
                     Text(rule.automatic
-                         ? "Aucune restriction : les agents prennent le modèle réglé dans \(harness.title), ou celui du script."
-                         : "Cette connexion demande un modèle. Coche celui à utiliser au lancement.")
+                         ? AppLocalization.text("launch.automaticModelDescription", params: ["harness": harness.title])
+                         : AppLocalization.text("Cette connexion demande un modèle. Coche celui à utiliser au lancement."))
                         .foregroundStyle(active && !rule.automatic ? Palette.amber : Palette.muted)
                         .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
@@ -477,17 +485,16 @@ struct LaunchSheet: View {
     }
 
     private func useAtLaunch(_ harness: Harness) -> some View {
-        Button("Utiliser \(harness.title) au lancement") { options.harness = harness }
+        Button(AppLocalization.text("launch.useAtLaunch", params: ["harness": harness.title])) { options.harness = harness }
             .buttonStyle(StudioButton()).fixedSize()
             .feedbackTarget("workflow.default.\(harness.rawValue)")
     }
 
     private func modelCount(for harness: Harness) -> String {
-        guard let rule = options.rules[harness] else { return "Désactivé" }
+        guard let rule = options.rules[harness] else { return AppLocalization.text("Désactivé") }
         switch rule.models.count {
-        case 0: return rule.automatic ? "Modèle par défaut" : "Choisir un modèle"
-        case 1: return "1 modèle"
-        default: return "\(rule.models.count) modèles"
+        case 0: return AppLocalization.text(rule.automatic ? "Modèle par défaut" : "Choisir un modèle")
+        default: return AppLocalization.plural("launch.modelCount", count: rule.models.count)
         }
     }
 
@@ -497,12 +504,12 @@ struct LaunchSheet: View {
         let missingSkills = rule.skills.subtracting(profile.skills.map(\.id))
         let missingServers = rule.mcpServers?.subtracting(profile.mcpServers.map(\.id)) ?? []
         return VStack(alignment: .leading, spacing: 12) {
-            Text("Permissions de \(harness.title)").font(.system(size: 16, weight: .semibold))
+            Text(AppLocalization.text("launch.permissionsFor", params: ["harness": harness.title])).font(.system(size: 16, weight: .semibold))
             Picker("Accès au projet", selection: binding(harness, \.permissions)) {
                 ForEach(ProfilePermissionMode.allCases) { Text($0.title).tag($0) }
             }
             if rule.permissions == .readOnly {
-                Text("La lecture seule s’applique aussi aux agents définis dans le script. Les limites signalées par \(harness.title) figurent dans l’activité.")
+                Text(AppLocalization.text("launch.readOnlyActivity", params: ["harness": harness.title]))
                     .font(.system(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             }
             Toggle("Restreindre les outils autorisés", isOn: Binding(
@@ -566,7 +573,7 @@ struct LaunchSheet: View {
                     ))
                 }
             } else {
-                Text("Les serveurs MCP natifs de \(harness.title) restent disponibles selon ses permissions.")
+                Text(AppLocalization.text("launch.nativeMCPAvailable", params: ["harness": harness.title]))
                     .font(.system(size: 11)).foregroundStyle(Palette.muted)
             }
         }
@@ -575,9 +582,9 @@ struct LaunchSheet: View {
 
     private func toolInput(_ title: String, text: Binding<String>) -> some View {
         HStack(spacing: 8) {
-            Text(title).frame(width: 106, alignment: .leading)
+            Text(AppLocalization.viewText(title)).frame(width: 106, alignment: .leading)
             TextField("Noms séparés par des virgules", text: text)
-                .accessibilityLabel(title)
+                .accessibilityLabel(AppLocalization.viewText(title))
                 .font(.system(size: 12, design: .monospaced))
                 .textFieldStyle(.plain)
                 .padding(.horizontal, 10).frame(height: 32)
@@ -631,7 +638,7 @@ struct LaunchSheet: View {
                         .buttonStyle(StudioButton())
                         .feedbackTarget("workflow.setup.simulate")
                         .disabled(studio.fileIssue != nil)
-                        .help("Tester une fois sans appel à un fournisseur et conserver le modèle par défaut")
+                        .localizedHelp("Tester une fois sans appel à un fournisseur et conserver le modèle par défaut")
                 }
                 Button { submit() } label: {
                     HStack(spacing: 7) {
@@ -651,9 +658,9 @@ struct LaunchSheet: View {
     }
 
     private var actionTitle: String {
-        if configureOnly { return "Enregistrer" }
-        if resume != nil { return "Reprendre" }
-        return simulated ? "Simuler" : "Lancer"
+        if configureOnly { return AppLocalization.text("Enregistrer") }
+        if resume != nil { return AppLocalization.text("Reprendre") }
+        return AppLocalization.text(simulated ? "Simuler" : "Lancer")
     }
 
     private func problem(_ problem: LaunchIssue, warning: Bool = false) -> some View {
@@ -672,13 +679,14 @@ struct LaunchSheet: View {
 
     private func recoveryTitle(_ field: LaunchIssue.Field) -> String? {
         switch field {
-        case .directory: "Choisir un dossier…"
-        case .connection: "Utiliser la session locale"
-        case .models(.fake), .script: "Voir le script"
-        case let .models(harness) where !simulated && options.rules[harness] == nil: "Autoriser \(harness.title)"
-        case let .models(harness): pane == .models && selected == harness ? "Rechercher" : "Voir les modèles"
-        case let .resources(harness): pane == .resources && selected == harness ? nil : "Voir les permissions"
-        default: "Corriger"
+        case .directory: AppLocalization.text("Choisir un dossier…")
+        case .connection: AppLocalization.text("Utiliser la session locale")
+        case .models(.fake), .script: AppLocalization.text("Voir le script")
+        case let .models(harness) where !simulated && options.rules[harness] == nil:
+            AppLocalization.text("launch.authorizeHarness", params: ["harness": harness.title])
+        case let .models(harness): AppLocalization.text(pane == .models && selected == harness ? "Rechercher" : "Voir les modèles")
+        case let .resources(harness): pane == .resources && selected == harness ? nil : AppLocalization.text("Voir les permissions")
+        default: AppLocalization.text("Corriger")
         }
     }
 

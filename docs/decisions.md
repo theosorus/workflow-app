@@ -111,3 +111,9 @@ Raison : mesuré pendant un run, chaque indicateur faisait recalculer et remettr
 
 Raison : sur le graphe, un clic pendant un run ouvrait l’inspecteur d’édition au lieu des outils de l’agent, et revenir du détail d’un agent demandait de trouver « Tableau des agents » dans la liste. Comme dans n8n, l’édition et le suivi d’exécution ont chacun leur espace. Le script, moins utilisé au quotidien, passe en dernier.
 
+## A23. Langue de l’interface et descripteurs publics
+
+2026-12-18. L’app propose français et anglais avec un bouton FR / EN visible. La préférence `system`, `fr` ou `en` est conservée dans `Library.json` ; une archive sans préférence utilise `system`. `system` lit uniquement la première langue préférée du Mac : base `fr` ou `en`, sinon repli `fr`. La bascule est immédiate dans les vues, menus, aides, labels d’accessibilité, nombres, dates et pluriels, sans réécrire les scripts, conversations ou résultats utilisateur.
+
+Chaque processus `dw` reçoit `--lang fr|en`, jamais `system`, y compris les appels depuis les réglages. `DW_LANG` est retiré de l’environnement transmis. Les descripteurs publics optionnels `code`, `messageKey`, `params`, `origin`, `locale` et `localizedMessage` sont conservés dans les états et reçus. Leur rendu suit la langue courante de l’app, puis le français, puis le texte d’origine explicitement identifié ; un run en cours n’est ni arrêté ni relancé. Les textes `harness`, `script` et `user` ne sont jamais pseudo-traduits. L’app et le runtime communiquent uniquement par le CLI et les enveloppes JSON/NDJSON versionnées, sans import de code interne.
+

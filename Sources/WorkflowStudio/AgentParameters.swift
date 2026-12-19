@@ -33,7 +33,7 @@ struct AgentDraft: Equatable {
     }
 
     static func preview(_ drafts: [String: AgentDraft], in source: String, graph: WorkflowGraph) throws -> Preview {
-        let stale = StudioError("Le script a changé. Rouvre l’agent pour vérifier ses paramètres.")
+        let stale = StudioError("Le script a changé. Rouvre l’agent pour vérifier ses paramètres.", key: "agent.staleParameters")
         var edits: [(NSRange, String, String?)] = []
         var remaining = drafts
         for node in graph.flattened {
@@ -49,7 +49,8 @@ struct AgentDraft: Equatable {
                 let value = try draft.rawOptions ?? parameters.options(changes: draft.fields)
                 if value.utf8.elementsEqual(span.contents(in: source).utf8) { continue }
                 guard !value.trimmed.isEmpty else {
-                    throw StudioError("Pour retirer les options de « \(node.title) », modifie l’appel dans le script.")
+                    throw StudioError("Pour retirer les options de « {agent} », modifie l’appel dans le script.",
+                                      key: "agent.removeOptions", params: ["agent": node.displayTitle])
                 }
                 edits.append((range, (span.insert == true ? ", " : "") + value.trimmed, draft.containsJavaScript ? node.id : nil))
             }
@@ -61,7 +62,8 @@ struct AgentDraft: Equatable {
         var cursor = 0
         for (range, text, id) in edits.sorted(by: { $0.0.location < $1.0.location }) {
             guard range.location >= cursor else {
-                throw StudioError("Deux modifications concernent la même partie du script. Applique-les séparément.")
+                throw StudioError("Deux modifications concernent la même partie du script. Applique-les séparément.",
+                                  key: "agent.overlappingEdits")
             }
             updated.append(original.substring(with: NSRange(location: cursor, length: range.location - cursor)))
             if let id { ranges[id] = NSRange(location: updated.length, length: text.utf16.count) }
@@ -129,7 +131,7 @@ enum AgentField: String, CaseIterable {
         if self == .schema { return text }
         if self == .effort, let number = Int(text) { return String(number) }
         if self == .effort && !["low", "medium", "high", "xhigh", "max"].contains(text) {
-            throw StudioError("L’effort accepte low, medium, high, xhigh, max ou un entier.")
+            throw StudioError("L’effort accepte low, medium, high, xhigh, max ou un entier.", key: "agent.invalidEffort")
         }
         return JSONValue.literal(text)
     }
@@ -217,7 +219,7 @@ struct AgentParameters {
         let result = NSMutableString(string: original)
         for (range, text) in edits(at: "", values: values, offset: options.start).sorted(by: { $0.0.location > $1.0.location }) {
             guard range.location >= 0, NSMaxRange(range) <= result.length else {
-                throw StudioError("Le script a changé. Rouvre l’inspecteur de l’agent.")
+                throw StudioError("Le script a changé. Rouvre l’inspecteur de l’agent.", key: "agent.staleInspector")
             }
             result.replaceCharacters(in: range, with: text)
         }

@@ -132,7 +132,7 @@ struct AgentInspector: View {
                             .feedbackTarget("agent.name")
                         Button { renaming = true } label: { Image(systemName: "pencil").frame(width: 20, height: 20) }
                             .buttonStyle(StudioPlainButton())
-                            .accessibilityLabel("Renommer l’agent")
+                            .localizedAccessibilityLabel("Renommer l’agent")
                             .feedbackTarget("agent.rename")
                     }
                     .help(name.wrappedValue.isEmpty ? placeholder : name.wrappedValue)
@@ -166,9 +166,9 @@ struct AgentInspector: View {
                 }
                 .studioTab(selected: item == selected)
                 .focused($focusedTab, equals: item)
-                .accessibilityLabel(item == .javascript ? "Options JavaScript" : item.title)
-                .help(blocked ? "Applique ou annule les options JavaScript pour retrouver les champs." :
-                      item == .javascript ? "Modifier les options JavaScript" : item.title)
+                .accessibilityLabel(item == .javascript ? AppLocalization.text("Options JavaScript") : item.title)
+                .help(blocked ? AppLocalization.text("Applique ou annule les options JavaScript pour retrouver les champs.")
+                      : item == .javascript ? AppLocalization.text("Modifier les options JavaScript") : item.title)
                 .feedbackTarget("agent.section.\(item.rawValue)")
                 .disabled(blocked)
             }
@@ -182,8 +182,8 @@ struct AgentInspector: View {
             return .handled
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Réglages de l’agent")
-        .accessibilityHint("Flèches pour parcourir les onglets, Entrée pour ouvrir.")
+        .localizedAccessibilityLabel("Réglages de l’agent")
+        .localizedAccessibilityHint("Flèches pour parcourir les onglets, Entrée pour ouvrir.")
         .background(Palette.background, in: RoundedRectangle(cornerRadius: 10))
         .padding(.horizontal, 12)
     }
@@ -233,16 +233,16 @@ struct AgentInspector: View {
                     Label("Voir la ligne", systemImage: "chevron.left.forwardslash.chevron.right")
                 }
                 .buttonStyle(StudioButton())
-                .help("Ouvrir le script à la ligne \(node.line)")
+                .help(AppLocalization.text("agent.openScriptLine", params: ["line": AppLocalization.number(node.line)]))
                 .feedbackTarget("agent.reveal")
                 .disabled(blocked)
                 Spacer(minLength: 0)
                 if node.agent != nil || count > 0 {
                     Button { studio.save() } label: {
-                        Label(count > 1 ? "Tout appliquer" : "Appliquer", systemImage: "checkmark")
+                        Label(AppLocalization.text(count > 1 ? "Tout appliquer" : "Appliquer"), systemImage: "checkmark")
                     }
                     .buttonStyle(StudioButton(prominent: count > 0))
-                    .help("Reporter les modifications dans le script et enregistrer le fichier")
+                    .localizedHelp("Reporter les modifications dans le script et enregistrer le fichier")
                     .feedbackTarget("agent.apply")
                     .disabled(blocked || count == 0)
                 }
@@ -262,8 +262,9 @@ struct AgentInspector: View {
             .foregroundStyle(Palette.amber)
             if let id = studio.agentDraftErrorID, id != node.id || page != target {
                 let owner = studio.graph?.flattened.first(where: { $0.id == id })
-                let field = target == .schema ? "le schéma" : "le JavaScript"
-                let title = id == node.id ? "Corriger \(field)" : "Corriger « \(owner?.title ?? "Agent") »"
+                let title = id == node.id
+                    ? AppLocalization.text(target == .schema ? "agent.fixSchema" : "agent.fixJavaScript")
+                    : AppLocalization.text("agent.fixOwner", params: ["owner": owner?.displayTitle ?? AppLocalization.text("Agent")])
                 Button {
                     if id != node.id { studio.revealNode(id) }
                     else { page = target }
@@ -295,8 +296,8 @@ struct AgentInspector: View {
                 }
             }
             .buttonStyle(.plain).foregroundStyle(Palette.amber)
-            .help("Retrouver « \(item.title) »")
-            .accessibilityLabel("Afficher le brouillon de \(item.title)")
+            .help(AppLocalization.text("agent.findDraft", params: ["title": item.title]))
+            .accessibilityLabel(AppLocalization.text("agent.showDraft", params: ["title": item.title]))
             .feedbackTarget("agent.pending")
         } else {
             Text(title).foregroundStyle(Palette.amber)
@@ -321,7 +322,7 @@ struct AgentInspector: View {
                     .feedbackTarget("agent.prompt.expand")
                 } else if form.parameters.agent.promptPreview != nil {
                     Button { showPromptCode.toggle() } label: {
-                        Label(showPromptCode ? "Aperçu" : "Expression JS", systemImage: showPromptCode ? "eye" : "curlybraces")
+                        Label(AppLocalization.text(showPromptCode ? "Aperçu" : "Expression JS"), systemImage: showPromptCode ? "eye" : "curlybraces")
                             .font(.system(size: 12, weight: .medium)).frame(minHeight: 20)
                     }
                     .buttonStyle(.plain).foregroundStyle(Palette.accent)
@@ -363,8 +364,8 @@ struct AgentInspector: View {
                 Button { page = .options } label: {
                     Label(Page.schema.title, systemImage: "chevron.left")
                 }
-                .accessibilityLabel("Revenir aux options")
-                .help("Revenir aux options")
+                .localizedAccessibilityLabel("Revenir aux options")
+                .localizedHelp("Revenir aux options")
                 .feedbackTarget("agent.schema.close")
                 Spacer(minLength: 0)
                 if draft.fields[.schema] != nil {
@@ -378,7 +379,7 @@ struct AgentInspector: View {
             .font(.system(size: 12, weight: .medium))
             .buttonStyle(.plain).foregroundStyle(Palette.accent)
             .padding(.horizontal, 14)
-            JavaScriptEditor(text: schema, line: 1, compact: true, editorLabel: AgentField.schema.title)
+            JavaScriptEditor(text: schema, line: 1, compact: true, editorLabel: "Schéma de sortie")
                 .feedbackTarget("agent.schema")
         }
         .padding(.top, 12)
@@ -403,7 +404,7 @@ struct AgentInspector: View {
                             page = .details
                         }
                         .buttonStyle(.plain).font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.accent)
-                        .help("Annuler les modifications JavaScript et conserver les champs de l’agent")
+                        .localizedHelp("Annuler les modifications JavaScript et conserver les champs de l’agent")
                         .feedbackTarget("agent.raw.cancel")
                     }
                 }

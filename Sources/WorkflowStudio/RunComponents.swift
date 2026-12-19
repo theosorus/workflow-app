@@ -163,32 +163,33 @@ struct ResultCard: View {
                     .accessibilityHidden(true)
                 ViewThatFits(in: .horizontal) {
                     Text(title).fixedSize()
-                    Text(kind == .workflow ? "Résultat" : "Réponse").fixedSize()
+                    Text(AppLocalization.text(kind == .workflow ? "Résultat" : "Réponse")).fixedSize()
                 }
                 .font(.system(size: 15, weight: .semibold)).layoutPriority(1)
                 .accessibilityLabel(title).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 if formatted != nil {
                     Button { showSource.toggle() } label: {
-                        Label(showSource ? "Lecture" : structured ? "JSON" : "Source",
+                        Label(AppLocalization.text(showSource ? "Lecture" : structured ? "JSON" : "Source"),
                               systemImage: showSource ? "list.bullet" : structured ? "curlybraces" : "text.alignleft")
                     }
                     .buttonStyle(StudioButton())
                     .fixedSize()
-                    .help(showSource ? "Lire le résultat mis en forme" : "Afficher le texte original")
+                    .help(AppLocalization.text(showSource ? "Lire le résultat mis en forme" : "Afficher le texte original"))
                     .feedbackTarget(target + ".toggle")
                 }
                 ExportResultButton(value: value, subject: subject,
                                    type: ResultDocument.type(structured: structured, preview: formatted), target: target)
                 Button(action: copy) {
-                    Label(copied == true ? "Copié" : "Copier",
+                    Label(AppLocalization.text(copied == true ? "Copié" : "Copier"),
                           systemImage: copied == true ? "checkmark" : "doc.on.doc")
                 }
                 .buttonStyle(StudioButton())
                 .fixedSize()
                 .feedbackTarget(target)
-                .accessibilityLabel(copied == true ? "Copié" : "Copier le contenu de « \(title) »")
-                .help("Copier le texte intégral")
+                .accessibilityLabel(copied == true ? AppLocalization.text("Copié")
+                                      : AppLocalization.text("result.copyContent", params: ["title": title]))
+                .localizedHelp("Copier le texte intégral")
                 .disabled(value.isEmpty)
             }
             if copied == false {
@@ -209,7 +210,7 @@ struct ResultCard: View {
                     .feedbackTarget(target + ".text")
             }
             if canExpand {
-                Button(expanded ? "Réduire" : "Afficher tout le texte") { expanded.toggle() }
+                Button(AppLocalization.text(expanded ? "Réduire" : "Afficher tout le texte")) { expanded.toggle() }
                     .buttonStyle(StudioButton())
                     .feedbackTarget(target + ".expand")
             }

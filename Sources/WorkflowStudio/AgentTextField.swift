@@ -19,14 +19,13 @@ struct AgentTextField: NSViewRepresentable {
         input.font = field == .label ? .systemFont(ofSize: 14, weight: .semibold) : .monospacedSystemFont(ofSize: 12, weight: .regular)
         input.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         input.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let label = field == .label ? "Nom de l’agent" : field.title
-        input.setAccessibilityLabel(label)
-        input.cell?.setAccessibilityLabel(label)
+        updateLabel(input)
         return input
     }
 
     func updateNSView(_ input: NSTextField, context: Context) {
         context.coordinator.owner = self
+        updateLabel(input)
         input.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [.foregroundColor: NSColor(Palette.muted)])
         input.isEnabled = context.environment.isEnabled
         let editor = input.currentEditor() as? NSTextView
@@ -42,6 +41,12 @@ struct AgentTextField: NSViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(owner: self) }
+
+    private func updateLabel(_ input: NSTextField) {
+        let label = field == .label ? AppLocalization.text("Nom de l’agent") : field.title
+        if input.accessibilityLabel() != label { input.setAccessibilityLabel(label) }
+        if input.cell?.accessibilityLabel() != label { input.cell?.setAccessibilityLabel(label) }
+    }
 
     final class Coordinator: NSObject, NSTextFieldDelegate {
         var owner: AgentTextField

@@ -9,9 +9,12 @@ struct StudioError: LocalizedError, Equatable {
     let messageKey: String?
     let params: [String: String]
     let origin: String?
+    let prefixKey: String?
+    let prefixParams: [String: String]
 
     init(_ message: String, line: Int? = nil, needsRuntimeSetup: Bool = false, diagnostic: RuntimeError? = nil,
-         key: String? = nil, params: [String: String] = [:], origin: String? = nil) {
+         key: String? = nil, params: [String: String] = [:], origin: String? = nil,
+         prefixKey: String? = nil, prefixParams: [String: String] = [:]) {
         self.message = message
         self.line = line
         self.needsRuntimeSetup = needsRuntimeSetup
@@ -19,6 +22,8 @@ struct StudioError: LocalizedError, Equatable {
         self.messageKey = key
         self.params = params
         self.origin = origin
+        self.prefixKey = prefixKey
+        self.prefixParams = prefixParams
     }
     init(_ diagnostic: RuntimeError) {
         self.init(diagnostic.description, line: diagnostic.issues?.compactMap(\.line).first, diagnostic: diagnostic)
@@ -28,7 +33,8 @@ struct StudioError: LocalizedError, Equatable {
     }
 
     var displayMessage: String {
-        diagnostic?.localizedDescription ?? AppLocalization.appMessage(message, key: messageKey, params: params, origin: origin)
+        let message = diagnostic?.localizedDescription ?? AppLocalization.appMessage(message, key: messageKey, params: params, origin: origin)
+        return prefixKey.map { AppLocalization.text($0, params: prefixParams) + message } ?? message
     }
     var errorDescription: String? { displayMessage }
 }
@@ -75,8 +81,8 @@ struct RuntimePayload<Value: Decodable>: Decodable {
         let fields = try decoder.container(keyedBy: Key.self)
         let version = try fields.decode(Int.self, forKey: .version)
         guard version == 1 else {
-            throw StudioError("Format de dw incompatible (version \(version)). Choisis un moteur compatible avec la version 1 dans Connexions.",
-                              needsRuntimeSetup: true)
+            throw StudioError("Format de dw incompatible (version {version}). Choisis un moteur compatible avec la version 1 dans Connexions.",
+                              needsRuntimeSetup: true, key: "runtime.incompatibleVersion", params: ["version": String(version)])
         }
         sequence = try fields.decodeIfPresent(Int.self, forKey: .seq)
         value = try Value(from: decoder)
@@ -146,7 +152,22 @@ struct RuntimeClient {
         guard let location else { throw RuntimePathIssue.missingCLI }
 
         let process = Process()
-        let localizedArguments = arguments + ["--lang", language.rawValue]
+        var localizedArguments = arguments
+        var index = 0
+        while index < localizedArguments.count {
+            let argument = localizedArguments[index]
+            if argument == "--lang" {
+                localizedArguments.remove(at: index)
+                if index < localizedArguments.count, !localizedArguments[index].hasPrefix("--") {
+                    localizedArguments.remove(at: index)
+                }
+            } else if argument.hasPrefix("--lang=") {
+                localizedArguments.remove(at: index)
+            } else {
+                index += 1
+            }
+        }
+        localizedArguments.append(contentsOf: ["--lang", language.rawValue])
         process.environment = environment.merging(overrides) { _, override in override }
         process.environment?["DW_LANG"] = nil
         process.standardInput = FileHandle.nullDevice
@@ -183,7 +204,9 @@ struct RuntimeClient {
                 if let failure = try? JSONDecoder().decode(Failure.self, from: output), let error = failure.error {
                     throw StudioError(error)
                 }
-                throw StudioError(diagnostics.isEmpty ? "dw s’est arrêté avec le code \(status)." : diagnostics, needsRuntimeSetup: true)
+                throw StudioError(diagnostics.isEmpty ? "dw s’est arrêté avec le code \(status)." : diagnostics,
+                                  needsRuntimeSetup: true, key: diagnostics.isEmpty ? "runtime.exitStatus" : nil,
+                                  params: ["status": String(status)], origin: diagnostics.isEmpty ? nil : "runtime")
             }
             do {
                 switch arguments.first {
@@ -195,7 +218,8 @@ struct RuntimeClient {
             } catch let error as StudioError {
                 throw error
             } catch {
-                throw StudioError("Réponse de dw illisible. Vérifie le moteur dans Connexions, puis réessaie.", needsRuntimeSetup: true)
+                throw StudioError("Réponse de dw illisible. Vérifie le moteur dans Connexions, puis réessaie.",
+                                  needsRuntimeSetup: true, key: "runtime.unreadableResponse")
             }
         } onCancel: {
             job.stop()
@@ -229,14 +253,16 @@ struct RuntimeClient {
             try Task.checkCancellation()
             guard let final else {
                 throw StudioError(diagnostics.isEmpty ? "dw s’est arrêté avant la réponse du Builder (code \(status))." : diagnostics,
-                                  needsRuntimeSetup: true)
+                                  needsRuntimeSetup: true, key: diagnostics.isEmpty ? "runtime.builderNoAnswer" : nil,
+                                  params: ["status": String(status)], origin: diagnostics.isEmpty ? nil : "runtime")
             }
             if let failure = try? JSONDecoder().decode(Failure.self, from: final), let error = failure.error {
                 throw StudioError(error)
             }
             do { return try JSONDecoder().decode(RuntimePayload<BuilderReply>.self, from: final).value }
             catch let error as StudioError { throw error }
-            catch { throw StudioError("Réponse de dw illisible. Vérifie le moteur dans Connexions, puis réessaie.", needsRuntimeSetup: true) }
+            catch { throw StudioError("Réponse de dw illisible. Vérifie le moteur dans Connexions, puis réessaie.",
+                                      needsRuntimeSetup: true, key: "runtime.unreadableResponse") }
         } onCancel: {
             job.stop()
         }
@@ -322,7 +348,8 @@ final class RuntimeJob: @unchecked Sendable {
             process.terminationHandler = nil
             drains.leave()
             continuation.finish()
-            throw StudioError("Impossible de lancer dw. \(error.localizedDescription)", needsRuntimeSetup: true)
+            throw StudioError("Impossible de lancer dw. {message}", needsRuntimeSetup: true,
+                              key: "runtime.launchFailed", params: ["message": error.localizedDescription])
         }
         try? output.fileHandleForWriting.close()
         try? errors.fileHandleForWriting.close()

@@ -73,6 +73,7 @@ final class Studio {
     private let draftReview = AgentDraftReview()
     var validatingAgentDrafts: Bool { draftReview.checking }
     var agentDraftError: String? { draftReview.error }
+    var agentDraftIssue: StudioError? { draftReview.issue }
     var agentDraftErrorID: String? { draftReview.errorID }
     private(set) var source = "" { didSet { updateSourceState() } }
     @ObservationIgnored private var savedData = Data() { didSet { updateSourceState() } }
@@ -175,7 +176,7 @@ final class Studio {
         didSet { if liveAgentID != oldValue { readLiveResultsIfNeeded() } }
     }
     private(set) var loadingLiveResults = false
-    private(set) var liveResultsError: String?
+    private(set) var liveResultsError: StudioError?
     var editorLine: Int?
     var editorNavigation = 0
     var stopping = false
@@ -197,17 +198,18 @@ final class Studio {
             try FileManager.default.createDirectory(at: self.storage, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
             let saved = try libraryArchive.load()
-            AppLocalization.configure(saved?.language ?? .system)
+            if let saved { library = saved }
+            AppLocalization.configure(library.language ?? .system)
             if let value = ProcessInfo.processInfo.environment["DW_VISUAL_LANG"] {
                 guard let preference = AppLocalization.Preference(rawValue: value), preference != .system else {
-                    throw StudioError("Langue de capture invalide: \(value).")
+                    throw StudioError("Langue de capture invalide: \(value).", key: "studio.invalidCaptureLanguage",
+                                      params: ["value": value])
                 }
                 AppLocalization.configure(preference)
                 library.language = preference
             }
-            if let saved {
-                library = saved
-            } else {
+            if saved == nil {
+                library.language = .system
                 let path = self.storage.appendingPathComponent("prise-en-main.js")
                 if !FileManager.default.fileExists(atPath: path.path),
                    let sample = WorkflowTemplate.resource("prise-en-main", language: AppLocalization.language) {
@@ -216,9 +218,8 @@ final class Studio {
                 if FileManager.default.isReadableFile(atPath: path.path) {
                     library.files = [WorkflowFile(path: path.path, title: AppLocalization.text("Prise en main d’un projet"))]
                     library.selected = path.path
-                    library.language = .system
-                    persist()
                 }
+                persist()
             }
             migrateLaunchSettings()
             if let selectedFile {
@@ -254,6 +255,10 @@ final class Studio {
 
     func toggleLanguage() {
         setLanguage(AppLocalization.language == .fr ? .en : .fr)
+    }
+
+    func present(_ error: Error) {
+        noticeIssue = StudioError(cause: error)
     }
 
     func showLibrary() {
@@ -429,7 +434,7 @@ final class Studio {
             persist()
             analyze(immediate: true)
         } catch let issue as ScriptFileIssue {
-            notice = issue.message(for: file)
+            noticeIssue = issue.error(for: file)
         } catch { noticeIssue = StudioError(cause: error) }
     }
 
@@ -464,7 +469,7 @@ final class Studio {
     func saveCopy() -> Bool {
         guard let file = selectedFile else { return false }
         let panel = NSSavePanel()
-        panel.title = "Enregistrer le script dans un nouveau fichier"
+        panel.title = AppLocalization.text("studio.saveScriptCopy")
         panel.allowedContentTypes = [.javaScript]
         panel.nameFieldStringValue = file.url.deletingPathExtension().lastPathComponent + "-copie.js"
         guard panel.runModal() == .OK, let url = panel.url else { return false }
@@ -479,7 +484,8 @@ final class Studio {
             remember(url)
             return selectedFile?.path == url.standardizedFileURL.resolvingSymlinksInPath().path
         } catch {
-            notice = "Impossible de créer « \(url.lastPathComponent) ». Choisis un nouveau nom dans un dossier accessible."
+            noticeIssue = StudioError("Impossible de créer « {name} ». Choisis un nouveau nom dans un dossier accessible.",
+                                      key: "studio.createCopyFailed", params: ["name": url.lastPathComponent])
             return false
         }
     }
@@ -494,13 +500,14 @@ final class Studio {
             observe(file)
         } catch {
             refreshDocument()
-            notice = "Le script n’a pas pu être restauré. Enregistre une copie dans un dossier accessible."
+            noticeIssue = StudioError("Le script n’a pas pu être restauré. Enregistre une copie dans un dossier accessible.",
+                                      key: "studio.restoreFailed")
         }
     }
 
     func openScript() {
         let panel = NSOpenPanel()
-        panel.title = "Ouvrir des workflows"
+        panel.title = AppLocalization.text("studio.openWorkflows")
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = ScriptImport.extensions.compactMap { UTType(filenameExtension: $0) }
         if panel.runModal() == .OK { openScripts(panel.urls) }
@@ -512,7 +519,7 @@ final class Studio {
     func openScripts(_ urls: [URL]) -> Bool {
         let batch = ScriptImport(urls)
         guard let first = batch.files.first else {
-            notice = batch.warning
+            noticeIssue = batch.warningIssue
             return false
         }
         let alreadyOpen = first.id == selectedFile?.id
@@ -527,7 +534,7 @@ final class Studio {
             open(first, loaded: batch.initialDocument)
             refreshDocument()
         }
-        if notice == nil { notice = batch.warning }
+        if noticeIssue == nil { noticeIssue = batch.warningIssue }
         return true
     }
 
@@ -578,7 +585,9 @@ final class Studio {
             var author: [Harness: WorkflowHarness] = [:]
             if choice.harness != .fake {
                 let model = choice.model.flatMap { $0.isEmpty ? nil : $0 }
-                guard model != nil || choice.providerID == nil else { throw StudioError("Choisis le modèle du Builder pour cette connexion.") }
+                guard model != nil || choice.providerID == nil else {
+                    throw StudioError("Choisis le modèle du Builder pour cette connexion.", key: "builder.chooseConnectionModel")
+                }
                 author[choice.harness] = WorkflowHarness(providerID: choice.providerID, models: model.map { [$0] } ?? [], defaultModel: model)
             }
             let authorization = try WorkflowHarness.authorization(author)
@@ -590,7 +599,12 @@ final class Studio {
                 let profile = profiles[harness]
                 let names = profile.skills.filter { rule.skills.contains($0.id) }.map(\.name).joined(separator: ", ")
                 let servers = profile.mcpServers.filter { rule.mcpServers?.contains($0.id) == true }.map(\.name).joined(separator: ", ")
-                return "Harnais autorisé pour l’exécution de ce workflow \(harness.rawValue). Modèles autorisés \(rule.models.joined(separator: ", ")). Skills sélectionnables \(names). Serveurs MCP sélectionnables \(servers)."
+                return AppLocalization.text("builder.authorizedContext", params: [
+                    "harness": harness.rawValue,
+                    "models": rule.models.joined(separator: ", "),
+                    "skills": names,
+                    "servers": servers,
+                ])
             }
             let text = builder.conversation.messages.filter { $0.role == .user }.map(\.content).joined(separator: "\n") + "\n" + builder.input
             let chosen = builder.conversation.harnesses ?? []
@@ -639,7 +653,7 @@ final class Studio {
               builder.graph != nil, !builder.analyzing, !builder.busy else { return }
         if createNew {
             let panel = NSSavePanel()
-            panel.title = "Enregistrer la proposition du builder"
+            panel.title = AppLocalization.text("studio.saveBuilderProposal")
             panel.allowedContentTypes = [.javaScript]
             panel.nameFieldStringValue = "workflow.js"
             guard panel.runModal() == .OK, let url = panel.url, allowSwitch() else { return }
@@ -648,7 +662,8 @@ final class Studio {
             } catch { noticeIssue = StudioError(cause: error) }
         } else {
             guard let file = library.files.first(where: { $0.path == conversation.origin }) else {
-                notice = "Rouvre le script d’origine ou enregistre la proposition comme nouveau workflow."
+                noticeIssue = StudioError("Rouvre le script d’origine ou enregistre la proposition comme nouveau workflow.",
+                                          key: "builder.originRequired")
                 return
             }
             if selectedFile?.path != file.path {
@@ -657,7 +672,8 @@ final class Studio {
             }
             guard selectedFile?.path == file.path, agentDrafts.isEmpty,
                   conversation.originDigest == BuilderConversation.digest(self.source) else {
-                notice = "Le script d’origine a changé. Enregistre la proposition comme nouveau workflow."
+                noticeIssue = StudioError("Le script d’origine a changé. Enregistre la proposition comme nouveau workflow.",
+                                          key: "builder.originChanged")
                 return
             }
             area = .workflow
@@ -672,7 +688,7 @@ final class Studio {
         let conversation = builder.conversation
         guard conversation.hasProposal, let source = conversation.draft,
               builder.graph != nil, !builder.analyzing, !builder.busy else {
-            throw StudioError("Attends une proposition de script valide avant de l’enregistrer.")
+            throw StudioError("Attends une proposition de script valide avant de l’enregistrer.", key: "builder.validProposalRequired")
         }
         try Data(source.utf8).write(to: url, options: .withoutOverwriting)
         remember(url)
@@ -692,7 +708,8 @@ final class Studio {
 
     func createWorkflow(from template: WorkflowTemplate) {
         guard let resource = template.resource else {
-            notice = "L’exemple « \(template.title) » manque dans l’application. Relance la compilation du studio."
+            noticeIssue = StudioError("L’exemple « {title} » manque dans l’application. Relance la compilation du studio.",
+                                      key: "studio.templateMissing", params: ["title": template.title])
             return
         }
         guard allowSwitch() else { return }
@@ -797,11 +814,13 @@ final class Studio {
         // what the user already decided by moving on.
         guard fileIssue != nil else { return save() }
         let alert = NSAlert()
-        alert.messageText = fileIssue == .missing ? "Le fichier a disparu" : "Le fichier a changé sur le disque"
-        alert.informativeText = "Conserver une copie de ta version de « \(selectedFile?.title ?? "ce workflow") » ?"
-        alert.addButton(withTitle: "Enregistrer une copie…")
-        alert.addButton(withTitle: "Continuer sans copie")
-        alert.addButton(withTitle: "Annuler")
+        alert.messageText = fileIssue?.title ?? AppLocalization.text("studio.fileChanged")
+        alert.informativeText = AppLocalization.text("studio.keepCopyQuestion", params: [
+            "title": selectedFile?.title ?? AppLocalization.text("studio.thisWorkflow"),
+        ])
+        alert.addButton(withTitle: AppLocalization.text("Enregistrer une copie…"))
+        alert.addButton(withTitle: AppLocalization.text("studio.continueWithoutCopy"))
+        alert.addButton(withTitle: AppLocalization.text("Annuler"))
         switch alert.runModal() {
         case .alertFirstButtonReturn: return saveCopy()
         case .alertSecondButtonReturn: return true
@@ -837,7 +856,7 @@ final class Studio {
 
     private func verifyDisk(_ file: WorkflowFile) throws {
         refreshDocument()
-        if let issue = fileIssue { throw StudioError(issue.message(for: file)) }
+        if let issue = fileIssue { throw issue.error(for: file) }
     }
 
     func edit(_ source: String) {
@@ -902,7 +921,10 @@ final class Studio {
                     tab = .graph
                     revealNode(id)
                 }
-                notice = agentDraftError ?? "La vérification des options est en cours. Attends sa fin avant de les appliquer."
+                noticeIssue = agentDraftIssue ?? StudioError(
+                    "La vérification des options est en cours. Attends sa fin avant de les appliquer.",
+                    key: "agent.validationInProgress"
+                )
                 return false
             }
             agentDrafts.removeAll()
@@ -1087,17 +1109,22 @@ final class Studio {
                 simulateOnly: Bool = false) throws {
         guard !running, let file = selectedFile else { return }
         try verifyDisk(file)
-        guard graph != nil, !analyzing, agentDrafts.isEmpty else { throw StudioError("Applique les modifications et attends la validation du script avant le lancement.") }
+        guard graph != nil, !analyzing, agentDrafts.isEmpty else {
+            throw StudioError("Applique les modifications et attends la validation du script avant le lancement.",
+                              key: "launch.applyChangesFirst")
+        }
         let savedOptions = configuration.migrated(using: profiles)
         var options = savedOptions
         if simulateOnly && resumeRun == nil { options.harness = .fake }
         if let issue = options.validationIssue(profiles: profiles) { throw issue }
         if let resumeRun {
             guard let recorded = library.previousRuns?[resumeRun.id], recorded.path == file.path else {
-                throw StudioError("La reprise doit utiliser le workflow d’origine. Rouvre-le depuis l’historique.")
+                throw StudioError("La reprise doit utiliser le workflow d’origine. Rouvre-le depuis l’historique.",
+                                  key: "launch.resumeOriginalWorkflow")
             }
             if (recorded.options.harness == .fake) != (options.harness == .fake) || simulateOnly {
-                throw StudioError("La reprise utilise le mode d’origine. Lance une nouvelle exécution pour changer de mode.")
+                throw StudioError("La reprise utilise le mode d’origine. Lance une nouvelle exécution pour changer de mode.",
+                                  key: "launch.resumeOriginalMode")
             }
         }
         let simulate = resumeRun.map { $0.simulated == true || library.previousRuns?[$0.id]?.simulated == true }
@@ -1105,7 +1132,7 @@ final class Studio {
                                             resume: resumeRun?.id, simulate: simulate,
                                             acknowledgeUnconfirmed: acknowledgeUnconfirmed, trustReadOnly: trustReadOnly)
         let environment = try profiles.runtimeEnvironment(for: options.activeRules)
-        guard save() else { throw StudioError(notice ?? "Le script n’a pas été enregistré.") }
+        guard save() else { throw noticeIssue ?? StudioError("Le script n’a pas été enregistré.", key: "studio.scriptNotSaved") }
         try verifyDisk(file)
         let job = try runtime.start(arguments, environment: environment)
         if resumeRun == nil { storeLaunch(savedOptions, for: file) }
@@ -1152,7 +1179,12 @@ final class Studio {
                 }
                 if keepReceipts {
                     do { try await receipt.save(in: storage) }
-                    catch { liveRun?.appendWarning("Bilan local non enregistré. \(error.localizedDescription)") }
+                    catch {
+                        let message = error.localizedDescription
+                        liveRun?.appendWarning("Bilan local non enregistré. \(message)",
+                                               descriptor: RuntimeError(message: message, messageKey: "receipt.localSaveFailed",
+                                                                        params: ["message": .text(message)]))
+                    }
                 }
             }
             stopping = false
@@ -1179,7 +1211,7 @@ final class Studio {
                 guard liveRun?.executionID == executionID else { return }
                 liveRun?.attachResults(snapshot)
             } catch {
-                if !Task.isCancelled { liveResultsError = error.localizedDescription }
+                if !Task.isCancelled { liveResultsError = StudioError(cause: error) }
             }
         }
     }

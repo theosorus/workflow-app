@@ -111,7 +111,7 @@ struct ResultTree: View {
                             .padding(.vertical, 7).contentShape(Rectangle())
                         }
                         .buttonStyle(StudioPlainButton())
-                        .accessibilityValue(collapsed.contains(row.id) ? "Replié" : "Déplié")
+                        .accessibilityValue(AppLocalization.text(collapsed.contains(row.id) ? "Replié" : "Déplié"))
                         .feedbackTarget(target + ".group." + String(row.id))
                     } else if row.long {
                         VStack(alignment: .leading, spacing: 8) {
@@ -125,7 +125,9 @@ struct ResultTree: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             if row.report == nil && row.text.count > Self.fieldExcerpt {
-                                Button(folded ? "Afficher tout · \(row.text.count.formatted()) caractères" : "Réduire") {
+                                Button(folded
+                                    ? AppLocalization.text("result.showAllCharacters", params: ["count": AppLocalization.number(row.text.count)])
+                                    : AppLocalization.text("Réduire")) {
                                     if !unfolded.insert(row.id).inserted { unfolded.remove(row.id) }
                                 }
                                 .buttonStyle(StudioButton())

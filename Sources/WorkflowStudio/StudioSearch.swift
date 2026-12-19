@@ -28,9 +28,12 @@ struct StudioSearch: View {
         }
         if !studio.analyzing, let graph = studio.graph, let file = studio.selectedFile, !query.trimmed.isEmpty {
             entries += graph.flattened.filter { node in
-                node.agent != nil && node.title.localizedStandardContains(query.trimmed)
+                node.agent != nil && node.displayTitle.localizedStandardContains(query.trimmed)
             }.map { node in
-                Result(id: node.id, title: node.title, details: "\(file.title) · ligne \(node.line)", icon: "sparkles") {
+                Result(id: node.id, title: node.displayTitle, details: AppLocalization.text("search.nodeDetails", params: [
+                    "file": file.title,
+                    "line": AppLocalization.number(node.line),
+                ]), icon: "sparkles") {
                     studio.select(file)
                     studio.showTab(.graph)
                     studio.revealNode(node.id)
@@ -55,8 +58,12 @@ struct StudioSearch: View {
                                   icon: "slider.horizontal.3", perform: studio.showWorkflowSettings))
         }
         actions += WorkflowTemplate.allCases.map { template in
-            Result(id: "template." + template.id, title: "Créer depuis l’exemple « \(template.title) »",
-                   details: "Nouvelle copie · Simulation", icon: template.icon) { studio.createWorkflow(from: template) }
+            Result(id: "template." + template.id, title: AppLocalization.text("Créer depuis l’exemple « {title} »", params: ["title": template.title]),
+                   details: AppLocalization.text("search.newCopySimulation"), icon: template.icon) { studio.createWorkflow(from: template) }
+        }
+        actions = actions.map {
+            Result(id: $0.id, title: AppLocalization.viewText($0.title), details: $0.details,
+                   icon: $0.icon, file: $0.file, perform: $0.perform)
         }
         entries += actions.filter { query.trimmed.isEmpty || $0.title.localizedStandardContains(query.trimmed) }
         return entries
@@ -119,7 +126,10 @@ struct StudioSearch: View {
                 Text("↑ ↓  Naviguer")
                 Spacer()
                 if !rows.isEmpty {
-                    Text("\(index + 1) sur \(rows.count)").monospacedDigit()
+                    Text(AppLocalization.text("search.position", params: [
+                        "index": AppLocalization.number(index + 1),
+                        "count": AppLocalization.number(rows.count),
+                    ])).monospacedDigit()
                 }
                 Spacer()
                 Text("↩  Ouvrir       Échap  Fermer")
@@ -130,6 +140,7 @@ struct StudioSearch: View {
         .frame(width: 570, height: 400)
         .background(Palette.panel)
         .foregroundStyle(Palette.ink)
+        .environment(\.locale, AppLocalization.locale)
         .onAppear { focused = true }
         .onExitCommand { dismiss() }
     }

@@ -36,6 +36,7 @@ enum AppLocalization {
     private static var loaded = false
     private static var entries: [String: [String: String]] = [:]
     private static var missingKeys: Set<String> = []
+    private static var missingParameters: Set<String> = []
 
     static var preference: Preference { lock.withLock { storedPreference } }
     static var language: Language { lock.withLock { resolvedLanguage } }
@@ -64,8 +65,9 @@ enum AppLocalization {
     static func text(_ key: String, _ arguments: [String]) -> String {
         let template = value(for: key, language: language) ?? value(for: key, language: .fr)
         if template == nil {
-            lock.withLock { missingKeys.insert(key) }
+            _ = lock.withLock { missingKeys.insert(key) }
         }
+        if let template { validateArguments(key, template, count: arguments.count) }
         return interpolate(template ?? key, arguments)
     }
 
@@ -77,16 +79,34 @@ enum AppLocalization {
     static func text(_ key: String, params: [String: String]) -> String {
         let template = value(for: key, language: language) ?? value(for: key, language: .fr)
         if template == nil {
-            lock.withLock { missingKeys.insert(key) }
+            _ = lock.withLock { missingKeys.insert(key) }
         }
+        if let template { validateParameters(key, template, params) }
+        return params.reduce(template ?? key) { result, pair in
+            result.replacingOccurrences(of: "{\(pair.key)}", with: pair.value)
+        }
+    }
+
+    static func text(_ key: String, language: Language, params: [String: String] = [:]) -> String {
+        let template = value(for: key, language: language) ?? value(for: key, language: .fr)
+        if template == nil {
+            _ = lock.withLock { missingKeys.insert(key) }
+        }
+        if let template { validateParameters(key, template, params) }
         return params.reduce(template ?? key) { result, pair in
             result.replacingOccurrences(of: "{\(pair.key)}", with: pair.value)
         }
     }
 
     static func plural(_ key: String, count: Int) -> String {
+        plural(key, count: count, params: [:])
+    }
+
+    static func plural(_ key: String, count: Int, params: [String: String]) -> String {
         let one = language == .fr ? count == 0 || count == 1 : count == 1
-        return text("\(key).\(one ? "one" : "other")", params: ["count": number(count)])
+        var values = params
+        values["count"] = number(count)
+        return text("\(key).\(one ? "one" : "other")", params: values)
     }
 
     static func parameters(_ params: [String: JSONValue]?) -> [String: String] {
@@ -114,6 +134,9 @@ enum AppLocalization {
             }
             for missing in missingKeys {
                 problems.append("Clé utilisée absente: \(missing)")
+            }
+            for missing in missingParameters {
+                problems.append("Paramètre manquant: \(missing)")
             }
             return problems.sorted()
         }
@@ -150,26 +173,30 @@ enum AppLocalization {
 
     static func runtimeMessage(code: String?, key: String?, params: [String: JSONValue]?, localizedMessage: String?,
                                locale: String?, origin: String?, original message: String) -> String {
-        let values = parameters(params)
+        var values = parameters(params)
         let generic = code.map { "error.\($0)" }
+        let external = origin == "harness" || origin == "script" || origin == "user"
+        let keys = (external ? [generic] : [key, generic]).compactMap { $0 }
+        if values["harness"] == nil, keys.contains(where: { key in
+            value(for: key, language: language)?.contains("{harness}") == true
+                || value(for: key, language: .fr)?.contains("{harness}") == true
+        }) {
+            values["harness"] = text("Le harnais")
+        }
         var result: String?
-        if let key, has(key, language: language) {
-            result = text(key, params: values)
-        } else if let generic, has(generic, language: language) {
-            result = text(generic, params: values)
+        if let matched = keys.first(where: { has($0, language: language) }) {
+            result = text(matched, params: values)
         } else if let localizedMessage, normalized(locale) == language.rawValue {
             result = localizedMessage
-        } else if let key, has(key, language: .fr) {
-            result = text(key, params: values)
-        } else if let generic, has(generic, language: .fr) {
-            result = text(generic, params: values)
+        } else if let matched = keys.first(where: { has($0, language: .fr) }) {
+            result = text(matched, params: values)
         }
         guard var display = result else { return original(message) }
-        if let origin, origin != "runtime", !message.isEmpty, message != display {
-            let key = "origin.\(origin)"
+        if external, !message.isEmpty, message != display {
+            let key = "origin.\(origin!)"
             let suffix = has(key, language: language)
                 ? text(key, params: ["message": message])
-                : text("origin.external", params: ["origin": origin, "message": message])
+                : text("origin.external", params: ["origin": origin!, "message": message])
             display += "\n" + suffix
         }
         return display
@@ -183,12 +210,43 @@ enum AppLocalization {
         locale?.replacingOccurrences(of: "_", with: "-").split(separator: "-").first?.lowercased()
     }
 
-    private static func placeholders(_ value: String) -> [String] {
+    private static func placeholderOccurrences(_ value: String) -> [String] {
         guard let regex = try? NSRegularExpression(pattern: #"\{[A-Za-z0-9_.-]+\}|%(?:\d+\$)?@"#) else { return [] }
         let range = NSRange(value.startIndex..., in: value)
         return regex.matches(in: value, range: range).compactMap { match in
             Range(match.range, in: value).map { String(value[$0]) }
-        }.sorted()
+        }
+    }
+
+    private static func placeholders(_ value: String) -> [String] {
+        placeholderOccurrences(value).sorted()
+    }
+
+    private static func validateParameters(_ key: String, _ template: String, _ params: [String: String]) {
+        for placeholder in placeholderOccurrences(template) {
+            if placeholder == "%@" || placeholder.contains("$@") {
+                recordMissingParameter(key, placeholder)
+            } else if placeholder.hasPrefix("{") {
+                let name = String(placeholder.dropFirst().dropLast())
+                if params[name] == nil { recordMissingParameter(key, placeholder) }
+            }
+        }
+    }
+
+    private static func validateArguments(_ key: String, _ template: String, count: Int) {
+        var sequential = 1
+        for placeholder in placeholderOccurrences(template) {
+            if placeholder == "%@" {
+                if sequential > count { recordMissingParameter(key, placeholder) }
+                sequential += 1
+            } else if placeholder.hasPrefix("%"), let number = Int(placeholder.dropFirst().dropLast(2)), number > count {
+                recordMissingParameter(key, placeholder)
+            }
+        }
+    }
+
+    private static func recordMissingParameter(_ key: String, _ placeholder: String) {
+        _ = lock.withLock { missingParameters.insert("\(key) \(placeholder)") }
     }
 
     private static func formatParameter(_ value: JSONValue) -> String {

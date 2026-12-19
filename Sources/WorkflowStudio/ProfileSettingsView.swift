@@ -50,6 +50,7 @@ struct ProfileSettingsView: View {
                 }
             }
         }
+        .environment(\.locale, AppLocalization.locale)
         .onChange(of: issue) {
             guard let issue else { return }
             selection = issue.harness
@@ -141,7 +142,7 @@ private struct HarnessProfileSettings: View {
     @FocusState private var focus: ProfileIssue.Field?
     @State private var reveal: ProfileIssue.Field?
     @State private var secretEditor: SecretEditor?
-    @State private var error: String?
+    @State private var error: StudioError?
     @State private var removingProvider = false
 
     private enum SecretEditor: Identifiable {
@@ -204,7 +205,7 @@ private struct HarnessProfileSettings: View {
         )) {
             Button("OK", role: .cancel) { error = nil }
         } message: {
-            Text(error ?? "")
+            Text(error?.displayMessage ?? "")
         }
     }
 
@@ -228,7 +229,7 @@ private struct HarnessProfileSettings: View {
             .buttonStyle(StudioButton()).fixedSize()
             .feedbackTarget("connections.add")
             if let selected {
-                StudioIconButton(icon: "trash", label: "Supprimer le profil \(selected.name)") {
+                StudioIconButton(icon: "trash", label: AppLocalization.text("profiles.removeProvider", params: ["name": selected.name])) {
                     removingProvider.toggle()
                 }
                 .feedbackTarget("connections.remove")
@@ -236,7 +237,9 @@ private struct HarnessProfileSettings: View {
         }
         if let selected, removingProvider {
             HStack(spacing: 8) {
-                Text("Supprimer « \(profiles[harness].connectionTitles(for: harness)[selected.id] ?? selected.name) » ? Les workflows concernés devront changer de connexion.")
+                Text(AppLocalization.text("profiles.removeProviderConfirmation", params: [
+                    "name": profiles[harness].connectionTitles(for: harness)[selected.id] ?? selected.name,
+                ]))
                     .font(.system(size: 12)).foregroundStyle(Palette.amber).fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("Garder") { removingProvider = false }
@@ -260,9 +263,9 @@ private struct HarnessProfileSettings: View {
                 .feedbackTarget("connections.profile.missing")
         } else {
             VStack(alignment: .leading, spacing: 8) {
-                Label("Utiliser \(harness.title) sur ce Mac", systemImage: "laptopcomputer")
+                Label(AppLocalization.text("Utiliser {harness} sur ce Mac", params: ["harness": harness.title]), systemImage: "laptopcomputer")
                     .font(.system(size: 14, weight: .semibold))
-                Text("Connecte-toi dans \(harness.title), puis teste ta session locale. Pour utiliser une clé API ou une adresse personnalisée, crée un profil.")
+                Text(AppLocalization.text("Connecte-toi dans {harness}, puis teste ta session locale. Pour utiliser une clé API ou une adresse personnalisée, crée un profil.", params: ["harness": harness.title]))
                     .font(.system(size: 13)).lineSpacing(2).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -307,7 +310,7 @@ private struct HarnessProfileSettings: View {
                 Picker("Adaptateur", selection: provider.adapter) {
                     ForEach(ProviderAdapter.allCases) { Text($0.title).tag($0) }
                 }
-                Text("Préfixe attendu pour les modèles · \(value.identifier.trimmed)/")
+                Text(AppLocalization.text("Préfixe attendu pour les modèles · {identifier}/", params: ["identifier": value.identifier.trimmed]))
                     .font(.system(size: 12)).foregroundStyle(Palette.muted)
                     .lineLimit(1).truncationMode(.middle).help(value.identifier)
             }
@@ -317,15 +320,15 @@ private struct HarnessProfileSettings: View {
                 }
             }
             HStack(spacing: 8) {
-                Label(configured ? "Clé configurée" : "Aucune clé enregistrée",
+                Label(AppLocalization.text(configured ? "Clé configurée" : "Aucune clé enregistrée"),
                       systemImage: configured ? "key.fill" : "key")
                     .font(.system(size: 12)).foregroundStyle(configured ? Palette.mint : Palette.muted)
                 Spacer()
                 if configured {
                     Button("Retirer") { profiles.setKey(nil, for: value) }
-                        .buttonStyle(StudioButton()).accessibilityLabel("Retirer la clé API")
+                        .buttonStyle(StudioButton()).localizedAccessibilityLabel("Retirer la clé API")
                 }
-                Button(configured ? "Remplacer la clé…" : "Ajouter une clé…") { secretEditor = .provider(value) }
+                Button(AppLocalization.text(configured ? "Remplacer la clé…" : "Ajouter une clé…")) { secretEditor = .provider(value) }
                     .buttonStyle(StudioButton()).feedbackTarget("connections.key")
             }
         }
@@ -334,8 +337,8 @@ private struct HarnessProfileSettings: View {
     private func addProvider() {
         var provider = HarnessProvider()
         let names = Set(profiles[harness].providers.map(\.name))
-        let base = "Mon profil \(harness.title)"
-        provider.name = (1...(names.count + 1)).lazy.map { $0 == 1 ? base : "\(base) \($0)" }
+        let base = AppLocalization.text("profiles.defaultProviderName", params: ["harness": harness.title])
+        provider.name = (1...(names.count + 1)).lazy.map { $0 == 1 ? base : "\(base) \(AppLocalization.number($0))" }
             .first { !names.contains($0) } ?? base
         if harness == .opencode {
             let existing = Set(profiles[harness].providers.map(\.identifier))
@@ -371,7 +374,7 @@ private struct HarnessProfileSettings: View {
                             .foregroundStyle(Palette.muted)
                             .lineLimit(1).truncationMode(.middle).help(value.path).textSelection(.enabled)
                     }
-                    StudioIconButton(icon: "trash", label: "Retirer le skill \(value.name)") {
+                    StudioIconButton(icon: "trash", label: AppLocalization.text("profiles.removeSkill", params: ["name": value.name])) {
                         profile.skills.wrappedValue.removeAll { $0.id == value.id }
                     }
                     .feedbackTarget("connections.skills.remove.\(value.id)")
@@ -423,16 +426,17 @@ private struct HarnessProfileSettings: View {
 
     private func addServer() {
         let names = Set(profiles[harness].mcpServers.map(\.name))
-        let index = (1...(names.count + 1)).first { !names.contains("serveur-\($0)") } ?? names.count + 1
+        let stem = AppLocalization.text("profiles.serverNameStem")
+        let index = (1...(names.count + 1)).first { !names.contains("\(stem)-\($0)") } ?? names.count + 1
         var server = HarnessMCPServer()
-        server.name = "serveur-\(index)"
+        server.name = AppLocalization.text("profiles.defaultServerName", params: ["index": AppLocalization.number(index)])
         profile.mcpServers.wrappedValue.append(server)
         reveal = .command(server.id)
     }
 
     private func mcpFields(_ server: Binding<HarnessMCPServer>) -> some View {
         let value = server.wrappedValue
-        let variables = value.transport == .stdio ? "Variables d’environnement" : "En-têtes HTTP"
+        let variables = AppLocalization.text(value.transport == .stdio ? "Variables d’environnement" : "En-têtes HTTP")
         return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 10) {
                 field("Nom du serveur", text: server.name, placeholder: "mon-serveur", id: .server(value.id),
@@ -448,7 +452,7 @@ private struct HarnessProfileSettings: View {
                     ForEach(MCPTransport.allCases) { Text($0.title).tag($0) }
                 }
                 .frame(maxWidth: 221)
-                StudioIconButton(icon: "trash", label: "Retirer le serveur \(value.name)") {
+                StudioIconButton(icon: "trash", label: AppLocalization.text("profiles.removeServer", params: ["name": value.name])) {
                     profiles.forgetDraftSecret(for: value.id)
                     profile.mcpServers.wrappedValue.removeAll { $0.id == value.id }
                 }
@@ -482,7 +486,7 @@ private struct HarnessProfileSettings: View {
             let data = try encoder.encode(profiles.mcpValues(for: server))
             secretEditor = .server(server, String(decoding: data, as: UTF8.self))
         } catch {
-            self.error = error.localizedDescription
+            self.error = StudioError(cause: error)
         }
     }
 
@@ -490,9 +494,9 @@ private struct HarnessProfileSettings: View {
                        id: ProfileIssue.Field, target: String) -> some View {
         let invalid = issue?.field == id
         return VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.system(size: 11, weight: .medium))
+            Text(AppLocalization.viewText(title)).font(.system(size: 11, weight: .medium))
                 .foregroundStyle(invalid ? Palette.amber : Palette.muted)
-            TextField(title, text: text, prompt: Text(placeholder))
+            TextField(AppLocalization.viewText(title), text: text, prompt: Text(AppLocalization.viewText(placeholder)))
                 .textFieldStyle(.plain)
                 .focused($focus, equals: id)
                 .padding(.horizontal, 9).frame(height: 31)
@@ -509,7 +513,7 @@ private struct HarnessProfileSettings: View {
     }
 
     private func note(_ text: String) -> some View {
-        Text(text).font(.system(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+        Text(AppLocalization.viewText(text)).font(.system(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -521,7 +525,7 @@ private struct ProviderKeyEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Clé API · \(name)", systemImage: "key.fill")
+            Label(AppLocalization.text("Clé API · {name}", params: ["name": name]), systemImage: "key.fill")
                 .font(.system(size: 16, weight: .semibold)).lineLimit(2)
             SecureField("Clé ou jeton d’accès", text: $key).textFieldStyle(.roundedBorder).controlSize(.large)
                 .feedbackTarget("connections.key.value")
@@ -541,6 +545,7 @@ private struct ProviderKeyEditor: View {
             }
         }
         .padding(20).frame(width: 420).foregroundStyle(Palette.ink).background(Palette.panel)
+        .environment(\.locale, AppLocalization.locale)
     }
 }
 
@@ -548,7 +553,7 @@ private struct MCPValuesEditor: View {
     let server: HarnessMCPServer
     let apply: ([String: String]) throws -> Void
     @State private var text: String
-    @State private var error: String?
+    @State private var error: StudioError?
     @Environment(\.dismiss) private var dismiss
 
     init(server: HarnessMCPServer, initialText: String, apply: @escaping ([String: String]) throws -> Void) {
@@ -559,20 +564,20 @@ private struct MCPValuesEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(server.transport == .stdio ? "Variables d’environnement" : "En-têtes HTTP")
+            Text(AppLocalization.text(server.transport == .stdio ? "Variables d’environnement" : "En-têtes HTTP"))
                 .font(.title3.weight(.semibold))
             Text("Saisis un objet JSON composé de valeurs texte. Les réglages enregistrés seront conservés dans le Trousseau.")
                 .font(.system(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             TextEditor(text: $text)
                 .font(.system(size: 12, design: .monospaced))
-                .accessibilityLabel("Paramètres du serveur MCP au format JSON")
+                .localizedAccessibilityLabel("Paramètres du serveur MCP au format JSON")
                 .scrollContentBackground(.hidden)
                 .padding(8).frame(height: 150)
                 .background(Palette.background, in: RoundedRectangle(cornerRadius: 6))
                 .feedbackTarget("connections.mcp.values")
                 .onChange(of: text) { error = nil }
             if let error {
-                Text(error).foregroundStyle(Palette.rose).font(.system(size: 12))
+                Text(error.displayMessage).foregroundStyle(Palette.rose).font(.system(size: 12))
                     .feedbackTarget("connections.mcp.error")
             }
             HStack {
@@ -581,11 +586,12 @@ private struct MCPValuesEditor: View {
                 Button("Appliquer") {
                     do {
                         guard let values = try? JSONDecoder().decode([String: String].self, from: Data(text.utf8)) else {
-                            throw StudioError("Saisis un objet JSON contenant uniquement des valeurs texte.")
+                            throw StudioError("Saisis un objet JSON contenant uniquement des valeurs texte.",
+                                              key: "profiles.mcpJSONObjectRequired")
                         }
                         try apply(values)
                         dismiss()
-                    } catch { self.error = error.localizedDescription }
+                    } catch { self.error = StudioError(cause: error) }
                 }
                 .buttonStyle(StudioButton(prominent: true))
                 .keyboardShortcut(.return, modifiers: .command)
@@ -593,5 +599,6 @@ private struct MCPValuesEditor: View {
             }
         }
         .padding(20).frame(width: 490).foregroundStyle(Palette.ink).background(Palette.panel)
+        .environment(\.locale, AppLocalization.locale)
     }
 }

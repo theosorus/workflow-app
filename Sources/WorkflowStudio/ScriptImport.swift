@@ -6,14 +6,15 @@ struct ScriptImport {
     static let extensions = ["js", "mjs", "cjs"]
     private(set) var files: [WorkflowFile] = []
     private(set) var initialDocument: ScriptFile?
-    private(set) var warning: String?
+    private(set) var warningIssue: StudioError?
+    var warning: String? { warningIssue?.displayMessage }
 
     init(_ urls: [URL]) {
         var seen = Set<String>()
-        var issues: [String] = []
+        var issues: [StudioError] = []
         for url in urls {
             guard url.isFileURL, Self.extensions.contains(url.pathExtension.lowercased()) else {
-                issues.append(AppLocalization.text("Choisis un fichier local au format .js, .mjs ou .cjs."))
+                issues.append(StudioError("Choisis un fichier local au format .js, .mjs ou .cjs.", key: "import.invalidFile"))
                 continue
             }
             let fileURL = url.standardizedFileURL.resolvingSymlinksInPath()
@@ -25,13 +26,17 @@ struct ScriptImport {
                 if files.isEmpty { initialDocument = document }
                 files.append(file)
             } catch let issue as ScriptFileIssue {
-                issues.append(issue.message(for: file))
+                issues.append(issue.error(for: file))
             } catch {
-                issues.append(error.localizedDescription)
+                issues.append(StudioError(cause: error))
             }
         }
         if let first = issues.first {
-            warning = issues.count == 1 ? first : AppLocalization.text("import.ignored", params: ["count": AppLocalization.number(issues.count)]) + first
+            warningIssue = issues.count == 1 ? first : StudioError(
+                first.message, line: first.line, needsRuntimeSetup: first.needsRuntimeSetup,
+                diagnostic: first.diagnostic, key: first.messageKey, params: first.params, origin: first.origin,
+                prefixKey: "import.ignored", prefixParams: ["count": AppLocalization.number(issues.count)]
+            )
         }
     }
 }

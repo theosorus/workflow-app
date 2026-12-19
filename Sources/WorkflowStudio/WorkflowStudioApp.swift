@@ -9,6 +9,7 @@ struct WorkflowStudioApp: App {
 
     var body: some Scene {
         Window("Dynamic Workflow", id: "workspace") {
+            let _ = studio.languageRevision
             StudioView(studio: studio)
                 .environment(\.locale, AppLocalization.locale)
                 // AppKit adds the title bar's safe area to the minimum frame.

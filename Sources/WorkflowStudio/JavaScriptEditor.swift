@@ -66,10 +66,9 @@ private struct EditorToolbar: View {
     }
 
     private var graphLabel: some View {
-        Label("Voir dans le graphe", systemImage: "point.3.connected.trianglepath.dotted")
+        Label(AppLocalization.text("Voir dans le graphe"), systemImage: "point.3.connected.trianglepath.dotted")
             .foregroundStyle(Palette.sky)
-            .padding(.horizontal, 8).frame(height: 27)
-    }
+            .padding(.horizontal, 8).frame(height: 27)    }
 
     var body: some View {
         HStack(spacing: 5) {
@@ -77,17 +76,17 @@ private struct EditorToolbar: View {
             if let destination = nodes.first, let revealNode {
                 if nodes.count == 1 {
                     Button { revealNode(destination.id) } label: { graphLabel }
-                        .help(destination.title)
-                        .accessibilityHint(destination.title)
+                        .help(destination.displayTitle)
+                        .accessibilityHint(destination.displayTitle)
                         .feedbackTarget("script.graph")
                 } else {
                     Menu {
-                        ForEach(nodes) { node in Button(node.title) { revealNode(node.id) } }
+                        ForEach(nodes) { node in Button(node.displayTitle) { revealNode(node.id) } }
                     } label: { graphLabel }
                     .menuStyle(.borderlessButton).fixedSize()
                 }
             } else {
-                Label(readOnly ? "Lecture seule" : "JavaScript", systemImage: readOnly ? "lock" : "curlybraces")
+                Label(AppLocalization.text(readOnly ? "Lecture seule" : "JavaScript"), systemImage: readOnly ? "lock" : "curlybraces")
                     .padding(.leading, 6).foregroundStyle(Palette.muted).lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -101,7 +100,7 @@ private struct EditorToolbar: View {
                     .padding(.horizontal, 6).frame(width: 78, height: 24)
                     .background(Palette.background, in: RoundedRectangle(cornerRadius: 5))
                     .focused($editing)
-                    .accessibilityLabel("Numéro de ligne, de 1 à \(position.count)")
+                    .accessibilityLabel(AppLocalization.text("Numéro de ligne, de 1 à {count}", params: ["count": AppLocalization.number(position.count)]))
                     .onSubmit {
                         guard let line = Int(target?.trimmed ?? ""), (1...position.count).contains(line) else { return }
                         position.document?.reveal(line)
@@ -114,16 +113,23 @@ private struct EditorToolbar: View {
                     .onAppear { editing = true }
                     .onChange(of: editing) { if !editing { target = nil } }
                     .feedbackTarget("script.line.field")
-                Text("sur \(position.count)").foregroundStyle(Palette.muted)
+                Text(AppLocalization.text("sur {count}", params: ["count": AppLocalization.number(position.count)])).foregroundStyle(Palette.muted)
             } else {
                 Button { target = "" } label: {
-                    Text("Ligne \(position.line) · Col. \(position.column)")
+                    Text(AppLocalization.text("Ligne {line} · Col. {column}", params: [
+                        "line": AppLocalization.number(position.line),
+                        "column": AppLocalization.number(position.column),
+                    ]))
                         .monospacedDigit().padding(.horizontal, 7).frame(height: 27)
                 }
                 .keyboardShortcut("l", modifiers: .command)
-                .help("Atteindre une ligne  ⌘L")
-                .accessibilityLabel("Atteindre une ligne")
-                .accessibilityValue("Ligne \(position.line) sur \(position.count), colonne \(position.column)")
+                .localizedHelp("Atteindre une ligne  ⌘L")
+                .localizedAccessibilityLabel("Atteindre une ligne")
+                .accessibilityValue(AppLocalization.text("Ligne {line} sur {count}, colonne {column}", params: [
+                    "line": AppLocalization.number(position.line),
+                    "count": AppLocalization.number(position.count),
+                    "column": AppLocalization.number(position.column),
+                ]))
                 .feedbackTarget("script.line")
             }
             Divider().overlay(Palette.line).frame(height: 14)
@@ -131,8 +137,8 @@ private struct EditorToolbar: View {
                 Image(systemName: "magnifyingglass").frame(width: 29, height: 27)
             }
             .keyboardShortcut("f", modifiers: .command)
-            .help("Rechercher dans le script  ⌘F")
-            .accessibilityLabel("Rechercher dans le script")
+            .localizedHelp("Rechercher dans le script  ⌘F")
+            .localizedAccessibilityLabel("Rechercher dans le script")
             .feedbackTarget("script.find")
         }
         .buttonStyle(StudioPlainButton())
@@ -199,8 +205,11 @@ private struct NativeEditor: NSViewRepresentable {
             if view.isEditable == editor.readOnly || mounting {
                 view.isEditable = !editor.readOnly
                 view.allowsUndo = !editor.readOnly
-                view.setAccessibilityLabel(editor.editorLabel ?? (editor.readOnly ? "Aperçu du script JavaScript" : "Script JavaScript"))
             }
+            let accessibilityLabel = editor.editorLabel.map { AppLocalization.viewText($0) } ?? AppLocalization.text(
+                editor.readOnly ? "Aperçu du script JavaScript" : "Script JavaScript"
+            )
+            if view.accessibilityLabel() != accessibilityLabel { view.setAccessibilityLabel(accessibilityLabel) }
             let changed = !view.string.utf8.elementsEqual(editor.text.utf8)
             if changed {
                 let selection = view.selectedRange()

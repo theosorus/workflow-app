@@ -57,8 +57,8 @@ struct ExportResultButton: View {
             }
         }
         .buttonStyle(StudioButton())
-        .accessibilityLabel("Exporter le résultat de « \(subject) »")
-        .help("Enregistrer le résultat complet dans un fichier .\(type.preferredFilenameExtension ?? "txt")")
+        .accessibilityLabel(AppLocalization.text("result.exportAccessibility", params: ["subject": subject]))
+        .help(AppLocalization.text("result.exportHelp", params: ["extension": type.preferredFilenameExtension ?? "txt"]))
         .disabled(value.isEmpty)
         .feedbackTarget(target + ".export")
         .fileExporter(isPresented: $exporting, document: ResultDocument(value), contentType: type,

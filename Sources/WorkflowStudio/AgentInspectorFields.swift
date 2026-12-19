@@ -15,12 +15,12 @@ struct AgentForm {
     var readOnly: Bool { rule?.permissions == .readOnly || binding(.mode).wrappedValue == "read-only" }
 
     var accessTitle: String {
-        if rule?.permissions == .readOnly { return "Lecture seule · workflow" }
+        if rule?.permissions == .readOnly { return AppLocalization.text("agent.readOnlyWorkflow") }
         switch binding(.mode).wrappedValue {
-        case "read-only": return "Lecture seule"
-        case "write": return "Écriture"
-        case "": return parameters.isExpression(.mode) ? "Expression du script" : "Écriture · par défaut"
-        default: return "Accès à vérifier"
+        case "read-only": return AppLocalization.text("Lecture seule")
+        case "write": return AppLocalization.text("Écriture")
+        case "": return AppLocalization.text(parameters.isExpression(.mode) ? "Expression du script" : "Écriture · par défaut")
+        default: return AppLocalization.text("Accès à vérifier")
         }
     }
 
@@ -65,7 +65,7 @@ struct AgentRoutingFields: View {
                         .font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.accent)
                 }
                 .buttonStyle(.plain)
-                .help("Configurer les harnais et modèles du workflow")
+                .localizedHelp("Configurer les harnais et modèles du workflow")
                 .feedbackTarget("agent.settings")
             }
             if form.parameters.canEdit(.executor) {
@@ -75,8 +75,8 @@ struct AgentRoutingFields: View {
             } else {
                 row("Harnais") { Text("Selon le script").foregroundStyle(Palette.muted) }
             }
-            let inherited = form.parameters.computedModel ? "Expression du script" : modelDefault
-            if !simulated || form.harness != .fake || !model.wrappedValue.isEmpty || form.parameters.computedModel {
+        let inherited = form.parameters.computedModel ? AppLocalization.text("Expression du script") : modelDefault
+        if !simulated || form.harness != .fake || !model.wrappedValue.isEmpty || form.parameters.computedModel {
                 row("Modèle") {
                     if models.isEmpty && model.wrappedValue.isEmpty {
                         Text(inherited).foregroundStyle(Palette.muted)
@@ -85,7 +85,8 @@ struct AgentRoutingFields: View {
                             Text(inherited).tag("")
                             ForEach(models, id: \.self) { Text($0).tag($0) }
                             if !model.wrappedValue.isEmpty, !models.contains(model.wrappedValue) {
-                                let warning = !simulated && form.harness != nil && form.rule?.allows(model.wrappedValue) != true ? " · hors sélection" : ""
+                                let warning = !simulated && form.harness != nil && form.rule?.allows(model.wrappedValue) != true
+                                    ? AppLocalization.text("agent.outsideSelection") : ""
                                 Text(model.wrappedValue + warning).tag(model.wrappedValue)
                             }
                         }
@@ -105,8 +106,8 @@ struct AgentRoutingFields: View {
                     .foregroundStyle(Palette.accent).padding(.horizontal, 6).frame(height: 24)
                 }
                 .buttonStyle(StudioPlainButton())
-                .accessibilityLabel("Accès de l’agent, \(form.accessTitle)")
-                .help("Modifier les permissions et les ressources")
+                .accessibilityLabel(AppLocalization.text("agent.accessibilityAccess", params: ["access": form.accessTitle]))
+                .localizedHelp("Modifier les permissions et les ressources")
                 .feedbackTarget("agent.summary.access")
             }
             if simulated {
@@ -119,14 +120,16 @@ struct AgentRoutingFields: View {
     }
 
     private var modelDefault: String {
-        guard let harness = form.harness else { return "Selon le harnais" }
-        if let model = form.rule?.effectiveModel { return "\(model) · par défaut" }
-        return harness == .fake ? "Simulation" : "Modèle par défaut"
+        guard let harness = form.harness else { return AppLocalization.text("Selon le harnais") }
+        if let model = form.rule?.effectiveModel {
+            return AppLocalization.text("agent.modelDefault", params: ["model": model])
+        }
+        return AppLocalization.text(harness == .fake ? "Simulation" : "Modèle par défaut")
     }
 
     private func row<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
         HStack(spacing: 7) {
-            Text(label).foregroundStyle(Palette.muted).frame(width: 54, alignment: .leading)
+            Text(AppLocalization.viewText(label)).foregroundStyle(Palette.muted).frame(width: 54, alignment: .leading)
             content().frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
         .font(.system(size: 12))
@@ -156,9 +159,10 @@ private struct HarnessChoice: View {
                 if computed { Image(systemName: "curlybraces").font(.system(size: 14)).foregroundStyle(Palette.muted) }
                 else { HarnessLogo(harness: inherited, size: 18).opacity(0.75) }
             } action: { selection = "" }
-            .help(computed ? "Harnais calculé par le script" : "Harnais du workflow · \(inherited.title)")
+            .help(computed ? AppLocalization.text("Harnais calculé par le script")
+                  : AppLocalization.text("agent.workflowHarness", params: ["harness": inherited.title]))
         }
-        .accessibilityElement(children: .contain).accessibilityLabel("Harnais de l’agent")
+        .accessibilityElement(children: .contain).localizedAccessibilityLabel("Harnais de l’agent")
     }
 
     private func tile<Icon: View>(_ title: String, selected: Bool, tint: Color, id: String,
@@ -167,7 +171,7 @@ private struct HarnessChoice: View {
         return Button(action: action) {
             VStack(spacing: 4) {
                 icon().frame(height: 20)
-                Text(title).font(.system(size: 11, weight: selected ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.85)
+                Text(AppLocalization.viewText(title)).font(.system(size: 11, weight: selected ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.85)
                     .foregroundStyle(selected ? Palette.ink : Palette.muted)
             }
             .frame(maxWidth: .infinity).frame(height: 47)
@@ -191,8 +195,8 @@ struct AgentAccessFields: View {
         let mode = form.binding(.mode)
         let restricted = form.rule?.permissions == .readOnly
         if options.canEdit(.mode) {
-            let inherited = options.isExpression(.mode) ? "Expression du script" :
-                restricted ? "Lecture seule · workflow" : "Écriture · par défaut"
+            let inherited = AppLocalization.text(options.isExpression(.mode) ? "Expression du script"
+                : restricted ? "agent.readOnlyWorkflow" : "Écriture · par défaut")
             HStack {
                 Text("Accès")
                 Spacer()
@@ -237,7 +241,7 @@ struct AgentAccessFields: View {
 
     private func computed(_ label: String) -> some View {
         Button(action: editCode) {
-            Label(label, systemImage: "curlybraces").frame(maxWidth: .infinity, alignment: .leading)
+            Label(AppLocalization.viewText(label), systemImage: "curlybraces").frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(StudioButton())
     }
@@ -250,7 +254,7 @@ private struct AgentListField: View {
 
     var body: some View {
         let value = form.binding(field)
-        let inherited = form.parameters.isExpression(field) ? "Expression du script" : "Selon le workflow"
+        let inherited = AppLocalization.text(form.parameters.isExpression(field) ? "Expression du script" : "Selon le workflow")
         let names = form.resources(field)
         let explicit = value.wrappedValue
         let fallback = form.parameters.isExpression(field) ? [] : names
@@ -293,22 +297,23 @@ private struct AgentListField: View {
             if names.isEmpty || !missing.isEmpty || typing {
                 let text = Binding(get: { value.wrappedValue == "[]" ? "" : value.wrappedValue },
                                    set: { value.wrappedValue = $0 })
-                AgentTextField(field: field, placeholder: explicit == "[]" ? "Aucun" : inherited, text: text, editing: $typing).styled()
+                AgentTextField(field: field, placeholder: explicit == "[]" ? AppLocalization.text("Aucun") : inherited, text: text, editing: $typing).styled()
                 if !missing.isEmpty, form.harness != nil, form.defaultHarness != .fake,
                    field == .skillNames || field == .mcpNames {
-                    AgentNote("Hors du workflow · \(missing.joined(separator: ", "))", warning: true)
+                    AgentNote(AppLocalization.text("agent.outsideWorkflow", params: ["names": missing.joined(separator: ", ")]), warning: true)
                 }
             }
         }
     }
 
     private func action(_ label: String, selected: Bool, id: String, perform: @escaping () -> Void) -> some View {
-        Button(action: perform) {
-            Text(label).font(.system(size: 11, weight: .medium))
+        let display = AppLocalization.viewText(label)
+        return Button(action: perform) {
+            Text(display).font(.system(size: 11, weight: .medium))
                 .padding(.horizontal, 6).frame(height: 23)
         }
         .buttonStyle(StudioPlainButton(selected: selected))
-        .accessibilityLabel("\(field.title), \(label)")
+        .accessibilityLabel("\(field.title), \(display)")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .feedbackTarget("agent.\(field.rawValue).\(id)")
     }
@@ -328,14 +333,14 @@ struct AgentOptionFields: View {
         let original = computed ? options.text(for: .effort) : ""
         VStack(alignment: .leading, spacing: 7) {
             SectionCaption(text: AgentField.agentType.title)
-            AgentTextField(field: .agentType, placeholder: options.isExpression(.agentType) ? "Expression du script" : "Par défaut",
+            AgentTextField(field: .agentType, placeholder: AppLocalization.text(options.isExpression(.agentType) ? "Expression du script" : "Par défaut"),
                            text: form.binding(.agentType), editing: $typing).styled()
         }
         HStack {
             Text("Effort")
             Spacer()
             Picker("Effort", selection: effort) {
-                Text(computed ? "Expression du script" : "Par défaut").tag(original)
+                Text(AppLocalization.text(computed ? "Expression du script" : "Par défaut")).tag(original)
                 ForEach(levels, id: \.self) { Text($0).tag($0) }
                 if effort.wrappedValue != original, !levels.contains(effort.wrappedValue) {
                     Text(effort.wrappedValue).tag(effort.wrappedValue)
@@ -349,7 +354,7 @@ struct AgentOptionFields: View {
             Text("Isolation")
             Spacer()
             Picker("Isolation", selection: isolation) {
-                Text(options.isExpression(.isolation) ? "Expression du script" : "Dossier courant").tag("")
+                Text(AppLocalization.text(options.isExpression(.isolation) ? "Expression du script" : "Dossier courant")).tag("")
                 Text("Worktree Git").tag("worktree")
                 if !["", "worktree"].contains(isolation.wrappedValue) {
                     Text(isolation.wrappedValue).tag(isolation.wrappedValue)
@@ -365,7 +370,7 @@ struct AgentOptionFields: View {
             Button(action: editSchema) {
                 HStack {
                     Image(systemName: "curlybraces")
-                    Text(schema.isEmpty ? "Ajouter un schéma" : "Modifier le schéma")
+                    Text(AppLocalization.text(schema.isEmpty ? "Ajouter un schéma" : "Modifier le schéma"))
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.right").foregroundStyle(Palette.muted)
                 }
@@ -392,7 +397,7 @@ private struct AgentNote: View {
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
             Image(systemName: warning ? "exclamationmark.triangle" : "info.circle")
-            Text(text).fixedSize(horizontal: false, vertical: true)
+            Text(AppLocalization.viewText(text)).fixedSize(horizontal: false, vertical: true)
         }
         .font(.system(size: 11)).lineSpacing(2)
         .foregroundStyle(warning ? Palette.amber : Palette.muted)

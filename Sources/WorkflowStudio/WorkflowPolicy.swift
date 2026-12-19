@@ -8,12 +8,15 @@ struct LaunchIssue: LocalizedError, Equatable {
     let field: Field
     private let originalMessage: String
     private let key: String?
-    private let params: [String: String]
+    private let params: [String: JSONValue]
 
-    var message: String { AppLocalization.appMessage(originalMessage, key: key, params: params) }
+    var message: String {
+        AppLocalization.runtimeMessage(code: nil, key: key, params: params, localizedMessage: nil,
+                                       locale: nil, origin: nil, original: originalMessage)
+    }
     var errorDescription: String? { message }
 
-    init(field: Field, message: String, key: String? = nil, params: [String: String] = [:]) {
+    init(field: Field, message: String, key: String? = nil, params: [String: JSONValue] = [:]) {
         self.field = field
         self.originalMessage = message
         self.key = key
@@ -67,10 +70,10 @@ struct WorkflowTimeout: Equatable {
         guard !text.isEmpty else { return "" }
         let max = Self.maximum / unit.factor
         guard let number = Int(text), (1...max).contains(number) else {
-            throw LaunchIssue(field: .timeoutMs, message: AppLocalization.text("validation.timeoutRange", params: [
-                "max": AppLocalization.number(max),
-                "unit": unit.name,
-            ]))
+            throw LaunchIssue(field: .timeoutMs, message: "Indique un nombre entier de 1 à {max} {unit}, ou laisse le délai vide.",
+                              key: "validation.timeoutRange.\(unit.rawValue)", params: [
+                "max": .number(Double(max)),
+            ])
         }
         return String(number * unit.factor)
     }
@@ -140,7 +143,8 @@ struct WorkflowHarness: Codable, Equatable {
         var rules: [String: Rule] = [:]
         for (harness, policy) in harnesses {
             guard policy.automatic || policy.effectiveModel != nil else {
-                throw StudioError(AppLocalization.text("validation.modelRequired", params: ["harness": harness.title]))
+                throw StudioError("Choisis au moins un modèle pour {harness}.",
+                                  key: "validation.modelRequired", params: ["harness": harness.title])
             }
             rules[harness.rawValue] = Rule(models: policy.models, defaultModel: policy.effectiveModel)
         }
@@ -247,9 +251,9 @@ struct LaunchOptions: Codable, Equatable {
 
     private var limits: [(LaunchIssue.Field, String, String, String)] {
         [
-            (.budget, "--budget", budget, "Le budget doit être un nombre entier de jetons supérieur à zéro."),
-            (.concurrency, "--concurrency", concurrency, "Le nombre d’agents simultanés doit être un entier supérieur à zéro."),
-            (.timeoutMs, "--timeout-ms", timeoutMs, "Le délai doit être compris entre 1 et 2 147 483 647 millisecondes.")
+            (.budget, "--budget", budget, "validation.budget"),
+            (.concurrency, "--concurrency", concurrency, "validation.concurrency"),
+            (.timeoutMs, "--timeout-ms", timeoutMs, "validation.timeoutMilliseconds")
         ]
     }
 
@@ -279,15 +283,16 @@ struct LaunchOptions: Codable, Equatable {
     private var inputIssue: LaunchIssue? {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: workingDirectory, isDirectory: &isDirectory), isDirectory.boolValue else {
-            return LaunchIssue(field: .directory, message: "Choisis un dossier de travail existant.")
+            return LaunchIssue(field: .directory, message: "Choisis un dossier de travail existant.", key: "validation.directory")
         }
         guard Self.validArguments(args) else {
-            return LaunchIssue(field: .args, message: "Les arguments doivent être du JSON valide. Utilise {} si tu n’as rien à transmettre.")
+            return LaunchIssue(field: .args, message: "Les arguments doivent être du JSON valide. Utilise {} si tu n’as rien à transmettre.",
+                               key: "validation.arguments")
         }
-        for (field, _, value, message) in limits where !value.trimmed.isEmpty {
+        for (field, _, value, key) in limits where !value.trimmed.isEmpty {
             let max = field == .timeoutMs ? WorkflowTimeout.maximum : 9_007_199_254_740_991
             guard let number = Int(value.trimmed), (1...max).contains(number) else {
-                return LaunchIssue(field: field, message: message)
+                return LaunchIssue(field: field, message: key, key: key)
             }
         }
         return nil
@@ -298,16 +303,18 @@ struct LaunchOptions: Codable, Equatable {
         guard harness != .fake, !simulateOnly else { return nil }
         for executor in orderedHarnesses {
             guard let rule = activeRules[executor], rule.automatic || rule.effectiveModel != nil else {
-                return LaunchIssue(field: .models(executor), message: AppLocalization.text("validation.modelRequired", params: ["harness": executor.title]))
+                return LaunchIssue(field: .models(executor), message: "Choisis au moins un modèle pour {harness}.",
+                                   key: "validation.modelRequired", params: ["harness": .text(executor.title)])
             }
             let profile = profiles[executor]
             if let id = rule.providerID, !profile.providers.contains(where: { $0.id == id }) {
-                return LaunchIssue(field: .connection(executor), message: AppLocalization.text("validation.connectionRemoved", params: ["harness": executor.title]))
+                return LaunchIssue(field: .connection(executor), message: "La connexion de {harness} a été retirée. Choisis-en une autre.",
+                                   key: "validation.connectionRemoved", params: ["harness": .text(executor.title)])
             }
             if !rule.skills.isSubset(of: profile.skills.map(\.id))
                 || !(rule.mcpServers ?? []).isSubset(of: profile.mcpServers.map(\.id)) {
-                return LaunchIssue(field: .resources(executor),
-                                   message: AppLocalization.text("validation.resourceRemoved", params: ["harness": executor.title]))
+                return LaunchIssue(field: .resources(executor), message: "Un skill ou serveur MCP de {harness} a été retiré. Vérifie les permissions du workflow.",
+                                   key: "validation.resourceRemoved", params: ["harness": .text(executor.title)])
             }
         }
         return nil
@@ -320,10 +327,11 @@ struct LaunchOptions: Codable, Equatable {
         guard let graph, let agent = graph.flattened.first(where: { $0.agent?.isolation == "worktree" }),
               !Self.insideGitRepository(directory) else { return nil }
         let name = URL(fileURLWithPath: directory).lastPathComponent
-        return LaunchIssue(field: .directory, message: AppLocalization.text("validation.worktree", params: [
-            "agent": agent.title,
-            "name": name,
-        ]))
+        return LaunchIssue(field: .directory, message: "L’agent « {agent} » demande un worktree, mais « {name} » n’est pas un dépôt Git.",
+                           key: "validation.worktree", params: [
+            "agent": .text(agent.displayTitle),
+            "name": .text(name),
+        ])
     }
 
     static func insideGitRepository(_ path: String) -> Bool {
@@ -344,17 +352,19 @@ struct LaunchOptions: Codable, Equatable {
             let options = AgentParameters(source: graph.source ?? "", agent: agent)
             guard let executor = options.resolvedHarness(inheriting: harness) else { continue }
             guard let rule = activeRules[executor] else {
-                return LaunchIssue(field: .models(executor), message: AppLocalization.text("validation.harnessDisabled", params: [
-                    "agent": node.title,
-                    "harness": executor.title,
-                ]))
+                return LaunchIssue(field: .models(executor), message: "« {agent} » demande {harness}, désactivé pour ce workflow.",
+                                   key: "validation.harnessDisabled", params: [
+                    "agent": .text(node.displayTitle),
+                    "harness": .text(executor.title),
+                ])
             }
             if let model = agent.model, !rule.allows(model) {
-                return LaunchIssue(field: .models(executor), message: AppLocalization.text("validation.modelNotAllowed", params: [
-                    "agent": node.title,
-                    "model": model,
-                    "harness": executor.title,
-                ]))
+                return LaunchIssue(field: .models(executor), message: "« {agent} » demande {model}, hors des modèles autorisés de {harness}.",
+                                   key: "validation.modelNotAllowed", params: [
+                    "agent": .text(node.displayTitle),
+                    "model": .text(model),
+                    "harness": .text(executor.title),
+                ])
             }
         }
         return nil
@@ -364,7 +374,7 @@ struct LaunchOptions: Codable, Equatable {
                  acknowledgeUnconfirmed: Bool = false, trustReadOnly: Bool = false) throws -> [String] {
         if let inputIssue { throw inputIssue }
         if harness != .fake && activeRules[harness] == nil {
-            throw StudioError("Sélectionne un harnais par défaut dans les réglages du workflow.")
+            throw StudioError("Sélectionne un harnais par défaut dans les réglages du workflow.", key: "validation.defaultHarness")
         }
         var arguments = (resume.map { ["resume", $0] } ?? ["run"]) + [file.path, "--cwd", workingDirectory, "--args=\(args)",
                          "--journal-dir", journal.path, "--format", "ndjson", "--fail-on-agent-error"]

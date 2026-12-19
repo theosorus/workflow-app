@@ -36,6 +36,24 @@ enum BuilderConstraint: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+struct BuilderLookup: Codable, Equatable {
+    enum Kind: String, Codable { case read, search, list, browse }
+
+    let kind: Kind
+    let target: String
+    let location: String?
+
+    var display: String {
+        let location = location.map { AppLocalization.text("builder.lookup.in", params: ["path": $0]) } ?? ""
+        switch kind {
+        case .read: return AppLocalization.text("builder.lookup.read", params: ["path": target])
+        case .search: return AppLocalization.text("builder.lookup.search", params: ["pattern": target, "location": location])
+        case .list: return AppLocalization.text("builder.lookup.list", params: ["pattern": target, "location": location])
+        case .browse: return AppLocalization.text("builder.lookup.browse", params: ["path": target])
+        }
+    }
+}
+
 struct BuilderMessage: Codable, Identifiable {
     enum Role: String, Codable { case user, assistant }
     var id = UUID()
@@ -50,6 +68,7 @@ struct BuilderMessage: Codable, Identifiable {
     var displayContent: String? = nil
     /// What the Builder read or searched in the project folder for this reply.
     var consulted: [String]? = nil
+    var consultedLookups: [BuilderLookup]? = nil
     /// Harnesses imposed with the buttons when this request was sent.
     var harnesses: [Harness]? = nil
 
@@ -107,7 +126,7 @@ struct BuilderEvent: Decodable {
     let activity: RunEvent.Activity?
 
     /// A read or a search in the project folder, said relative to its root.
-    func lookup(root: String?) -> String? {
+    func lookup(root: String?) -> BuilderLookup? {
         guard type == "builder.activity", let activity, activity.kind == "tool-call",
               let tool = activity.tool?.lowercased() else { return nil }
         func text(_ names: String...) -> String? {
@@ -124,11 +143,19 @@ struct BuilderEvent: Decodable {
             }
             return path
         }
+        func location() -> String? { text("path").map(relative) }
         switch tool {
-        case "read": return text("file_path", "filePath", "path").map { "Lit " + relative($0) }
-        case "grep": return text("pattern").map { "Cherche « \($0) »" + (text("path").map { " dans " + relative($0) } ?? "") }
-        case "glob": return text("pattern").map { "Liste " + $0 + (text("path").map { " dans " + relative($0) } ?? "") }
-        case "list", "ls": return "Parcourt " + (text("path").map(relative) ?? ".")
+        case "read":
+            guard let target = text("file_path", "filePath", "path").map(relative) else { return nil }
+            return BuilderLookup(kind: .read, target: target, location: nil)
+        case "grep":
+            guard let target = text("pattern") else { return nil }
+            return BuilderLookup(kind: .search, target: target, location: location())
+        case "glob":
+            guard let target = text("pattern") else { return nil }
+            return BuilderLookup(kind: .list, target: target, location: location())
+        case "list", "ls":
+            return BuilderLookup(kind: .browse, target: location() ?? ".", location: nil)
         default: return nil
         }
     }
@@ -136,7 +163,7 @@ struct BuilderEvent: Decodable {
     /// With a project folder the Builder reads files. Its activity is otherwise the script being written.
     var summary: String? {
         switch type {
-        case "builder.repair": return "Corrige le script proposé"
+        case "builder.repair": return AppLocalization.text("builder.lookup.repair")
         case "builder.activity":
             var steps: [AgentStep] = []
             if let activity { AgentStep.append(activity, to: &steps) }
@@ -261,7 +288,7 @@ final class WorkflowBuilder {
     var busy: Bool { requestTask != nil }
 
     private var requestTask: Task<Void, Never>?
-    private var lookups: [String] = []
+    private var lookups: [BuilderLookup] = []
     private(set) var requestStarted: Date?
     private(set) var progress: String?
     @ObservationIgnored private var analysisTask: Task<Void, Never>?
@@ -365,7 +392,9 @@ final class WorkflowBuilder {
               context: [String] = [], harnesses: @escaping @MainActor () async -> [BuilderRequest.Executor] = { [] }, retry: Bool = false) {
         guard !busy else { return }
         if let path = conversation.directory, !Self.isFolder(path) {
-            issue = StudioError("Le dossier « \(URL(fileURLWithPath: path).lastPathComponent) » est introuvable. Choisis-le à nouveau ou retire-le du Builder.")
+            issue = StudioError("Le dossier « {name} » est introuvable. Choisis-le à nouveau ou retire-le du Builder.",
+                                key: "builder.folderMissing",
+                                params: ["name": URL(fileURLWithPath: path).lastPathComponent])
             return
         }
         if !retry {
@@ -413,8 +442,7 @@ final class WorkflowBuilder {
                     try await runtime.builderTurn(["--request", "@\(file.path)"] + arguments, environment: environment,
                                                   harness: author.harness) { event in
                         if let summary = event.summary { progress = summary }
-                        if let lookup = event.lookup(root: project), !lookups.contains(lookup) { lookups.append(lookup) }
-                    }
+                        if let lookup = event.lookup(root: project), !lookups.contains(lookup) { lookups.append(lookup) }                    }
                 }
                 try Task.checkCancellation()
                 let diagnostics = (reply.issues ?? []).map { issue in
@@ -426,7 +454,8 @@ final class WorkflowBuilder {
                                                           permissionWarnings: reply.warnings?.map { $0.error.message },
                                                           diagnosticIssues: reply.issues,
                                                           permissionWarningDescriptors: reply.warnings?.map(\.error),
-                                                          consulted: lookups.isEmpty ? nil : lookups))
+                                                          consulted: lookups.isEmpty ? nil : lookups.map(\.display),
+                                                          consultedLookups: lookups.isEmpty ? nil : lookups))
                     if let script = reply.script {
                         active.draft = script
                         active.draftAuthor = author
@@ -440,7 +469,7 @@ final class WorkflowBuilder {
                 }
                 StudioNotifier.builderReplied(title: self.conversation.title, proposal: reply.script != nil)
             } catch is CancellationError {
-                issue = StudioError("Réponse interrompue.")
+                issue = StudioError("Réponse interrompue.", key: "builder.responseInterrupted")
             } catch {
                 issue = StudioError(cause: error)
             }
@@ -516,7 +545,8 @@ final class WorkflowBuilder {
         do {
             try file.save(archive)
         } catch {
-            issue = StudioError("Impossible d’enregistrer l’historique du builder. \(error.localizedDescription)")
+            issue = StudioError("Impossible d’enregistrer l’historique du builder. {message}",
+                                key: "builder.archiveSaveFailed", params: ["message": error.localizedDescription])
         }
     }
 }

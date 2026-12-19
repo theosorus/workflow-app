@@ -25,7 +25,7 @@ struct HistoryResults: View {
             if sections {
                 HStack(spacing: 6) {
                     sectionButton("Bilan", calls: false)
-                    sectionButton("Appels · \(snapshot.replayEntries.count)", calls: true)
+                    sectionButton(AppLocalization.text("history.callsWithCount", params: ["count": AppLocalization.number(snapshot.replayEntries.count)]), calls: true)
                     Spacer(minLength: 8)
                     if showingCalls && snapshot.replayEntries.count > 1 {
                         SearchField(text: $callQuery, placeholder: "Rechercher un appel")
@@ -48,7 +48,7 @@ struct HistoryResults: View {
     private func sectionButton(_ title: String, calls: Bool) -> some View {
         let selected = showingCalls == calls
         return Button { showingCalls = calls } label: {
-            Text(title).font(.system(size: 13, weight: .semibold))
+            Text(AppLocalization.viewText(title)).font(.system(size: 13, weight: .semibold))
                 .padding(.horizontal, 13).frame(height: 32)
         }
         .buttonStyle(StudioPlainButton(selected: selected))
@@ -65,11 +65,11 @@ struct HistoryResults: View {
         return Group {
             HStack {
                 SectionCaption(text: "Appels du journal")
-                Text(rows.count.formatted()).font(.system(size: 11)).foregroundStyle(Palette.muted)
+                Text(AppLocalization.number(rows.count)).font(.system(size: 11)).foregroundStyle(Palette.muted)
                 Spacer()
             }
             if rows.isEmpty {
-                Text(query.isEmpty ? "Aucun appel d’agent enregistré." : "Aucun appel ne correspond à cette recherche.")
+                Text(AppLocalization.text(query.isEmpty ? "Aucun appel d’agent enregistré." : "Aucun appel ne correspond à cette recherche."))
                     .font(.system(size: 13)).foregroundStyle(Palette.muted)
                     .feedbackTarget("history.calls.empty")
             } else {
@@ -89,8 +89,8 @@ struct HistoryResults: View {
                                    value: result, target: "history.copy-result",
                                    structured: receipt?.structuredResult == true)
                     } else if studio.displayedStatus(for: run) == "completed" {
-                        Text(receipt == nil ? "Aucun bilan local pour cette exécution. Les réponses disponibles figurent dans le journal."
-                                             : "Le script s’est terminé sans renvoyer de valeur.")
+                        Text(AppLocalization.text(receipt == nil ? "Aucun bilan local pour cette exécution. Les réponses disponibles figurent dans le journal."
+                                             : "Le script s’est terminé sans renvoyer de valeur."))
                             .font(.system(size: 12)).foregroundStyle(Palette.muted).lineSpacing(2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -103,7 +103,8 @@ struct HistoryResults: View {
                                 ForEach(snapshot.generations.reversed(), id: \.generation) { item in
                                     HStack {
                                         Text(generationName(item.generation)).fontWeight(.semibold)
-                                        Text("\(item.started) \(item.started == 1 ? "lancé" : "lancés") · \(item.reused) \(item.reused == 1 ? "réutilisé" : "réutilisés")")
+                                        Text(AppLocalization.plural("history.startedCalls", count: item.started) + " · "
+                                             + AppLocalization.plural("history.reusedCalls", count: item.reused))
                                             .foregroundStyle(Palette.muted)
                                         Spacer()
                                         StatusMark(status: item.unconfirmed == true ? "unconfirmed" : item.status ?? "incomplete")
@@ -128,9 +129,9 @@ struct HistoryResults: View {
         let reused = latest?.reused ?? run.reused ?? 0
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 17) {
-                RunMetric(name: started == 1 ? "Appel lancé" : "Appels lancés", value: "\(started)", icon: "play", tint: Palette.sky)
+                RunMetric(name: started == 1 ? "Appel lancé" : "Appels lancés", value: AppLocalization.number(started), icon: "play", tint: Palette.sky)
                 if reused > 0 {
-                    RunMetric(name: reused == 1 ? "Réutilisé" : "Réutilisés", value: "\(reused)",
+                    RunMetric(name: reused == 1 ? "Réutilisé" : "Réutilisés", value: AppLocalization.number(reused),
                               icon: "arrow.counterclockwise", tint: Palette.sky)
                 }
                 if let time = receipt?.durationMs {
@@ -139,8 +140,8 @@ struct HistoryResults: View {
             }
             if let receipt, receipt.input > 0 || receipt.output > 0 {
                 HStack(spacing: 17) {
-                    RunMetric(name: "Jetons d’entrée", value: receipt.input.formatted())
-                    RunMetric(name: "Jetons de sortie", value: receipt.output.formatted())
+                    RunMetric(name: "Jetons d’entrée", value: AppLocalization.number(receipt.input))
+                    RunMetric(name: "Jetons de sortie", value: AppLocalization.number(receipt.output))
                 }
             }
         }
@@ -160,14 +161,14 @@ struct HistoryResults: View {
             RunNotice(message: error, icon: "xmark.circle.fill", tint: Palette.rose)
         }
         if snapshot.incompleteTail { RunNotice(message: "Les dernières lignes du journal sont incomplètes.") }
-        if let message = studio.historyBrowser.receiptError { RunNotice(message: message) }
+        if let issue = studio.historyBrowser.receiptError { RunNotice(message: issue.displayMessage) }
         ForEach(Array((receipt?.displayWarnings ?? []).enumerated()), id: \.offset) { warning in
             RunNotice(message: warning.element)
         }
         permissionNotices
         if !studio.canResume(run) {
             if let path = studio.library.previousRuns?[run.id]?.path {
-                RunNotice(message: "Rouvre le fichier d’origine depuis la bibliothèque pour pouvoir reprendre.\n\(path)",
+                RunNotice(message: AppLocalization.text("history.reopenOriginal", params: ["path": path]),
                           icon: "doc.badge.ellipsis")
             } else {
                 RunNotice(message: "Les paramètres de lancement d’origine ne sont pas disponibles sur ce Mac.",
@@ -178,7 +179,13 @@ struct HistoryResults: View {
 
     @ViewBuilder private var permissionNotices: some View {
         let warnings = receipt?.displayPermissions ?? snapshot.replayEntries.flatMap { entry in
-            (entry.permissionGaps ?? []).map { "« \(entry.label) » · \(generationName(entry.generation)) · \($0.displayMessage)" }
+            (entry.permissionGaps ?? []).map {
+                AppLocalization.text("history.permissionEntry", params: [
+                    "agent": entry.label,
+                    "generation": generationName(entry.generation),
+                    "message": $0.displayMessage,
+                ])
+            }
         }
         if !warnings.isEmpty {
             DisclosureGroup {
@@ -186,7 +193,7 @@ struct HistoryResults: View {
                     RunNotice(message: warning.element)
                 }
             } label: {
-                Label(warnings.count == 1 ? "1 limite de permissions" : "\(warnings.count) limites de permissions",
+                Label(AppLocalization.plural("history.permissionLimits", count: warnings.count),
                       systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(Palette.amber).font(.system(size: 12, weight: .semibold))
             }
@@ -199,7 +206,9 @@ struct HistoryResults: View {
         let expanded = expandedCalls.contains(entry.id)
         let old = latest.map { entry.generation < $0.generation } == true
         let executor = Harness(rawValue: entry.executor)?.title ?? entry.executor
-        let requested = entry.requestedExecutor.map { "\(Harness(rawValue: $0)?.title ?? $0) demandé" }
+        let requested = entry.requestedExecutor.map {
+            AppLocalization.text("run.requestedHarness", params: ["harness": Harness(rawValue: $0)?.title ?? $0])
+        }
         return VStack(alignment: .leading, spacing: 0) {
             Button {
                 if expanded {
@@ -223,14 +232,14 @@ struct HistoryResults: View {
                     Spacer(minLength: 4)
                     if entry.permissionGaps?.isEmpty == false {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.amber)
-                            .accessibilityLabel("Limites de permissions")
+                            .localizedAccessibilityLabel("Limites de permissions")
                     }
                     StatusMark(status: entry.status)
                 }
                 .padding(12)
             }
             .buttonStyle(StudioPlainButton(selected: expanded))
-            .accessibilityValue(expanded ? "Déplié" : "Replié")
+            .accessibilityValue(AppLocalization.text(expanded ? "Déplié" : "Replié"))
             .feedbackTarget("history.agent." + entry.id)
             if expanded {
                 VStack(alignment: .leading, spacing: 10) {
@@ -247,7 +256,11 @@ struct HistoryResults: View {
                     }
                     let name = generationName(entry.generation)
                     if let usage = entry.usage {
-                        Text("\(name) · \(usage.input.formatted()) jetons d’entrée · \(usage.output.formatted()) de sortie")
+                        Text(AppLocalization.text("history.callUsage", params: [
+                            "name": name,
+                            "input": AppLocalization.number(usage.input),
+                            "output": AppLocalization.number(usage.output),
+                        ]))
                             .font(.system(size: 12)).foregroundStyle(Palette.muted)
                             .padding(.horizontal, 14)
                     } else {
@@ -261,13 +274,14 @@ struct HistoryResults: View {
     }
 
     private func generationName(_ generation: Int) -> String {
-        generation == 0 ? "Exécution initiale" : "Reprise \(generation)"
+        generation == 0 ? AppLocalization.text("history.initialExecution")
+            : AppLocalization.text("history.resumeGeneration", params: ["generation": AppLocalization.number(generation)])
     }
 
     private var reference: some View {
         VStack(alignment: .leading, spacing: 8) {
             Divider().overlay(Palette.line)
-            Text([run.id, run.date.formatted(date: .long, time: .standard)].joined(separator: " · "))
+            Text([run.id, AppLocalization.date(run.date, dateStyle: .long, timeStyle: .short)].joined(separator: " · "))
                 .font(.system(size: 11)).foregroundStyle(Palette.muted).textSelection(.enabled)
         }
     }

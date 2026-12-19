@@ -12,7 +12,7 @@ final class HistoryBrowser {
     private(set) var inspectionIssue: StudioError?
     var error: String? { issue?.displayMessage }
     var inspectionError: String? { inspectionIssue?.displayMessage }
-    private(set) var receiptError: String?
+    private(set) var receiptError: StudioError?
     private(set) var loading = false
     private(set) var inspecting = false
     private(set) var hasMore = false
@@ -86,7 +86,8 @@ final class HistoryBrowser {
                     saved = try await RunReceipt.read(for: snapshot, in: storage)
                 } catch {
                     guard !Task.isCancelled else { return }
-                    receiptError = "Le bilan enregistré sur ce Mac est illisible. Les appels du journal restent disponibles."
+                    receiptError = StudioError("Le bilan enregistré sur ce Mac est illisible. Les appels du journal restent disponibles.",
+                                               key: "history.receiptUnreadable")
                 }
                 try Task.checkCancellation()
                 inspection = snapshot

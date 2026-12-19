@@ -26,7 +26,11 @@ final class AgentDraftReview {
     }
 
     var error: String? {
-        if case let .rejected(issue, _) = state { return issue.displayMessage }
+        issue?.displayMessage
+    }
+
+    var issue: StudioError? {
+        if case let .rejected(issue, _) = state { return issue }
         return nil
     }
 

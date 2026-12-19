@@ -45,8 +45,8 @@ struct ModelList: View {
                     .onSubmit { if let model = current(in: filtered) { choose(model) } }
                     .onKeyPress(.downArrow) { move(1, from: candidate, in: filtered) }
                     .onKeyPress(.upArrow) { move(-1, from: candidate, in: filtered) }
-                    .accessibilityLabel("Rechercher un modèle")
-                    .accessibilityHint("Utilise les flèches puis Entrée pour choisir un modèle.")
+                    .localizedAccessibilityLabel("Rechercher un modèle")
+                    .localizedAccessibilityHint("Utilise les flèches puis Entrée pour choisir un modèle.")
                     .feedbackTarget(target("search"))
                 if !query.isEmpty {
                     StudioIconButton(icon: "xmark.circle.fill", label: "Effacer la recherche") { query = "" }
@@ -54,18 +54,18 @@ struct ModelList: View {
                 }
                 if canFilter {
                     Button { selectedOnly.toggle() } label: {
-                        Label("Autorisés · \(selected.count)", systemImage: "line.3.horizontal.decrease.circle")
+                        Label(AppLocalization.text("model.allowedCount", params: ["count": AppLocalization.number(selected.count)]), systemImage: "line.3.horizontal.decrease.circle")
                             .font(.system(size: 11, weight: .medium))
                             .padding(.horizontal, 8).frame(height: 28)
                     }
                     .buttonStyle(StudioPlainButton(selected: selectedOnly))
                     .accessibilityAddTraits(selectedOnly ? .isSelected : [])
-                    .help(selectedOnly ? "Afficher tous les modèles" : "Afficher uniquement les modèles autorisés")
+                    .help(AppLocalization.text(selectedOnly ? "Afficher tous les modèles" : "Afficher uniquement les modèles autorisés"))
                     .feedbackTarget(target("selected"))
                 }
                 if case .loading? = state {
                     ProgressView().controlSize(.small).frame(width: 32, height: 32)
-                        .accessibilityLabel("Chargement du catalogue")
+                        .localizedAccessibilityLabel("Chargement du catalogue")
                 } else {
                     StudioIconButton(icon: "arrow.clockwise", label: "Actualiser le catalogue") { refresh(reload: true) }
                         .feedbackTarget(target("refresh"))
@@ -138,7 +138,7 @@ struct ModelList: View {
                 .frame(height: multiple ? nil : min(listHeight, 240))
             } else if case .loaded? = state {
                 HStack(spacing: 8) {
-                    Text(search.isEmpty ? "Aucun modèle disponible pour cette connexion." : "Aucun modèle trouvé.")
+                    Text(AppLocalization.text(search.isEmpty ? "Aucun modèle disponible pour cette connexion." : "Aucun modèle trouvé."))
                         .font(.system(size: 13)).foregroundStyle(Palette.muted)
                     if !search.isEmpty {
                         Button("Tout afficher") { resetFilters() }
@@ -204,14 +204,14 @@ struct ModelList: View {
                     Label("Hors catalogue", systemImage: "exclamationmark.triangle")
                         .font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.amber)
                         .fixedSize()
-                        .help("Modèle enregistré, absent du dernier catalogue de cette connexion.")
+                        .localizedHelp("Modèle enregistré, absent du dernier catalogue de cette connexion.")
                         .feedbackTarget(target("unlisted") + "." + model.id)
                 }
                 if model.id == workflowDefault {
                     Text("Par défaut")
                         .font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.accent)
                         .fixedSize()
-                        .accessibilityLabel("Modèle par défaut pour ce workflow")
+                        .localizedAccessibilityLabel("Modèle par défaut pour ce workflow")
                 }
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
@@ -263,17 +263,19 @@ extension HarnessProfile {
         let names = providers.map { provider in
             let name = provider.name.trimmed
             let identifier = provider.identifier.trimmed
-            return name.isEmpty ? (identifier.isEmpty ? "Profil sans nom" : identifier) : name
+            return name.isEmpty ? (identifier.isEmpty ? AppLocalization.text("model.unnamedProfile") : identifier) : name
         }
         let groups = Dictionary(grouping: names, by: { $0.lowercased() })
-        var used = Set(["Session locale de \(harness.title)", "Connexion retirée"].map { $0.lowercased() })
+        let session = AppLocalization.text("model.localSession", params: ["harness": harness.title])
+        let removed = AppLocalization.text("Connexion retirée")
+        var used = Set([session, removed].map { $0.lowercased() })
         var titles: [UUID: String] = [:]
         for (provider, name) in zip(providers, names) {
             var title = name
             if groups[name.lowercased()]?.count != 1 || used.contains(name.lowercased()) {
                 let identifier = provider.identifier.trimmed
                 let host = URLComponents(string: provider.baseURL.trimmed)?.host
-                let detail = !identifier.isEmpty && identifier != name ? identifier : host ?? "Profil"
+                let detail = !identifier.isEmpty && identifier != name ? identifier : host ?? AppLocalization.text("Profil")
                 title = "\(name) · \(detail)"
             }
             let base = title
@@ -297,20 +299,21 @@ struct ConnectionPicker: View {
     var body: some View {
         let profile = profiles[harness]
         let titles = profile.connectionTitles(for: harness)
-        let session = "Session locale de \(harness.title)"
-        Picker(editing ? "Profil" : "Connexion", selection: $providerID) {
+        let session = AppLocalization.text("model.localSession", params: ["harness": harness.title])
+        let removed = AppLocalization.text("Connexion retirée")
+        Picker(AppLocalization.text(editing ? "Profil" : "Connexion"), selection: $providerID) {
             Text(session).tag(UUID?.none)
             ForEach(profile.providers) { provider in
                 Text(titles[provider.id] ?? provider.name).tag(Optional(provider.id))
             }
             if let providerID, titles[providerID] == nil {
-                Text("Connexion retirée").tag(Optional(providerID))
+                Text(removed).tag(Optional(providerID))
             }
         }
         .lineLimit(1)
         .truncationMode(.middle)
-        .help(providerID.map { titles[$0] ?? "Connexion retirée" } ?? session)
-        .studioControlLabel(editing ? "Profil de \(harness.title)" : "Connexion à \(harness.title)")
+        .help(providerID.map { titles[$0] ?? removed } ?? session)
+        .studioControlLabel(AppLocalization.text(editing ? "model.profileFor" : "model.connectionTo", params: ["harness": harness.title]))
         .feedbackTarget(editing ? "connections.profile" : "connection.\(harness.rawValue)")
     }
 }

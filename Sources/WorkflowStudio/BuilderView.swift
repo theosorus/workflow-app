@@ -38,6 +38,7 @@ struct BuilderView: View {
                 }
             }
         }
+        .environment(\.locale, AppLocalization.locale)
         .onChange(of: builder.selectedID) {
             chooseModel = false
             showBrief = false
@@ -91,7 +92,7 @@ struct BuilderView: View {
         Button {
             let current = builder.input.trimmingCharacters(in: .whitespacesAndNewlines)
             let examples = compact ? BuilderStarter.revision : BuilderStarter.creation
-            if current.isEmpty || examples.contains(where: { $0.prompt == current }) {
+            if current.isEmpty || examples.contains(where: { $0.matches(current) }) {
                 builder.input = starter.prompt
             } else {
                 builder.input += "\n" + starter.prompt
@@ -121,7 +122,7 @@ struct BuilderView: View {
         .feedbackTarget("builder.starter.\(starter.id)")
         .help(starter.prompt)
         .accessibilityLabel(starter.title)
-        .accessibilityHint("Insère une demande que tu peux modifier avant de l’envoyer")
+        .localizedAccessibilityHint("Insère une demande que tu peux modifier avant de l’envoyer")
     }
 
     // MARK: Conversation
@@ -182,18 +183,18 @@ struct BuilderView: View {
                 }
                 .menuStyle(.borderlessButton).fixedSize()
                 .feedbackTarget("builder.history")
-                .accessibilityLabel("Choisir une conversation")
+                .localizedAccessibilityLabel("Choisir une conversation")
             } else {
                 Label("Conversation", systemImage: "bubble.left.and.bubble.right")
             }
             Spacer(minLength: 2)
             let tokens = builder.conversation.outputTokens
             if tokens > 0 {
-                Text("\(tokens.formatted(.number.notation(.compactName))) jetons")
+                Text(AppLocalization.plural("builder.tokenCount", count: tokens))
                     .font(.system(size: 11)).monospacedDigit().lineLimit(1)
                     .foregroundStyle(Palette.muted)
-                    .help("\(tokens) jetons de sortie dans cette conversation")
-                    .accessibilityLabel("\(tokens) jetons de sortie")
+                    .help(AppLocalization.plural("builder.outputTokensConversation", count: tokens))
+                    .accessibilityLabel(AppLocalization.plural("builder.outputTokens", count: tokens))
             }
             if !isNew || !builder.input.isEmpty {
                 Button {
@@ -206,8 +207,8 @@ struct BuilderView: View {
                 }
                 .buttonStyle(StudioPlainButton())
                 .feedbackTarget("builder.new")
-                .help("Nouvelle conversation  ⌘N")
-                .accessibilityLabel("Nouvelle conversation")
+                .localizedHelp("Nouvelle conversation  ⌘N")
+                .localizedAccessibilityLabel("Nouvelle conversation")
             }
         }
         .font(.system(size: 13, weight: .semibold))
@@ -221,9 +222,9 @@ struct BuilderView: View {
             Text("Que veux-tu modifier ?")
                 .font(.system(size: 18, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
-            Text(builder.modelChoice.harness == .fake
+            Text(AppLocalization.text(builder.modelChoice.harness == .fake
                  ? "En simulation, le Builder ajoute ta demande en commentaire. Choisis un modèle pour modifier les étapes."
-                 : "Le Builder prépare une proposition. Tu pourras l’examiner avant de l’appliquer.")
+                 : "Le Builder prépare une proposition. Tu pourras l’examiner avant de l’appliquer."))
                 .font(.system(size: 13)).lineSpacing(2)
                 .foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -236,7 +237,7 @@ struct BuilderView: View {
 
     private var recovery: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(builder.error ?? "La dernière demande est restée sans réponse.", systemImage: "exclamationmark.circle")
+            Label(builder.error ?? AppLocalization.text("La dernière demande est restée sans réponse."), systemImage: "exclamationmark.circle")
                 .font(.system(size: 13)).foregroundStyle(Palette.amber)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -272,7 +273,7 @@ struct BuilderView: View {
                     .textSelection(.enabled)
                 if let harnesses = message.harnesses, !harnesses.isEmpty {
                     HStack(spacing: 5) {
-                        Text(harnesses.count == 1 ? "Harnais imposé" : "Harnais imposés").foregroundStyle(Palette.muted)
+                        Text(AppLocalization.plural("builder.imposedHarnesses", count: harnesses.count)).foregroundStyle(Palette.muted)
                         ForEach(harnesses) { harness in
                             HStack(spacing: 4) {
                                 HarnessLogo(harness: harness, size: 13)
@@ -373,19 +374,22 @@ struct BuilderView: View {
         .background(shape.fill(Palette.card))
         .overlay { shape.strokeBorder(selected ? Palette.accent : Palette.line).allowsHitTesting(false) }
         .accessibilityLabel(choice)
-        .accessibilityHint(immediate ? "Envoie cette réponse" : "Sélectionne cette réponse")
+        .accessibilityHint(AppLocalization.text(immediate ? "Envoie cette réponse" : "Sélectionne cette réponse"))
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .help(immediate ? "Envoyer cette réponse" : "Sélectionner cette réponse")
+        .help(AppLocalization.text(immediate ? "Envoyer cette réponse" : "Sélectionner cette réponse"))
         .feedbackTarget("builder.answer.\(index).\(choiceIndex)")
     }
 
     private func answerProgress(_ proxy: ScrollViewProxy) -> some View {
         HStack {
-            Text("Réponses · \(builder.selectedAnswers.count) / \(builder.questions.count)")
+            Text(AppLocalization.text("Réponses · {answered} / {total}", params: [
+                "answered": AppLocalization.number(builder.selectedAnswers.count),
+                "total": AppLocalization.number(builder.questions.count),
+            ]))
                 .monospacedDigit()
             Spacer()
             if let missing = builder.questions.indices.first(where: { builder.selectedAnswers[$0] == nil }) {
-                Button("Voir la question \(missing + 1)") {
+                Button(AppLocalization.text("Voir la question {number}", params: ["number": AppLocalization.number(missing + 1)])) {
                     proxy.scrollTo("question.\(missing)", anchor: .top)
                 }
                 .buttonStyle(.plain)
@@ -439,8 +443,8 @@ struct BuilderView: View {
                     Button { studio.sendToBuilder() } label: {
                         HStack(spacing: 6) {
                             if compact { Image(systemName: "arrow.up") }
-                            if !compact || !builder.selectedAnswers.isEmpty { Text(welcome && builder.modelChoice.harness == .fake ? "Essayer le Builder" :
-                                 builder.selectedAnswers.isEmpty ? "Envoyer" : "Envoyer mes choix") }
+                            if !compact || !builder.selectedAnswers.isEmpty { Text(AppLocalization.text(welcome && builder.modelChoice.harness == .fake ? "Essayer le Builder" :
+                                 builder.selectedAnswers.isEmpty ? "Envoyer" : "Envoyer mes choix")) }
                             if !compact {
                                 Text("⌘↩").font(.system(size: 11, weight: .medium)).accessibilityHidden(true)
                             }
@@ -450,7 +454,7 @@ struct BuilderView: View {
                     .buttonStyle(StudioButton(prominent: true))
                     .feedbackTarget("builder.send")
                     .keyboardShortcut(.return, modifiers: [.command])
-                    .help("Envoyer  ⌘↩").accessibilityLabel(builder.selectedAnswers.isEmpty ? "Envoyer" : "Envoyer mes choix")
+                    .localizedHelp("Envoyer  ⌘↩").accessibilityLabel(AppLocalization.text(builder.selectedAnswers.isEmpty ? "Envoyer" : "Envoyer mes choix"))
                     .disabled(!builder.canSend)
                 }
             }
@@ -472,6 +476,13 @@ struct BuilderView: View {
         let path = builder.conversation.directory
         let name = path.map { URL(fileURLWithPath: $0).lastPathComponent }
         let missing = path.map { !WorkflowBuilder.isFolder($0) } ?? false
+        let help = path.map { path in
+            missing ? AppLocalization.text("builder.folderMissingHelp", params: ["path": path])
+                : AppLocalization.text("builder.folderProjectHelp", params: ["path": path])
+        } ?? AppLocalization.text("Choisir le dossier du projet. Tu peux aussi y glisser un dossier.")
+        let accessibility = path.map { path in
+            AppLocalization.text(missing ? "builder.folderMissingAccessibility" : "builder.folderProjectAccessibility", params: ["path": path])
+        } ?? AppLocalization.text("Choisir le dossier du projet")
         return Menu {
             Button("Choisir un dossier…") { chooseFolder() }
             let recent = studio.recentProjects.filter { $0 != path && WorkflowBuilder.isFolder($0) }.prefix(6)
@@ -504,17 +515,15 @@ struct BuilderView: View {
         }
         .menuStyle(.borderlessButton).fixedSize()
         .disabled(builder.busy)
-        .help(path.map { missing ? "Dossier introuvable : \($0)\nChoisis-le à nouveau ou retire-le."
-                : "Dossier du projet : \($0)\nLe Builder en voit la structure, sans lire le code. Les agents y travailleront." }
-              ?? "Choisir le dossier du projet. Tu peux aussi y glisser un dossier.")
-        .accessibilityLabel(path.map { missing ? "Dossier introuvable : \($0)" : "Dossier du projet : \($0)" } ?? "Choisir le dossier du projet")
+        .help(help)
+        .accessibilityLabel(accessibility)
         .feedbackTarget("builder.folder")
     }
 
     private func chooseFolder() {
         let panel = NSOpenPanel()
-        panel.title = "Dossier de travail du Builder"
-        panel.prompt = "Choisir"
+        panel.title = AppLocalization.text("Dossier de travail du Builder")
+        panel.prompt = AppLocalization.text("Choisir")
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
@@ -524,11 +533,11 @@ struct BuilderView: View {
     }
 
     private var placeholder: String {
-        if isNew { return "Décris les étapes à automatiser et le résultat attendu…" }
+        if isNew { return AppLocalization.text("Décris les étapes à automatiser et le résultat attendu…") }
         if !builder.questions.isEmpty {
-            return builder.selectedAnswers.isEmpty ? "Ou donne une réponse libre…" : "Ajoute une précision si besoin…"
+            return AppLocalization.text(builder.selectedAnswers.isEmpty ? "Ou donne une réponse libre…" : "Ajoute une précision si besoin…")
         }
-        return builder.conversation.draft == nil ? "Écris au Builder…" : "Décris les changements souhaités…"
+        return AppLocalization.text(builder.conversation.draft == nil ? "Écris au Builder…" : "Décris les changements souhaités…")
     }
 
     private var modelButton: some View {
@@ -563,8 +572,8 @@ struct BuilderView: View {
         .buttonStyle(StudioPlainButton())
         .background(Palette.card, in: RoundedRectangle(cornerRadius: 8))
         .feedbackTarget("builder.model")
-        .help("Modèle du Builder · \(builder.modelChoice.title)")
-        .accessibilityLabel("Modèle du Builder · \(builder.modelChoice.title)")
+        .help(AppLocalization.text("builder.modelTitle", params: ["model": builder.modelChoice.title]))
+        .accessibilityLabel(AppLocalization.text("builder.modelTitle", params: ["model": builder.modelChoice.title]))
         .popover(isPresented: $chooseModel, arrowEdge: .top) { BuilderModelChooser(studio: studio) }
         .disabled(builder.busy)
     }
@@ -573,7 +582,7 @@ struct BuilderView: View {
         let brief = builder.conversation
         let custom = !brief.clarify || !brief.constraints.isEmpty || brief.size != .unrestricted
         let readOnly = brief.constraints.contains(.readOnly)
-        let label = readOnly ? "Lecture seule demandée" : "Cadrage"
+        let label = AppLocalization.text(readOnly ? "Lecture seule demandée" : "Cadrage")
         return Button { showBrief = true } label: {
             HStack(spacing: 6) {
                 Image(systemName: readOnly ? "lock.shield" : "slider.horizontal.3")
@@ -583,8 +592,8 @@ struct BuilderView: View {
             .padding(.horizontal, 9).frame(height: 32)
         }
         .buttonStyle(StudioPlainButton(selected: custom))
-        .accessibilityLabel(readOnly ? "Cadrage · Lecture seule demandée" : "Cadrage de la demande")
-        .help(readOnly ? "Le Builder reçoit la consigne. Vérifie les permissions avant le lancement." : "Cadrage de la demande")
+        .accessibilityLabel(AppLocalization.text(readOnly ? "Cadrage · Lecture seule demandée" : "Cadrage de la demande"))
+        .help(AppLocalization.text(readOnly ? "Le Builder reçoit la consigne. Vérifie les permissions avant le lancement." : "Cadrage de la demande"))
         .feedbackTarget("builder.brief")
         .popover(isPresented: $showBrief, arrowEdge: .top) { BuilderBrief(builder: builder) }
         .disabled(builder.busy)
@@ -606,7 +615,7 @@ struct BuilderModeSummary: View {
                     .feedbackTarget("builder.chooseModel")
             } else {
                 HarnessLogo(harness: model.harness, size: 13)
-                Text("\(model.harness.title) écrit le script et prend les agents sans harnais précisé.")
+                Text(AppLocalization.text("builder.modelWritesScript", params: ["harness": model.harness.title]))
             }
         }
         .font(.system(size: 12)).foregroundStyle(Palette.muted)
@@ -666,10 +675,13 @@ private struct BuilderPreview: View {
         return VStack(spacing: 0) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(simulated ? "Exemple simulé" : builder.conversation.hasProposal ? "Proposition" : "Script actuel")
+                    Text(AppLocalization.text(simulated ? "Exemple simulé" : builder.conversation.hasProposal ? "Proposition" : "Script actuel"))
                         .font(.system(size: 13, weight: .medium)).lineLimit(1)
                     if let node {
-                        Text("\(node.title) · ligne \(node.line)")
+                        Text(AppLocalization.text("builder.nodeLine", params: [
+                            "node": node.displayTitle,
+                            "line": AppLocalization.number(node.line),
+                        ]))
                             .font(.system(size: 11)).foregroundStyle(Palette.muted).lineLimit(1)
                     } else if simulated && builder.conversation.origin == nil {
                         Text("Démonstration locale").font(.system(size: 11)).foregroundStyle(Palette.muted)
@@ -682,7 +694,7 @@ private struct BuilderPreview: View {
                     let used = ScriptProfile(source: draft)
                     if !used.harnesses.isEmpty { HarnessStack(harnesses: used.harnesses, size: 24) }
                     if !compact, used.agents > 0 {
-                        Text("\(used.agents) agent\(used.agents > 1 ? "s" : "")").font(.system(size: 12)).foregroundStyle(Palette.muted)
+                        Text(AppLocalization.plural("builder.agentCount", count: used.agents)).font(.system(size: 12)).foregroundStyle(Palette.muted)
                     }
                 }
                 Picker("Vue de la proposition", selection: $preview) {
@@ -741,7 +753,7 @@ private struct BuilderPreview: View {
                         .feedbackTarget("builder.example.model")
                         .disabled(builder.busy)
                     } else {
-                        Label("Envoie une nouvelle demande à \(builder.modelChoice.harness.title) pour adapter cet exemple.",
+                        Label(AppLocalization.text("builder.adaptExample", params: ["harness": builder.modelChoice.harness.title]),
                               systemImage: "flask")
                     }
                 }
@@ -769,13 +781,13 @@ private struct BuilderPreview: View {
             }
             .buttonStyle(StudioButton())
             .feedbackTarget("builder.saveAs")
-            .help("Enregistrer la proposition dans un nouveau fichier")
-            .accessibilityLabel("Enregistrer sous")
+            .localizedHelp("Enregistrer la proposition dans un nouveau fichier")
+            .localizedAccessibilityLabel("Enregistrer sous")
             if editing {
                 Button("Appliquer au script") { studio.applyBuilderDraft(createNew: false) }
                     .buttonStyle(StudioButton(prominent: true))
                     .feedbackTarget("builder.apply")
-                    .help("Appliquer au script d’origine avant de l’enregistrer")
+                    .localizedHelp("Appliquer au script d’origine avant de l’enregistrer")
             } else {
                 Button("Créer le workflow") { studio.createBuilderWorkflow() }
                     .buttonStyle(StudioButton(prominent: true))
@@ -790,31 +802,47 @@ private struct BuilderPreview: View {
 private struct BuilderStarter: Identifiable {
     let id: String
     let symbol: String
-    let title: String
-    var detail = ""
+    let titleKey: String
+    let detailKey: String
     var constraints: [BuilderConstraint] = []
-    let prompt: String
+    let promptKey: String
 
-    static let creation = [
-        Self(id: "review", symbol: "doc.text.magnifyingglass", title: "Auditer un projet",
-             detail: "Repérer les fragilités et proposer des correctifs.", constraints: [.readOnly],
-             prompt: "Analyse mon projet en lecture seule. Examine le code et les tests en parallèle, puis classe les problèmes par impact avec des pistes de correction."),
-        Self(id: "release", symbol: "shippingbox", title: "Préparer une livraison",
-             detail: "Vérifier les changements, puis rédiger la note.",
-             prompt: "Prépare une livraison. Examine les changements, propose un plan de vérification et rédige une note de version destinée aux utilisateurs."),
-        Self(id: "notes", symbol: "list.bullet.rectangle", title: "Synthétiser des notes",
-             detail: "Extraire les décisions et les prochaines actions.",
-             prompt: "À partir des notes fournies au lancement, résume les décisions, identifie les questions ouvertes et classe les prochaines actions par priorité.")
-    ]
+    var title: String { AppLocalization.text(titleKey) }
+    var detail: String { detailKey.isEmpty ? "" : AppLocalization.text(detailKey) }
+    var prompt: String { AppLocalization.text(promptKey) }
 
-    static let revision = [
-        Self(id: "verify", symbol: "checkmark.circle", title: "Ajouter une vérification",
-             prompt: "Ajoute une étape qui vérifie le résultat final et précise si une correction est nécessaire."),
-        Self(id: "inputs", symbol: "slider.horizontal.3", title: "Paramétrer les entrées",
-             prompt: "Repère les données qui varient et rends-les configurables au lancement avec des valeurs par défaut."),
-        Self(id: "parallel", symbol: "arrow.triangle.branch", title: "Paralléliser les tâches",
-             prompt: "Repère les étapes indépendantes et exécute-les en parallèle en préservant les dépendances.")
-    ]
+    func matches(_ text: String) -> Bool {
+        AppLocalization.Language.allCases.contains { prompt(for: $0) == text }
+    }
+
+    private func prompt(for language: AppLocalization.Language) -> String {
+        AppLocalization.text(promptKey, language: language)
+    }
+
+    static var creation: [BuilderStarter] {
+        [
+            Self(id: "review", symbol: "doc.text.magnifyingglass", titleKey: "Auditer un projet",
+                 detailKey: "Repérer les fragilités et proposer des correctifs.", constraints: [.readOnly],
+                 promptKey: "Analyse mon projet en lecture seule. Examine le code et les tests en parallèle, puis classe les problèmes par impact avec des pistes de correction."),
+            Self(id: "release", symbol: "shippingbox", titleKey: "Préparer une livraison",
+                 detailKey: "Vérifier les changements, puis rédiger la note.",
+                 promptKey: "Prépare une livraison. Examine les changements, propose un plan de vérification et rédige une note de version destinée aux utilisateurs."),
+            Self(id: "notes", symbol: "list.bullet.rectangle", titleKey: "Synthétiser des notes",
+                 detailKey: "Extraire les décisions et les prochaines actions.",
+                 promptKey: "À partir des notes fournies au lancement, résume les décisions, identifie les questions ouvertes et classe les prochaines actions par priorité."),
+        ]
+    }
+
+    static var revision: [BuilderStarter] {
+        [
+            Self(id: "verify", symbol: "checkmark.circle", titleKey: "Ajouter une vérification", detailKey: "",
+                 promptKey: "Ajoute une étape qui vérifie le résultat final et précise si une correction est nécessaire."),
+            Self(id: "inputs", symbol: "slider.horizontal.3", titleKey: "Paramétrer les entrées", detailKey: "",
+                 promptKey: "Repère les données qui varient et rends-les configurables au lancement avec des valeurs par défaut."),
+            Self(id: "parallel", symbol: "arrow.triangle.branch", titleKey: "Paralléliser les tâches", detailKey: "",
+                 promptKey: "Repère les étapes indépendantes et exécute-les en parallèle en préservant les dépendances."),
+        ]
+    }
 }
 
 /// Show which harnesses the request names, and add one in a click. The text
@@ -836,10 +864,11 @@ private struct HarnessRequest: View {
                         .background(active ? harness.tint.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 8))
                 }
                 .buttonStyle(StudioPlainButton())
-                .help(active ? "\(harness.title) est imposé au workflow. Clique pour le retirer."
-                      : chosen.isEmpty ? "Imposer \(harness.title) : le Builder n’utilisera que les harnais choisis ici"
-                      : "Autoriser aussi \(harness.title)")
-                .accessibilityLabel(active ? "\(harness.title), imposé" : "Imposer \(harness.title)")
+                .help(active ? AppLocalization.text("builder.harnessImposedActive", params: ["harness": harness.title])
+                      : chosen.isEmpty ? AppLocalization.text("builder.harnessImposeOnly", params: ["harness": harness.title])
+                      : AppLocalization.text("builder.harnessAlsoAllow", params: ["harness": harness.title]))
+                .accessibilityLabel(AppLocalization.text(active ? "builder.harnessImposedAccessibility" : "builder.harnessImposeAccessibility",
+                                                           params: ["harness": harness.title]))
                 .accessibilityAddTraits(active ? .isSelected : [])
                 .feedbackTarget("builder.request.\(harness.rawValue)")
             }
@@ -862,7 +891,7 @@ private struct BuilderWork: View {
             }
             HStack(spacing: 9) {
                 WorkSpinner()
-                Text(builder.progress ?? "Prépare sa réponse").font(.system(size: 13)).foregroundStyle(Palette.sky)
+                Text(builder.progress ?? AppLocalization.text("Prépare sa réponse")).font(.system(size: 13)).foregroundStyle(Palette.sky)
                     .lineLimit(1).truncationMode(.middle)
             }
         }
@@ -894,7 +923,7 @@ struct BuilderBrief: View {
             ))
             Divider().overlay(Palette.line)
             ForEach(BuilderConstraint.allCases) { constraint in
-                Toggle(constraint == .readOnly ? "Demander la lecture seule aux agents" : constraint.title, isOn: Binding(
+                Toggle(constraint == .readOnly ? AppLocalization.text("Demander la lecture seule aux agents") : constraint.title, isOn: Binding(
                     get: { builder.conversation.constraints.contains(constraint) },
                     set: { _ in builder.updateBrief(constraint: constraint) }
                 ))
@@ -909,6 +938,7 @@ struct BuilderBrief: View {
         .font(.system(size: 13)).padding(16).frame(width: 340)
         .foregroundStyle(Palette.ink)
         .background(Palette.panel)
+        .environment(\.locale, AppLocalization.locale)
     }
 }
 
@@ -935,6 +965,7 @@ struct BuilderModelChooser: View {
         .padding(14).frame(width: 380)
         .foregroundStyle(Palette.ink)
         .background(Palette.panel)
+        .environment(\.locale, AppLocalization.locale)
     }
 
     private var sessions: some View {
@@ -958,7 +989,7 @@ struct BuilderModelChooser: View {
                         Text(candidate.title).fontWeight(.medium).foregroundStyle(Palette.ink)
                         Spacer(minLength: 6)
                         let configured = !studio.profiles[candidate].providers.isEmpty
-                        Text(configured ? "Session ou profil" : "Session locale")
+                        Text(AppLocalization.text(configured ? "Session ou profil" : "Session locale"))
                             .font(.system(size: 11))
                         Image(systemName: "chevron.right").font(.system(size: 10, weight: .medium))
                     }
@@ -1003,7 +1034,7 @@ struct BuilderModelChooser: View {
                     .padding(.horizontal, 7).frame(height: 32)
             }
             .buttonStyle(StudioPlainButton())
-            .help("Tester la session de \(selected.title) ou configurer un profil")
+            .help(AppLocalization.text("builder.testSessionHelp", params: ["harness": selected.title]))
             .feedbackTarget("builder.model.connections")
         }
         ConnectionPicker(profiles: studio.profiles, harness: selected, providerID: $providerID)
@@ -1012,7 +1043,7 @@ struct BuilderModelChooser: View {
             Button { select(BuilderModel(harness: selected)) } label: {
                 HStack(spacing: 9) {
                     Image(systemName: automatic ? "checkmark.circle.fill" : "circle").font(.system(size: 14))
-                    Text("Modèle réglé dans \(selected.title)").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.ink)
+                    Text(AppLocalization.text("Modèle réglé dans {harness}", params: ["harness": selected.title])).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.ink)
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 10).frame(height: 34)

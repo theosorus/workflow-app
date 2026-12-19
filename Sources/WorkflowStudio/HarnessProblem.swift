@@ -18,10 +18,15 @@ extension Harness {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("dynamic-workflow", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let file = directory.appendingPathComponent("connexion-\(rawValue).command")
-        let script = "#!/bin/zsh -l\nclear\necho 'Connexion à \(title)'\n\(loginCommand)\necho\necho 'Tu peux fermer cette fenêtre et relancer dans Dynamic Workflow.'\n"
+        let heading = AppLocalization.text("harness.connecting", params: ["harness": title])
+        let closing = AppLocalization.text("harness.loginWindowClosing")
+        let script = "#!/bin/zsh -l\nclear\necho '\(heading)'\n\(loginCommand)\necho\necho '\(closing)'\n"
         try Data(script.utf8).write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
-        guard NSWorkspace.shared.open(file) else { throw StudioError("Ouvre un terminal et lance « \(loginCommand) ».") }
+        guard NSWorkspace.shared.open(file) else {
+            throw StudioError("Ouvre un terminal et lance « {command} ».", key: "harness.openTerminal",
+                              params: ["command": loginCommand])
+        }
     }
 }
 

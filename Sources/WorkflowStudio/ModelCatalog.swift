@@ -27,6 +27,16 @@ final class ModelCatalog {
         let providerID: UUID?
         let revision: String
         let runtime: RuntimeSettings
+        let language: AppLocalization.Language
+
+        init(harness: Harness, providerID: UUID?, revision: String, runtime: RuntimeSettings,
+             language: AppLocalization.Language = AppLocalization.language) {
+            self.harness = harness
+            self.providerID = providerID
+            self.revision = revision
+            self.runtime = runtime
+            self.language = language
+        }
     }
 
     enum State: Equatable {
@@ -82,7 +92,8 @@ final class ModelCatalog {
                                               environment: environment)
         try Task.checkCancellation()
         guard response.version == 1, response.executor == key.harness.rawValue else {
-            throw StudioError(AppLocalization.text("Le catalogue de modèles demande une version compatible de dw."))
+            throw StudioError("Le catalogue de modèles demande une version compatible de dw.",
+                              key: "model.compatibleVersionRequired")
         }
         var seen: Set<String> = []
         return response.models.filter { !$0.id.isEmpty && seen.insert($0.id).inserted }

@@ -68,6 +68,9 @@ struct RuntimeError: Codable, Equatable {
         let params: [String: JSONValue]?
         let origin: String?
         let locale: String?
+        var kind: String? = nil
+        var retryable: Bool? = nil
+        var resetsAt: Double? = nil
 
         func localized(parentCode: String?) -> String {
             AppLocalization.runtimeMessage(code: code ?? parentCode, key: messageKey, params: params,
@@ -84,9 +87,14 @@ struct RuntimeError: Codable, Equatable {
     let params: [String: JSONValue]?
     let origin: String?
     let locale: String?
+    var name: String? = nil
+    var kind: String? = nil
+    var retryable: Bool? = nil
+    var resetsAt: Double? = nil
 
     init(code: String? = nil, message: String, issues: [Issue]? = nil, localizedMessage: String? = nil,
-         messageKey: String? = nil, params: [String: JSONValue]? = nil, origin: String? = nil, locale: String? = nil) {
+         messageKey: String? = nil, params: [String: JSONValue]? = nil, origin: String? = nil, locale: String? = nil,
+         name: String? = nil, kind: String? = nil, retryable: Bool? = nil, resetsAt: Double? = nil) {
         self.code = code
         self.message = message
         self.issues = issues
@@ -95,6 +103,10 @@ struct RuntimeError: Codable, Equatable {
         self.params = params
         self.origin = origin
         self.locale = locale
+        self.name = name
+        self.kind = kind
+        self.retryable = retryable
+        self.resetsAt = resetsAt
     }
 
     var description: String {
@@ -142,6 +154,7 @@ struct WorkflowMeta: Decodable {
 
 struct WorkflowGraph: Decodable {
     let version: Int
+    var locale: String? = nil
     let meta: WorkflowMeta
     let nodes: [GraphNode]
     let inputs: [WorkflowInput]?
@@ -168,22 +181,33 @@ struct GraphNode: Decodable, Identifiable {
     let children: [GraphNode]
     let detail: String?
     let agent: AgentSource?
+    var originalTitle: String? = nil
+    var originalDetail: String? = nil
     let titleKey: String?
     let detailKey: String?
+    var titleParams: [String: JSONValue]? = nil
+    var detailParams: [String: JSONValue]? = nil
     let params: [String: JSONValue]?
+    var locale: String? = nil
 
     var displayTitle: String {
         guard let titleKey else { return title }
+        let values = AppLocalization.parameters(titleParams ?? params)
         guard AppLocalization.has(titleKey, language: AppLocalization.language)
-                || AppLocalization.has(titleKey, language: .fr) else { return AppLocalization.original(title) }
-        return AppLocalization.text(titleKey, params: AppLocalization.parameters(params))
+                || AppLocalization.has(titleKey, language: .fr) else {
+            return AppLocalization.original(originalTitle ?? title)
+        }
+        return AppLocalization.text(titleKey, params: values)
     }
 
     var displayDetail: String? {
         guard let detailKey else { return detail }
+        let values = AppLocalization.parameters(detailParams ?? params)
         guard AppLocalization.has(detailKey, language: AppLocalization.language)
-                || AppLocalization.has(detailKey, language: .fr) else { return detail.map(AppLocalization.original) }
-        return AppLocalization.text(detailKey, params: AppLocalization.parameters(params))
+                || AppLocalization.has(detailKey, language: .fr) else {
+            return (originalDetail ?? detail).map(AppLocalization.original)
+        }
+        return AppLocalization.text(detailKey, params: values)
     }
 }
 
@@ -274,6 +298,7 @@ struct AgentCall: Decodable {
 struct RuntimePermissionGap: Codable {
     let kind: String
     let message: String
+    var tools: [String]? = nil
     let code: String?
     let localizedMessage: String?
     let messageKey: String?
@@ -367,6 +392,8 @@ struct RunEvent: Decodable {
     let params: [String: JSONValue]?
     let origin: String?
     let locale: String?
+    let retryable: Bool?
+    let resetsAt: Double?
     let activity: Activity?
     let error: RuntimeError?
     let result: JSONValue?
@@ -402,6 +429,7 @@ struct HistoryRun: Decodable, Identifiable {
     let generation: Int?
     let unfinishedWriters: Int?
     let incompleteTail: Bool?
+    var diagnostic: RuntimeError? = nil
     var failure: RuntimeError? = nil
     var executors: [String]? = nil
     var durationMs: Double? = nil
@@ -415,7 +443,7 @@ struct HistoryRun: Decodable, Identifiable {
     var id: String { runId }
     var date: Date { Date(timeIntervalSince1970: updatedAt / 1_000) }
     var displayError: String? {
-        failure?.localizedDescription ?? error.map(AppLocalization.original)
+        (failure ?? diagnostic)?.localizedDescription ?? error.map(AppLocalization.original)
     }
 }
 

@@ -23,12 +23,14 @@ struct RunReceipt: Codable {
     let input: Int
     let output: Int
     let errorDescriptor: RuntimeError?
+    let errorSuffixKey: String?
     let warningDescriptors: [RuntimeError]?
     let warningSuffixKeys: [String?]?
     let permissionDescriptors: [Permission]?
 
     var displayError: String? {
-        errorDescriptor?.explained(by: nil) ?? error.map { AppLocalization.original($0) }
+        let message = errorDescriptor?.explained(by: nil) ?? error.map { AppLocalization.original($0) }
+        return message.map { $0 + (errorSuffixKey.map { AppLocalization.text($0) } ?? "") }
     }
 
     var displayWarnings: [String] {
@@ -77,11 +79,14 @@ struct RunReceipt: Codable {
             if params["harness"] == nil, run.harness.isReal { params["harness"] = .text(run.harness.title) }
             errorDescriptor = RuntimeError(code: failure.code, message: failure.message, issues: failure.issues,
                                            localizedMessage: failure.localizedMessage, messageKey: failure.messageKey,
-                                           params: params, origin: failure.origin, locale: failure.locale)
+                                           params: params, origin: failure.origin, locale: failure.locale,
+                                           name: failure.name, kind: failure.kind,
+                                           retryable: failure.retryable, resetsAt: failure.resetsAt)
         } else {
             errorDescriptor = nil
         }
         warningDescriptors = run.warningDescriptors
+        errorSuffixKey = run.errorSuffixKey
         warningSuffixKeys = run.warningSuffixKeys
         permissionDescriptors = run.agents.flatMap { agent in
             agent.gaps.indices.compactMap { index in

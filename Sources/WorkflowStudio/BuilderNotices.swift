@@ -7,14 +7,17 @@ struct BuilderNotices: View {
 
     var body: some View {
         if let consulted = message.consulted, !consulted.isEmpty {
-            let reads = consulted.filter { $0.hasPrefix("Lit ") }.count
+            let lookups = message.consultedLookups
+            let reads = lookups?.filter { $0.kind == .read }.count
+                ?? consulted.filter { $0.hasPrefix("Lit ") || $0.hasPrefix("Read ") }.count
             let searches = consulted.count - reads
-            let title = ["Structure explorée",
-                         reads == 0 ? nil : reads == 1 ? "1 fichier lu" : "\(reads) fichiers lus",
-                         searches == 0 ? nil : searches == 1 ? "1 recherche" : "\(searches) recherches"]
+            let readTitle = reads == 0 ? nil : AppLocalization.plural("builder.filesRead", count: reads)
+            let searchTitle = searches == 0 ? nil : AppLocalization.plural("builder.searches", count: searches)
+            let title = [AppLocalization.text("Structure explorée"), readTitle, searchTitle]
                 .compactMap { $0 }.joined(separator: " · ")
+            let entries = lookups?.map(\.display) ?? consulted
             Details(title: title, symbol: "folder", tint: Palette.muted,
-                    entries: consulted, target: "builder.consulted.\(message.id)")
+                    entries: entries, target: "builder.consulted.\(message.id)")
         }
         if let warnings = message.permissionWarnings, !warnings.isEmpty {
             let entries = message.permissionWarningDescriptors?.map(\.localizedDescription)
@@ -58,7 +61,7 @@ struct BuilderNotices: View {
                 .buttonStyle(StudioPlainButton())
                 .feedbackTarget(target)
                 .accessibilityLabel(title)
-                .accessibilityValue(expanded ? "Déplié" : "Replié")
+                .accessibilityValue(AppLocalization.text(expanded ? "Déplié" : "Replié"))
                 if expanded {
                     VStack(alignment: .leading, spacing: 9) {
                         ForEach(Array(entries.enumerated()), id: \.offset) { entry in

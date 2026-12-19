@@ -54,14 +54,14 @@ struct WorkspaceView: View {
                 Button { studio.showTab(tab) } label: {
                     HStack(spacing: 7) {
                         if tab == .run && studio.visibleRun?.status == "running" {
-                            WorkSpinner().accessibilityLabel("Exécution en cours")
+                            WorkSpinner().localizedAccessibilityLabel("Exécution en cours")
                         } else {
                             Image(systemName: tab.icon).font(.system(size: 12))
                         }
                         Text(tab.title)
                         if studio.graphError != nil && tab == (studio.graphNeedsRuntimeSetup ? .graph : .code) {
                             Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Palette.rose)
-                                .accessibilityLabel(studio.graphNeedsRuntimeSetup ? "Moteur indisponible" : "Erreur de script")
+                                .accessibilityLabel(AppLocalization.text(studio.graphNeedsRuntimeSetup ? "Moteur indisponible" : "Erreur de script"))
                         }
                     }
                     .font(.system(size: 13, weight: .medium))
@@ -73,7 +73,7 @@ struct WorkspaceView: View {
                 .feedbackTarget("workflow.tab.\(tab.rawValue)")
             }
             if studio.analyzing {
-                ProgressView().controlSize(.small).padding(.leading, 4).accessibilityLabel("Analyse du script")
+                ProgressView().controlSize(.small).padding(.leading, 4).localizedAccessibilityLabel("Analyse du script")
             }
             Spacer(minLength: 0)
             Button {
@@ -84,7 +84,7 @@ struct WorkspaceView: View {
             }
             .buttonStyle(StudioPlainButton())
             .feedbackTarget("workflow.iterate")
-            .help("Ouvrir une conversation sur ce script")
+            .localizedHelp("Ouvrir une conversation sur ce script")
             .disabled(studio.builder.busy || (studio.analyzing && !studio.agentDrafts.isEmpty))
             if studio.tab == .graph && studio.nodeID != nil && currentGraph != nil {
                 StudioIconButton(icon: "sidebar.right", label: studio.inspectorOpen ? "Masquer l’inspecteur" : "Afficher l’inspecteur",
@@ -149,8 +149,9 @@ struct WorkspaceView: View {
                     if let line = studio.graphErrorLine { studio.revealAgentSource(line: line) }
                     else { studio.showTab(.code) }
                 } label: {
-                    Label(studio.graphErrorLine.map { "Corriger à la ligne \($0)" } ?? "Ouvrir le script",
-                          systemImage: "chevron.left.forwardslash.chevron.right")
+                    Label(studio.graphErrorLine.map {
+                        AppLocalization.text("run.fixAtLine", params: ["line": AppLocalization.number($0)])
+                    } ?? AppLocalization.text("Ouvrir le script"), systemImage: "chevron.left.forwardslash.chevron.right")
                 }
                 .buttonStyle(StudioButton(prominent: true))
                 .feedbackTarget("workflow.repair")
@@ -167,7 +168,7 @@ struct WorkspaceView: View {
             if let error = failure {
                 HStack(spacing: 9) {
                     Image(systemName: "exclamationmark.triangle")
-                        .accessibilityLabel(studio.graphNeedsRuntimeSetup ? "Moteur indisponible" : "Erreur du script")
+                        .accessibilityLabel(AppLocalization.text(studio.graphNeedsRuntimeSetup ? "Moteur indisponible" : "Erreur du script"))
                     ViewThatFits(in: .horizontal) {
                         if !error.contains("\n") { Text(error).fixedSize() }
                         ScrollView {
@@ -180,7 +181,7 @@ struct WorkspaceView: View {
                     if studio.graphNeedsRuntimeSetup {
                         RuntimeSetupButton(studio: studio, target: "script.runtime")
                     } else if let line {
-                        Button("Ligne \(line)") { studio.revealAgentSource(line: line) }
+                        Button(AppLocalization.text("runtime.lineNumber", params: ["line": AppLocalization.number(line)])) { studio.revealAgentSource(line: line) }
                             .buttonStyle(StudioButton())
                             .feedbackTarget("script.error")
                     }
@@ -207,7 +208,7 @@ struct WorkspaceView: View {
                 if studio.agentDrafts.count > 1 {
                     Menu {
                         ForEach(studio.graph?.flattened.filter { studio.agentDrafts[$0.id] != nil } ?? []) { item in
-                            Button(item.title) { studio.revealNode(item.id) }
+                            Button(item.displayTitle) { studio.revealNode(item.id) }
                         }
                     } label: { Text("Modifications") }
                     .menuStyle(.borderlessButton).fixedSize()

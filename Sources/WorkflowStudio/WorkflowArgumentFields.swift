@@ -10,17 +10,17 @@ struct WorkflowArgumentFields<Background: View>: View {
         let form = arguments.fields != nil
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 10) {
-                Text(form ? "Paramètres du script" : "Arguments JSON").fontWeight(.semibold)
+                Text(AppLocalization.text(form ? "Paramètres du script" : "Arguments JSON")).fontWeight(.semibold)
                 Spacer(minLength: 0)
                 if form || arguments.decodedFields != nil {
                     Button { arguments.toggleMode() } label: {
-                        Label(form ? "Modifier le JSON" : "Afficher les champs", systemImage: form ? "curlybraces" : "list.bullet.rectangle")
+                        Label(AppLocalization.text(form ? "Modifier le JSON" : "Afficher les champs"), systemImage: form ? "curlybraces" : "list.bullet.rectangle")
                             .font(.system(size: 12, weight: .medium))
                     }
                     .buttonStyle(.plain).foregroundStyle(Palette.accent)
                     .feedbackTarget("workflow.setup.args.toggle")
                     .disabled(arguments.issue != nil)
-                    .help(arguments.issue?.message ?? "Conserver les valeurs et changer d’éditeur")
+                    .help(arguments.issue?.message ?? AppLocalization.text("Conserver les valeurs et changer d’éditeur"))
                 } else {
                     Text("Le script les reçoit dans args.").font(.system(size: 11)).foregroundStyle(Palette.muted)
                 }
@@ -84,9 +84,9 @@ struct WorkflowArgumentFields<Background: View>: View {
                         .frame(width: 23, height: 23).contentShape(Rectangle())
                 }
                 .buttonStyle(StudioPlainButton())
-                .accessibilityLabel("Rétablir la valeur par défaut de \(input.title)")
+                .accessibilityLabel(AppLocalization.text("arguments.restoreDefault", params: ["name": input.title]))
                 .feedbackTarget("workflow.setup.input.reset." + input.name)
-                .help("Rétablir la valeur du script · \(input.defaultValue.formatted)")
+                .help(AppLocalization.text("arguments.restoreScriptValue", params: ["value": input.defaultValue.formatted]))
             }
         }
         .padding(.leading, 10).padding(.trailing, 6).padding(.vertical, 5)

@@ -39,7 +39,7 @@ struct DocumentIssueView: View {
             case .missing:
                 Button("Restaurer ici", action: studio.restoreDocument)
                     .buttonStyle(StudioButton(prominent: true)).fixedSize()
-                    .help("Écrire la version en mémoire à l’emplacement d’origine si le fichier est toujours absent")
+                    .localizedHelp("Écrire la version en mémoire à l’emplacement d’origine si le fichier est toujours absent")
                     .feedbackTarget("document.restore")
             case .invalidEncoding, .unreadable:
                 Button("Réessayer", action: studio.refreshDocument)
@@ -53,12 +53,13 @@ struct DocumentIssueView: View {
     }
 
     private var message: String {
-        switch issue {
+        let key = switch issue {
         case .modified where studio.dirty: "Tes modifications sont en mémoire. Le fichier d’origine est intact."
         case .modified: "Recharge la dernière version pour reprendre le travail."
         case .missing: "Le script est en mémoire. Choisis où le conserver avant de le lancer."
         case .invalidEncoding: "Enregistre la version sur disque en UTF-8, puis réessaie."
         case .unreadable: "Vérifie les droits d’accès au fichier. Le script reste en mémoire."
         }
+        return AppLocalization.text(key)
     }
 }

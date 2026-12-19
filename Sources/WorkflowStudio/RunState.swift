@@ -103,7 +103,8 @@ struct LiveAgent: Identifiable {
             if !gaps.contains(detail) {
                 gaps.append(detail)
                 gapDescriptors.append(RuntimeError(code: event.code ?? "PERMISSION_GAP", message: detail,
-                                                   localizedMessage: event.localizedMessage, messageKey: event.messageKey,
+                                                   localizedMessage: event.localizedMessage,
+                                                   messageKey: event.messageKey ?? (AppLocalization.has(detail, language: .fr) ? detail : nil),
                                                    params: event.params, origin: event.origin, locale: event.locale))
             }
         default: break
@@ -148,13 +149,15 @@ struct LiveRun {
     private(set) var structuredResult = false
     var error: String?
     private(set) var failure: RuntimeError?
+    private(set) var errorSuffixKey: String?
     var errorLine: Int?
     var diagnostics = ""
     var warnings: [String] = []
     private(set) var warningDescriptors: [RuntimeError] = []
     private(set) var warningSuffixKeys: [String?] = []
     var displayError: String? {
-        failure?.explained(by: harness.isReal ? harness : nil) ?? error.map { AppLocalization.appMessage($0) }
+        let message = failure?.explained(by: harness.isReal ? harness : nil) ?? error.map { AppLocalization.appMessage($0) }
+        return message.map { $0 + (errorSuffixKey.map { AppLocalization.text($0) } ?? "") }
     }
     var displayWarnings: [String] {
         guard warningDescriptors.count == warnings.count, warningSuffixKeys.count == warnings.count else {
@@ -212,7 +215,7 @@ struct LiveRun {
                 guard let run = event.runId, !run.isEmpty, let execution = event.executionId, !execution.isEmpty,
                       expected == nil || expected == run, executionID == nil || executionID == execution,
                       id != nil || event.type == "run.start" else {
-                    throw StudioError("Un événement ne correspond pas à cette exécution.")
+                    throw StudioError("Un événement ne correspond pas à cette exécution.", key: "runtime.eventRunMismatch")
                 }
             }
             if final {
@@ -220,51 +223,55 @@ struct LiveRun {
                 if event.result?.isContainer == true { orderedResult = OrderedJSON(line)?["result"]?.formatted }
                 if let terminal {
                     if terminal.status != event.status || terminal.exitCode != event.exitCode || terminal.result != event.result {
-                        noteIssue("dw a transmis des bilans contradictoires.")
+                        noteIssue("dw a transmis des bilans contradictoires.", key: "runtime.contradictoryResults")
                     }
                     return nil
                 }
                 guard let code = event.exitCode, (0...255).contains(code),
                       let verdict = event.status, ["completed", "failed", "aborted"].contains(verdict) else {
-                    throw StudioError("Le bilan de dw est incomplet.")
+                    throw StudioError("Le bilan de dw est incomplet.", key: "runtime.incompleteResult")
                 }
                 if !earlyFailure, endStatus != verdict {
-                    noteIssue("La fin de l’exécution et le bilan de dw ne concordent pas.")
+                    noteIssue("La fin de l’exécution et le bilan de dw ne concordent pas.", key: "runtime.endResultMismatch")
                 }
                 terminal = event
                 return event
             }
             guard let sequence = packet.sequence, sequence >= 0 else {
-                throw StudioError("Un événement de dw n’est pas numéroté.")
+                throw StudioError("Un événement de dw n’est pas numéroté.", key: "runtime.unnumberedEvent")
             }
             // Repeated packets must not double usage, logs, or journal writes.
             guard sequence > lastSequence else { return nil }
             guard terminal == nil, endStatus == nil, event.type != "run.start" || id == nil else {
-                throw StudioError("Les étapes de dw sont arrivées dans le désordre.")
+                throw StudioError("Les étapes de dw sont arrivées dans le désordre.", key: "runtime.eventsOutOfOrder")
             }
-            if sequence != lastSequence + 1 { noteIssue("Des événements manquent dans le suivi.") }
+            if sequence != lastSequence + 1 { noteIssue("Des événements manquent dans le suivi.", key: "runtime.missingEvents") }
             lastSequence = sequence
             if event.type == "run.end" { endStatus = event.status }
             if (event.type.hasPrefix("agent.") || event.type == "permission.gap"), event.call == nil {
-                throw StudioError("Un appel de dw ne précise pas l’agent concerné.")
+                throw StudioError("Un appel de dw ne précise pas l’agent concerné.", key: "runtime.eventAgentMissing")
             }
             if event.type == "permission.gap", event.message?.trimmed.isEmpty != false {
-                noteIssue("Une limite de permissions n’est pas documentée par le moteur.")
+                noteIssue("Une limite de permissions n’est pas documentée par le moteur.", key: "runtime.undocumentedPermission")
             }
             consume(event)
             return event
         } catch {
             let issue = error as? StudioError
             if issue?.needsRuntimeSetup == true { recovery = .runtime }
-            noteIssue(issue?.message ?? "Une partie du suivi de dw est illisible.", descriptor: issue?.diagnostic)
+            noteIssue(issue?.message ?? "Une partie du suivi de dw est illisible.",
+                      key: issue?.messageKey ?? (issue == nil ? "runtime.unreadableStream" : nil),
+                      params: issue?.params.mapValues(JSONValue.text) ?? [:], descriptor: issue?.diagnostic)
             return nil
         }
     }
 
-    private mutating func noteIssue(_ message: String, descriptor: RuntimeError? = nil) {
+    private mutating func noteIssue(_ message: String, key: String? = nil, params: [String: JSONValue] = [:],
+                                    descriptor: RuntimeError? = nil) {
         if streamIssue == nil {
             streamIssue = message
-            streamIssueDescriptor = descriptor
+            streamIssueDescriptor = descriptor ?? RuntimeError(message: message,
+                messageKey: key ?? (AppLocalization.has(message, language: .fr) ? message : nil), params: params)
         }
     }
 
@@ -331,7 +338,7 @@ struct LiveRun {
         let previous = agents[index]
         agents[index].consume(event)
         if agents[index].status == "unfinished" {
-            noteIssue("Le moteur n’a pas précisé l’état final d’un agent.")
+            noteIssue("Le moteur n’a pas précisé l’état final d’un agent.", key: "runtime.agentFinalStateMissing")
         }
         if !finalUsage, event.usage != nil {
             let agent = agents[index]
@@ -350,12 +357,17 @@ struct LiveRun {
         if let terminal {
             consume(terminal)
             if terminal.exitCode != Int(exitCode) {
-                noteIssue("dw a quitté avec le code \(exitCode), différent du code indiqué dans le bilan.")
+                noteIssue("dw a quitté avec le code \(exitCode), différent du code indiqué dans le bilan.",
+                          key: "runtime.exitStatusMismatch", params: ["exitCode": .number(Double(exitCode)),
+                                                                       "reported": .number(Double(terminal.exitCode ?? -1))])
             }
             if status == "completed", agents.contains(where: { $0.status == "running" }) {
-                noteIssue("Des agents n’ont pas transmis leur état final.")
+                noteIssue("Des agents n’ont pas transmis leur état final.", key: "runtime.agentsFinalStateMissing")
             }
-            if status == "failed", error == nil { error = "Le moteur a signalé un échec sans en préciser la cause." }
+            if status == "failed", error == nil {
+                error = "Le moteur a signalé un échec sans en préciser la cause."
+                failure = RuntimeError(message: error ?? "", messageKey: "runtime.failureCauseMissing")
+            }
             if terminal.error?.code == "INVALID_ARGS", errorLine == nil { recovery = resuming == nil ? .settings : .history }
             if terminal.error?.code == "STOP_UNCONFIRMED" {
                 if journalID != nil { recovery = .history }
@@ -374,12 +386,16 @@ struct LiveRun {
                     ? "Le moteur n’a pas confirmé l’arrêt de la simulation. Consulte l’historique avant de relancer."
                     : "Le moteur n’a pas confirmé l’arrêt des agents. Vérifie les modifications du projet avant de reprendre."
             } else if error == nil {
-                let code = exitCode == 0 ? "" : " (code \(exitCode))"
                 if journalID == nil { recovery = .runtime }
-                let hint = journalID != nil ? " Vérifie les appels enregistrés avant de reprendre."
-                    : diagnostics.isEmpty ? "" : " Ouvre les diagnostics du runtime pour en savoir plus."
-                error = (streamIssue ?? "dw a quitté sans résultat final\(code).") + hint
+                let base = streamIssue ?? (exitCode == 0 ? "dw a quitté sans résultat final." : "dw a quitté sans résultat final (code \(exitCode)).")
+                error = base
+                failure = streamIssueDescriptor ?? RuntimeError(message: base,
+                    messageKey: exitCode == 0 ? "runtime.noFinalResult" : "runtime.noFinalResultWithCode",
+                    params: exitCode == 0 ? [:] : ["exitCode": .number(Double(exitCode))])
+                errorSuffixKey = journalID != nil ? "runtime.checkRecordedCallsBeforeResume"
+                    : diagnostics.isEmpty ? nil : "runtime.openDiagnostics"
                 streamIssue = nil
+                streamIssueDescriptor = nil
             }
         }
         if let streamIssue {
@@ -418,7 +434,7 @@ struct LiveRun {
 extension RuntimeClient {
     func inspection(of runID: String, journal: URL) async throws -> RunInspection {
         let snapshot = try await json(RunInspection.self, ["inspect", runID, "--journal-dir", journal.path, "--results"])
-        guard snapshot.runId == runID else { throw StudioError("Ce journal ne correspond pas à l’exécution sélectionnée.") }
+        guard snapshot.runId == runID else { throw StudioError("Ce journal ne correspond pas à l’exécution sélectionnée.", key: "runtime.journalRunMismatch") }
         return snapshot
     }
 }

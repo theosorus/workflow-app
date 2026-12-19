@@ -6,12 +6,13 @@ enum BoardColumn: CaseIterable, Identifiable {
     var id: Self { self }
 
     var title: String {
-        switch self {
+        let key = switch self {
         case .working: "En cours"
         case .attention: "À toi de jouer"
         case .ready: "Prêts à lancer"
         case .done: "Terminés"
         }
+        return AppLocalization.text(key)
     }
 
     var tint: Color {
@@ -24,12 +25,13 @@ enum BoardColumn: CaseIterable, Identifiable {
     }
 
     var emptyHint: String {
-        switch self {
+        let key = switch self {
         case .working: "Aucun agent au travail."
         case .attention: "Rien ne t’attend."
         case .ready: "Décris un workflow au Builder pour le préparer."
         case .done: "Les exécutions réussies arrivent ici."
         }
+        return AppLocalization.text(key)
     }
 }
 
@@ -65,10 +67,10 @@ extension Studio {
         builder.conversations.compactMap { conversation in
             let active = builder.busy && conversation.id == builder.selectedID
             let state: (BoardColumn, String)
-            if active { state = (.working, "Le Builder rédige") }
-            else if conversation.messages.last?.role == .user { state = (.attention, "Réponse interrompue") }
-            else if conversation.messages.last?.questions?.isEmpty == false { state = (.attention, "Question en attente") }
-            else if conversation.hasProposal, !conversation.messages.isEmpty { state = (.attention, "Proposition à examiner") }
+            if active { state = (.working, AppLocalization.text("Le Builder rédige")) }
+            else if conversation.messages.last?.role == .user { state = (.attention, AppLocalization.text("Réponse interrompue")) }
+            else if conversation.messages.last?.questions?.isEmpty == false { state = (.attention, AppLocalization.text("Question en attente")) }
+            else if conversation.hasProposal, !conversation.messages.isEmpty { state = (.attention, AppLocalization.text("Proposition à examiner")) }
             else { return nil }
             let author = conversation.modelChoice ?? BuilderModel()
             let named = conversation.draft.map { ScriptProfile(source: $0).harnesses } ?? []
@@ -83,19 +85,21 @@ extension Studio {
         let profile = scriptProfile(file)
         let simulated = file.launch?.harness.isReal != true
         func make(_ column: BoardColumn, _ status: String, busy: Bool = false, date: Date? = nil, note: String? = nil,
-                  action: BoardEntry.Action? = nil, run: String? = nil) -> BoardEntry {
+                  action: BoardEntry.Action? = nil, run: String? = nil, statusIsContent: Bool = false) -> BoardEntry {
             BoardEntry(id: file.id, subject: .file(file), column: column, title: file.title, harnesses: harnesses(of: file),
                        context: qualifier ?? file.url.lastPathComponent, contextIcon: "chevron.left.forwardslash.chevron.right",
-                       agents: profile.agents, note: note, status: status, busy: busy, date: date, action: action, runID: run,
+                       agents: profile.agents, note: note, status: statusIsContent ? status : AppLocalization.viewText(status), busy: busy, date: date, action: action, runID: run,
                        modified: dirty && selectedFile?.id == file.id)
         }
         guard FileManager.default.isReadableFile(atPath: file.path) else { return make(.attention, "Fichier introuvable") }
         if running, liveRunPath == file.path, let run = liveRun {
             let done = run.agents.lazy.filter { $0.status != "running" }.count
             let active = run.agents.last { $0.status == "running" }
-            let count = run.agents.isEmpty ? nil : "\(done) agent\(done > 1 ? "s" : "") terminé\(done > 1 ? "s" : "") sur \(run.agents.count)"
-            return make(.working, stopping ? "Arrêt en cours" : active?.headline ?? run.phase ?? "Démarrage", busy: true, date: run.startedAt,
-                        note: count, action: .live)
+            let count = run.agents.isEmpty ? nil : AppLocalization.plural("board.agentsDone", count: done, params: [
+                "total": AppLocalization.number(run.agents.count),
+            ])
+            return make(.working, stopping ? AppLocalization.text("Arrêt en cours") : active?.headline ?? run.phase ?? AppLocalization.text("Démarrage"), busy: true, date: run.startedAt,
+                        note: count, action: .live, statusIsContent: true)
         }
         guard let run = recentRuns(of: file).first else { return make(.ready, "Jamais lancé", action: .launch) }
         let simulation = run.simulated == true
@@ -105,13 +109,13 @@ extension Studio {
                 ? make(.ready, "Simulation réussie", date: run.date, action: .launch, run: run.id)
                 : make(.done, "Terminé", date: run.date, action: .inspect, run: run.id)
         case "aborted": return make(.ready, "Arrêté", date: run.date, action: .launch, run: run.id)
-        case "partial": return make(.attention, "Résultat partiel", date: run.date, note: run.failure?.message, action: .inspect, run: run.id)
+        case "partial": return make(.attention, "Résultat partiel", date: run.date, note: run.displayError, action: .inspect, run: run.id)
         case "unconfirmed": return make(.attention, "Arrêt à vérifier", date: run.date, action: .inspect, run: run.id)
         case "corrupt", "unreadable": return make(.attention, "Journal illisible", date: run.date, action: .inspect, run: run.id)
         case "incomplete", "unfinished": return make(.attention, "Interrompu", date: run.date, action: .inspect, run: run.id)
         default:
             return make(.attention, simulation && simulated ? "Simulation en échec" : "Échec", date: run.date,
-                        note: run.failure?.message, action: .inspect, run: run.id)
+                        note: run.displayError, action: .inspect, run: run.id)
         }
     }
 
@@ -257,8 +261,8 @@ struct LibraryView: View {
                 .font(.system(size: 13)).padding(.horizontal, 8).frame(height: 30)
             }
             .buttonStyle(StudioPlainButton())
-            .help(showExamples ? "Masquer les exemples" : "Partir d’un exemple")
-            .accessibilityLabel(showExamples ? "Masquer les exemples" : "Partir d’un exemple")
+            .help(AppLocalization.text(showExamples ? "Masquer les exemples" : "Partir d’un exemple"))
+            .accessibilityLabel(AppLocalization.text(showExamples ? "Masquer les exemples" : "Partir d’un exemple"))
             .feedbackTarget("library.examples")
             Spacer(minLength: 0)
             if !studio.library.files.isEmpty {
@@ -333,7 +337,7 @@ private struct BoardCard: View {
                         HStack(spacing: 8) {
                             Image(systemName: "person.2").font(.system(size: 10.5)).frame(width: 18)
                             if let agents = entry.agents, agents > 0 {
-                                Text("\(agents) agent\(agents > 1 ? "s" : "")").foregroundStyle(Palette.ink)
+                                Text(AppLocalization.plural("board.agentCount", count: agents)).foregroundStyle(Palette.ink)
                             }
                             if entry.harnesses.count > 1 { HarnessStack(harnesses: entry.harnesses, size: 21) }
                             if entry.modified { Text("Modifié").foregroundStyle(Palette.amber) }
@@ -360,7 +364,7 @@ private struct BoardCard: View {
                             }
                         }
                         .foregroundStyle(Palette.muted)
-                        .help(date.formatted(date: .abbreviated, time: .shortened))
+                        .help(AppLocalization.date(date, dateStyle: .short, timeStyle: .short))
                     }
                 }
                 .font(.system(size: 12))
@@ -371,7 +375,7 @@ private struct BoardCard: View {
         }
         .buttonStyle(.plain)
         .feedbackTarget(file.map { "library.file.\($0.id)" } ?? "library.\(entry.id)")
-        .help(file.map { "Ouvrir \($0.path)" } ?? "Reprendre la conversation")
+        .help(file.map { AppLocalization.text("library.openPath", params: ["path": $0.path]) } ?? AppLocalization.text("Reprendre la conversation"))
         .accessibilityLabel("\(entry.title), \(entry.status)")
         .overlay(alignment: .topTrailing) {
             if let file {
@@ -380,7 +384,7 @@ private struct BoardCard: View {
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(Palette.ink)
                 .padding(7).opacity(hovered ? 1 : 0.35)
-                .accessibilityLabel("Actions pour \(file.title)")
+                .accessibilityLabel(AppLocalization.text("library.actionsFor", params: ["title": file.title]))
             }
         }
         .overlay(alignment: .bottomTrailing) {
@@ -393,8 +397,8 @@ private struct BoardCard: View {
                 }
                 .buttonStyle(.plain).padding(6.5)
                 .disabled(studio.running)
-                .help("Vérifier les paramètres, puis lancer")
-                .accessibilityLabel("Lancer \(entry.title)")
+                .localizedHelp("Vérifier les paramètres, puis lancer")
+                .accessibilityLabel(AppLocalization.text("library.launchTitle", params: ["title": entry.title]))
                 .feedbackTarget("library.launch.\(entry.id)")
             }
         }

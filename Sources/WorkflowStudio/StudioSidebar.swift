@@ -91,7 +91,7 @@ struct StudioSidebar: View {
         .help(problem?.errorDescription ?? AppLocalization.text("sidebar.connectionsHelp", params: [
             "harnesses": installed.isEmpty ? AppLocalization.text("sidebar.noHarness") : installed.map(\.title).joined(separator: ", "),
         ]))
-        .accessibilityLabel("Connexions et runtime")
+        .localizedAccessibilityLabel("Connexions et runtime")
         .feedbackTarget("navigation.settings")
     }
 
@@ -226,7 +226,7 @@ struct StudioSidebar: View {
                         .foregroundStyle(Palette.muted).frame(width: 26, height: height).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(open ? "Replier les exécutions de \(file.title)" : "Afficher les exécutions de \(file.title)")
+                .accessibilityLabel(AppLocalization.text(open ? "sidebar.collapseRuns" : "sidebar.expandRuns", params: ["title": file.title]))
             }
         }
         .id(file.id)
@@ -245,7 +245,7 @@ struct StudioSidebar: View {
                     else { Image(systemName: mark.icon).font(.system(size: 11.5)).foregroundStyle(mark.color) }
                 }
                 .frame(width: 18)
-                Text(AppLocalization.viewText(status == "completed" ? (run.simulated == true ? "Simulation" : "Exécution") : mark.text))
+                Text(status == "completed" ? (run.simulated == true ? AppLocalization.text("Simulation") : AppLocalization.text("Exécution")) : mark.text)
                     .font(.system(size: 12.5)).lineLimit(1)
                 Spacer(minLength: 0)
                 Text(relativeAge(run.date)).font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Palette.muted.opacity(0.8))
@@ -340,7 +340,7 @@ struct SearchField: View {
                 }
             if !text.isEmpty {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain).accessibilityLabel("Effacer la recherche")
+                    .buttonStyle(.plain).localizedAccessibilityLabel("Effacer la recherche")
             }
         }
         .font(.system(size: 12)).foregroundStyle(Palette.muted)

@@ -25,6 +25,8 @@ struct Smoke {
             try await checkRuntimeLanguage()
             try await checkWorkflow(runtime)
             try await checkLanguagePersistence(runtime)
+            let problems = AppLocalization.catalogProblems()
+            try check(problems.isEmpty, "Localisation incomplète après les parcours: \(problems.joined(separator: ", "))")
             print("Flux NDJSON, connexions, catalogue, politiques par workflow, inspecteur, builder, simulation, reprise et localisation vérifiés.")
         } catch {
             FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
@@ -200,10 +202,43 @@ struct Smoke {
         try check(graph.displayTitle == "Branche 2", "Le titre du graphe français est incorrect.")
         AppLocalization.configure(.en)
         try check(graph.displayTitle == "Branch 2", "Le titre du graphe ne bascule pas sans nouvelle analyse.")
+        let fine = RuntimeError(code: "INVALID_ARGUMENT", message: "original", messageKey: "runtime.agent.prompt",
+                                origin: "runtime", locale: "fr")
+        AppLocalization.configure(.fr)
+        try check(fine.localizedDescription.contains("premier argument"), "La clé runtime fine n’est pas rendue en français.")
+        AppLocalization.configure(.en)
+        try check(fine.localizedDescription.contains("first argument"), "La clé runtime fine ne bascule pas en anglais.")
+        let external = RuntimeError(code: "INVALID_ARGUMENT", message: "script raw text", messageKey: "runtime.agent.prompt",
+                                    origin: "script", locale: "fr")
+        try check(external.localizedDescription.contains("script raw text")
+                  && external.localizedDescription.contains("Original script text")
+                  && !external.localizedDescription.contains("first argument"),
+                  "Un texte de script ne doit pas être pseudo-traduit.")
+        let issue = try JSONDecoder().decode(RuntimeError.Issue.self, from: Data(#"{"line":3,"column":2,"message":"original","code":"INVALID_OPTION","messageKey":"runtime.options.model","origin":"runtime","locale":"fr"}"#.utf8))
+        try check(issue.code == "INVALID_OPTION" && issue.localized(parentCode: nil).contains("model"),
+                  "Le code ou le descripteur d’une issue n’est pas décodé.")
+        var live = LiveRun(workflow: "Test", harness: .opencode)
+        live.consume(try JSONDecoder().decode(RunEvent.self, from: Data(#"{"version":1,"type":"agent.error","call":{"callId":"a0","slot":"a0","label":"Agent","executor":"opencode"},"error":{"code":"INVALID_ARGUMENT","message":"original","messageKey":"runtime.agent.prompt","origin":"runtime","locale":"fr"}}"#.utf8)))
+        AppLocalization.configure(.fr)
+        try check(live.agents[0].displayError?.contains("premier argument") == true,
+                  "L’erreur d’un run ne revient pas en français sans nouvel événement.")
+        AppLocalization.configure(.en)
+        try check(live.agents[0].displayError?.contains("first argument") == true,
+                  "L’erreur d’un run ne bascule pas en anglais sans nouvel événement.")
+        let receipt = try JSONDecoder().decode(RunReceipt.self, from: Data(#"{"runID":"r","executionID":"e","status":"failed","result":null,"warnings":["original"],"permissions":[],"input":0,"output":0,"errorDescriptor":{"code":"INVALID_ARGUMENT","message":"original","messageKey":"runtime.agent.prompt","origin":"runtime","locale":"fr"},"errorSuffixKey":"runtime.openDiagnostics","warningDescriptors":[{"message":"original","messageKey":"runtime.openDiagnostics","origin":"runtime","locale":"fr"}],"warningSuffixKeys":[null]}"#.utf8))
+        try check(receipt.displayError?.contains("first argument") == true
+                  && receipt.displayError?.contains("Open the runtime diagnostics") == true
+                  && receipt.displayWarnings[0].contains("Open the runtime diagnostics"),
+                  "Les descripteurs persistés ne sont pas rendus en anglais.")
+        let frenchKey = ModelCatalog.Key(harness: .codex, providerID: nil, revision: "r", runtime: RuntimeSettings(), language: .fr)
+        let englishKey = ModelCatalog.Key(harness: .codex, providerID: nil, revision: "r", runtime: RuntimeSettings(), language: .en)
+        try check(frenchKey != englishKey, "Le cache des catalogues ignore la langue.")
         let legacy = try JSONDecoder().decode(RuntimeError.self, from: Data("{\"message\":\"Ancien message\"}".utf8))
         try check(legacy.localizedDescription.contains("Ancien message")
                   && legacy.localizedDescription.contains("Original untranslated text"),
                   "Un ancien message doit rester identifiable comme texte d’origine.")
+        let finalProblems = AppLocalization.catalogProblems()
+        try check(finalProblems.isEmpty, "Clés ou paramètres de localisation manquants: \(finalProblems.joined(separator: ", "))")
     }
 
     private static func checkRuntimeLanguage() async throws {
@@ -222,7 +257,7 @@ struct Smoke {
         AppLocalization.configure(.en)
         try check(RuntimeClient(settings: RuntimeSettings(cli: executable.path)).language == .en,
                   "Un client direct ne reprend pas la langue courante.")
-        let families = [["graph", "workflow.js"], ["models"], ["builder"], ["runs"], ["inspect", "run-id"], ["run", "workflow.js"]]
+        let families = [["graph", "workflow.js"], ["graph", "--lang", "fr", "workflow.js", "--lang=fr"], ["models"], ["builder"], ["runs"], ["inspect", "run-id"], ["run", "workflow.js"]]
         for language in AppLocalization.Language.allCases {
             let client = RuntimeClient(settings: RuntimeSettings(cli: executable.path), language: language)
             for arguments in families {
@@ -254,15 +289,29 @@ struct Smoke {
         try await wait("l’exemple avant persistance") { !studio.analyzing && studio.graph != nil }
         try check(studio.languagePreference == .system, "Une nouvelle archive ne commence pas avec system.")
         guard let file = studio.selectedFile else { throw StudioError("Exemple absent pour le test de langue.") }
+        studio.builder.input = "Existing user request"
+        studio.builder.flushInput()
+        let builderURL = storage.appendingPathComponent("Builder.json")
+        let builderOriginal = try Data(contentsOf: builderURL)
         let original = try Data(contentsOf: file.url)
         studio.setLanguage(.en)
         try await wait("l’analyse après bascule") { !studio.analyzing }
         try check(try Data(contentsOf: file.url) == original, "La bascule a réécrit le script utilisateur.")
+        try check(try Data(contentsOf: builderURL) == builderOriginal, "La bascule a réécrit la conversation utilisateur.")
         let archiveURL = storage.appendingPathComponent("Library.json")
         let archive = try JSONDecoder().decode(Studio.Library.self, from: Data(contentsOf: archiveURL))
         try check(archive.language == .en, "Le choix explicite n’est pas dans Library.json.")
         let reopened = Studio(storage: storage)
         try check(reopened.languagePreference == .en && reopened.language == .en, "Le choix n’est pas restauré.")
+        reopened.createScript()
+        guard let created = reopened.selectedFile, created.path != file.path else {
+            throw StudioError("Le nouveau script anglais n’a pas été créé.")
+        }
+        let createdSource = try String(contentsOf: created.url, encoding: .utf8)
+        try check(createdSource.contains("New workflow") && createdSource.contains("Preparation")
+                  && createdSource.contains("Prepare an initial summary."),
+                  "Le nouveau script ne suit pas la langue courante.")
+        try check(try Data(contentsOf: file.url) == original, "La création anglaise a modifié l’ancien script.")
         var object = try JSONSerialization.jsonObject(with: Data(contentsOf: archiveURL)) as? [String: Any]
         object?.removeValue(forKey: "language")
         try JSONSerialization.data(withJSONObject: object ?? [:]).write(to: archiveURL)
@@ -340,10 +389,13 @@ struct Smoke {
     }
 
     private static func checkBuilderLookups() throws {
-        func lookup(_ activity: String, root: String? = "/p") throws -> String? {
+        let previous = AppLocalization.preference
+        defer { AppLocalization.configure(previous) }
+        AppLocalization.configure(.fr)
+        func lookup(_ activity: String, root: String? = "/p") throws -> BuilderLookup? {
             try JSONDecoder().decode(BuilderEvent.self, from: Data(#"{"type":"builder.activity","attempt":1,"activity":{\#(activity)}}"#.utf8)).lookup(root: root)
         }
-        let found = try [
+        let descriptors = try [
             lookup(#""kind":"tool-call","id":"1","tool":"Read","input":{"file_path":"/private/p/src/a.js"}"#),
             lookup(#""kind":"tool-call","id":"2","tool":"grep","input":{"pattern":"TODO","path":"/p/src"}"#),
             lookup(#""kind":"tool-call","id":"3","tool":"glob","input":{"pattern":"**/*.test.js"}"#),
@@ -351,8 +403,11 @@ struct Smoke {
             lookup(#""kind":"tool-call","id":"5","tool":"StructuredOutput","input":{}"#),
             lookup(#""kind":"tool-result","id":"1","tool":"Read","ok":true"#),
         ]
-        try check(found == ["Lit src/a.js", "Cherche « TODO » dans src", "Liste **/*.test.js", "Parcourt .", nil, nil],
+        try check(descriptors.map { $0?.display } == ["Lit src/a.js", "Cherche « TODO » dans src", "Liste **/*.test.js", "Parcourt .", nil, nil],
                   "Les lectures du Builder sont mal décrites.")
+        AppLocalization.configure(.en)
+        try check(descriptors.map { $0?.display } == ["Reads src/a.js", "Searches for “TODO” in src", "Lists **/*.test.js", "Browses .", nil, nil],
+                  "Les descripteurs du Builder ne basculent pas en anglais.")
     }
 
     private static func checkEditedFiles() throws {
@@ -537,7 +592,7 @@ struct Smoke {
         try await wait("réponse de l’agent simulé") { !studio.loadingLiveResults }
         let responses = studio.liveRun?.agents.compactMap(\.result) ?? []
         try check(responses.count == 5 && studio.liveRun?.durationMs != nil,
-                  studio.liveResultsError ?? "Les réponses des cinq agents n’ont pas été chargées.")
+                  studio.liveResultsError?.displayMessage ?? "Les réponses des cinq agents n’ont pas été chargées.")
         let simulatedCall = studio.liveRun?.agents.first { $0.call.label == "Relire 🌿" }?.call
         try check(simulatedCall?.executor == "fake" && simulatedCall?.requestedExecutor == "claude-code"
                   && simulatedCall?.model == "haiku-fixture", "La simulation a perdu le harnais ou le modèle demandé.")
@@ -597,7 +652,7 @@ struct Smoke {
         studio.liveAgentID = studio.liveRun?.agents.last?.id
         try await wait("réponses en cache") { !studio.loadingLiveResults }
         try check(studio.liveRun?.agents.compactMap(\.result) == responses,
-                  studio.liveResultsError ?? "Les réponses changent entre le premier tour et la reprise.")
+                  studio.liveResultsError?.displayMessage ?? "Les réponses changent entre le premier tour et la reprise.")
         studio.loadHistory()
         try await wait("bilan de la reprise") { !studio.loadingHistory && !studio.historyBrowser.inspecting }
         guard let snapshot = studio.inspection else { throw StudioError("Reprise sans journal.") }

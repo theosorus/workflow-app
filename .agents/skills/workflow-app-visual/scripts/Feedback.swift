@@ -136,6 +136,17 @@ final class FeedbackHost {
         frames.controls[identifier] == nil && (try? control(identifier)) == nil
     }
 
+    func containsAccessibilityText(_ text: String) -> Bool {
+        var visited: Set<ObjectIdentifier> = []
+        func visit(_ item: AnyObject) -> Bool {
+            guard visited.insert(ObjectIdentifier(item)).inserted else { return false }
+            let labels = [item.accessibilityLabel?(), item.accessibilityTitle?(), item.accessibilityValue?()].compactMap { $0 }
+            if labels.contains(where: { $0.contains(text) }) { return true }
+            return (item.accessibilityChildren?() ?? []).contains { visit($0 as AnyObject) }
+        }
+        return visit(window.attachedSheet?.contentView ?? view)
+    }
+
     func control(_ identifier: String) throws -> FeedbackControl {
         guard let candidates = frames.controls[identifier], candidates.count == 1, let control = candidates.first else {
             let count = frames.controls[identifier]?.count ?? 0
@@ -452,25 +463,40 @@ private func verifyLocalization(runtime: RuntimeSettings, storage: URL, output: 
     let studio = Studio(storage: directory)
     studio.configure(runtime)
     studio.setLanguage(.fr)
-    let host = FeedbackHost(studio: studio, size: size)
+    let host = FeedbackHost(content: StudioView(studio: studio).environment(\.accessibilityEnabled, true), size: size)
     defer { host.close() }
     do {
         try trace.setup()
         try await wait("l’exemple avant la bascule") { !studio.analyzing && studio.graph != nil }
+        if let file = studio.selectedFile { studio.removeFromLibrary(file) }
+        try await wait("l’accueil français") { host.containsAccessibilityText("Décris ce que tes agents doivent faire") }
         try await trace.record("langue-fr", expecting: "L’interface française et son bouton sont visibles", host: host) {
-            guard studio.language == .fr, !host.rejectsMissingControl("language.toggle") else {
+            guard studio.language == .fr, host.containsAccessibilityText("Décris ce que tes agents doivent faire"),
+                  !host.rejectsMissingControl("language.toggle") else {
                 throw StudioError("La langue française ou le bouton FR / EN est absent.")
             }
-            return "fr · bouton présent"
+            return "fr · textes et bouton présents"
         }
         try await trace.record("bascule-en", expecting: "La bascule est immédiate et conserve les vues ouvertes", host: host) {
             try await host.click("language.toggle")
             try await wait("la langue anglaise") { studio.language == .en }
             try await host.refreshFrames()
-            guard studio.languagePreference == .en, !host.rejectsMissingControl("language.toggle") else {
-                throw StudioError("La bascule anglaise n’a pas actualisé la vue.")
+            guard studio.languagePreference == .en, host.containsAccessibilityText("Describe what your agents should do"),
+                  !host.containsAccessibilityText("Décris ce que tes agents doivent faire"),
+                  !host.rejectsMissingControl("language.toggle") else {
+                throw StudioError("La bascule anglaise n’a pas actualisé les textes de la vue.")
             }
-            return "en · vue et bouton actualisés"
+            studio.setLanguage(.fr)
+            studio.showConnections()
+            try await wait("les réglages français") {
+                host.window.attachedSheet != nil && host.containsAccessibilityText("Partagées entre tes workflows et le Builder.")
+            }
+            studio.toggleLanguage()
+            try await wait("les réglages anglais") {
+                host.containsAccessibilityText("Shared between your workflows and Builder.")
+            }
+            guard studio.language == .en else { throw StudioError("La feuille ouverte n’a pas changé de langue.") }
+            return "en · vue et feuille ouverte actualisées"
         }
         let reopened = Studio(storage: directory)
         try await trace.record("langue-persistee", expecting: "Le choix anglais est relu dans Library.json", host: host) {

@@ -40,31 +40,44 @@ struct GraphPanning: View {
                 Button { moves -= 1 } label: {
                     Image(systemName: "chevron.left").frame(width: 26, height: 28)
                 }
-                .accessibilityLabel("Déplacer le graphe vers les étapes à gauche")
-                .help("Afficher les étapes à gauche  ⌥⌘←")
+                .localizedAccessibilityLabel("Déplacer le graphe vers les étapes à gauche")
+                .localizedHelp("Afficher les étapes à gauche  ⌥⌘←")
                 .keyboardShortcut(.leftArrow, modifiers: [.option, .command])
                 .feedbackTarget("graph.pan.left")
                 .disabled(left == nil || origin.x >= inset - 1)
                 Button { move(width / 2) } label: {
                     Group {
                         if let current {
-                            Text("\(current.index)/\(current.count)").monospacedDigit().font(.system(size: 11))
+                            Text(AppLocalization.text("graph.branchPosition", params: [
+                                "index": AppLocalization.number(current.index),
+                                "count": AppLocalization.number(current.count),
+                            ])).monospacedDigit().font(.system(size: 11))
                         } else {
                             Image(systemName: "align.horizontal.center")
                         }
                     }
                     .frame(minWidth: 34, minHeight: 28)
                 }
-                .accessibilityLabel("Recentrer le graphe horizontalement")
-                .accessibilityValue(current.map { "\($0.title) sur \($0.count)" } ?? "")
-                .help((current.map { "\($0.title) sur \($0.count) · " } ?? "") + "Recentrer horizontalement")
+                .localizedAccessibilityLabel("Recentrer le graphe horizontalement")
+                .accessibilityValue(current.map {
+                    AppLocalization.text("graph.centerValue", params: [
+                        "title": $0.title,
+                        "count": AppLocalization.number($0.count),
+                    ])
+                } ?? "")
+                .help((current.map {
+                    AppLocalization.text("graph.centerValue", params: [
+                        "title": $0.title,
+                        "count": AppLocalization.number($0.count),
+                    ]) + " · "
+                } ?? "") + AppLocalization.text("Recentrer horizontalement"))
                 .feedbackTarget("graph.pan.center")
                 .disabled(abs(visible.midX - width / 2) * zoom < 1)
                 Button { moves += 1 } label: {
                     Image(systemName: "chevron.right").frame(width: 26, height: 28)
                 }
-                .accessibilityLabel("Déplacer le graphe vers les étapes à droite")
-                .help("Afficher les étapes à droite  ⌥⌘→")
+                .localizedAccessibilityLabel("Déplacer le graphe vers les étapes à droite")
+                .localizedHelp("Afficher les étapes à droite  ⌥⌘→")
                 .keyboardShortcut(.rightArrow, modifiers: [.option, .command])
                 .feedbackTarget("graph.pan.right")
                 .disabled(right == nil || origin.x + width * zoom + inset <= viewport.width + 1)
@@ -85,7 +98,7 @@ struct GraphPanning: View {
                     Label("Retrouver les étapes", systemImage: nearest.midX < window.midX ? "arrow.left" : "arrow.right")
                 }
                 .buttonStyle(StudioButton())
-                .help("Afficher les étapes à cette hauteur sans modifier la sélection")
+                .localizedHelp("Afficher les étapes à cette hauteur sans modifier la sélection")
                 .feedbackTarget("graph.pan.recover")
             }
         }

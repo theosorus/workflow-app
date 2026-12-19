@@ -15,6 +15,10 @@ enum ScriptFileIssue: Error {
     }
 
     func message(for file: WorkflowFile) -> String {
+        error(for: file).displayMessage
+    }
+
+    func error(for file: WorkflowFile) -> StudioError {
         let name = file.url.lastPathComponent
         let key = switch self {
         case .modified: "script.modified"
@@ -22,7 +26,7 @@ enum ScriptFileIssue: Error {
         case .unreadable: "script.unreadable"
         case .invalidEncoding: "script.invalidEncoding"
         }
-        return AppLocalization.text(key, params: ["name": name])
+        return StudioError(key, key: key, params: ["name": name])
     }
 }
 

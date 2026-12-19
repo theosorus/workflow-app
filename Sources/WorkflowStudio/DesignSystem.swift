@@ -181,6 +181,22 @@ extension View {
     func studioProseField(_ name: String) -> some View {
         modifier(ProseNavigation(name: name))
     }
+
+    func localizedHelp(_ text: String) -> some View {
+        help(AppLocalization.viewText(text))
+    }
+
+    func localizedAccessibilityLabel(_ text: String) -> some View {
+        accessibilityLabel(AppLocalization.viewText(text))
+    }
+
+    func localizedAccessibilityHint(_ text: String) -> some View {
+        accessibilityHint(AppLocalization.viewText(text))
+    }
+
+    func localizedAccessibilityValue(_ text: String) -> some View {
+        accessibilityValue(AppLocalization.viewText(text))
+    }
 }
 
 /// Buttons on the main Tab path also activate with Space when full keyboard access is off.

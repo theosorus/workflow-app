@@ -64,7 +64,6 @@ struct StudioView: View {
         } message: {
             Text(studio.notice ?? "")
         }
-        .id(studio.languageRevision)
     }
 
     private func revealSelectedFile() {
@@ -93,7 +92,7 @@ struct StudioView: View {
 
     private func titleBar(expanded: Bool, compact: Bool) -> some View {
         HStack(spacing: 8) {
-            StudioIconButton(icon: "sidebar.left", label: expanded ? "Réduire la barre latérale" : "Développer la barre latérale") {
+            StudioIconButton(icon: "sidebar.left", label: AppLocalization.text(expanded ? "Réduire la barre latérale" : "Développer la barre latérale")) {
                 studio.sidebarExpanded = !expanded
             }
             .feedbackTarget("sidebar.toggle")
@@ -128,7 +127,7 @@ struct StudioView: View {
                 }
                 .buttonStyle(StudioButton())
                 .feedbackTarget("workflow.save")
-                .help("Enregistrer le script et les modifications des agents  ⌘S")
+                .localizedHelp("Enregistrer le script et les modifications des agents  ⌘S")
             }
             actions
             if studio.running { liveControls }
@@ -153,7 +152,7 @@ struct StudioView: View {
                     .accessibilityAddTraits(.isHeader)
                 if studio.dirty {
                     Circle().fill(Palette.amber).frame(width: 6, height: 6)
-                        .accessibilityLabel("Modifications non enregistrées")
+                        .accessibilityLabel(AppLocalization.text("Modifications non enregistrées"))
                 }
                 Button { studio.revealScript(file) } label: {
                     Text(file.scriptLabel(in: studio.library.files))
@@ -162,8 +161,8 @@ struct StudioView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Afficher dans le Finder\n\(file.path)")
-                .accessibilityLabel("Afficher \(file.url.lastPathComponent) dans le Finder")
+                .help(AppLocalization.text("studio.finderHelp", params: ["path": file.path]))
+                .accessibilityLabel(AppLocalization.text("studio.showFileInFinder", params: ["name": file.url.lastPathComponent]))
             }
         } else {
             HStack(spacing: 9) {
@@ -190,8 +189,8 @@ struct StudioView: View {
                 .buttonStyle(StudioButton(prominent: true))
                 .feedbackTarget("library.create")
                 .disabled(studio.builder.busy)
-                .help("Décrire un workflow au Builder  ⌘N")
-                .accessibilityLabel("Créer un workflow avec le Builder")
+                .localizedHelp("Décrire un workflow au Builder  ⌘N")
+                .localizedAccessibilityLabel("Créer un workflow avec le Builder")
         case .builder:
             if let path = studio.builder.conversation.origin,
                let file = studio.library.files.first(where: { $0.path == path }) {
@@ -212,13 +211,13 @@ struct StudioView: View {
                         if harnesses.count > 1 { HarnessStack(harnesses: harnesses, size: 20) }
                         else if let only = harnesses.first { HarnessLogo(harness: only, size: 14) }
                         else { Image(systemName: "slider.horizontal.3") }
-                        Text(harnesses.count == 1 ? harnesses[0].title : "Réglages")
+                        Text(harnesses.count == 1 ? harnesses[0].title : AppLocalization.text("Réglages"))
                     }
                 }
                 .buttonStyle(StudioButton())
                 .feedbackTarget("workflow.settings")
-                .help("Modèles, permissions et paramètres du workflow")
-                .accessibilityLabel("Réglages du workflow · \(harness.title)")
+                .localizedHelp("Modèles, permissions et paramètres du workflow")
+                .accessibilityLabel(AppLocalization.text("Réglages du workflow · {harness}", params: ["harness": harness.title]))
                 if !studio.running {
                     Button(action: studio.prepareLaunch) {
                         Label(harness == .fake ? "Simuler" : "Lancer", systemImage: "play.fill")
@@ -226,7 +225,8 @@ struct StudioView: View {
                     .buttonStyle(StudioButton(prominent: true))
                     .feedbackTarget("workflow.launch")
                     .disabled(!studio.canLaunch)
-                    .help(harness == .fake ? "Préparer une simulation sans fournisseur  ⌘R" : "Préparer l’exécution avec \(harness.title)  ⌘R")
+                    .help(harness == .fake ? AppLocalization.text("Préparer une simulation sans fournisseur  ⌘R")
+                          : AppLocalization.text("studio.launchHarnessHelp", params: ["harness": harness.title]))
                 }
             }
         }
@@ -235,13 +235,13 @@ struct StudioView: View {
     private var liveControls: some View {
         HStack(spacing: 8) {
             Button(action: studio.showActiveRun) {
-                HStack(spacing: 7) { WorkSpinner(); Text("En cours") }
+                HStack(spacing: 7) { WorkSpinner(); Text(AppLocalization.text("En cours")) }
             }
             .buttonStyle(StudioButton())
-            .help(studio.liveRun?.workflow ?? "Afficher l’exécution en cours")
+            .help(studio.liveRun?.workflow ?? AppLocalization.text("Afficher l’exécution en cours"))
             .feedbackTarget("run.open")
             Button(action: studio.stop) {
-                Label { Text(studio.stopping ? "Arrêt…" : "Arrêter") } icon: {
+                Label { Text(AppLocalization.text(studio.stopping ? "Arrêt…" : "Arrêter")) } icon: {
                     Image(systemName: "stop.fill").foregroundStyle(Palette.rose)
                 }
             }

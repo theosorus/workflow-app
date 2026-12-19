@@ -25,8 +25,8 @@ struct TemplateCard: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
-        .help("Créer une copie locale de « \(template.title) » en simulation")
-        .accessibilityLabel("Créer depuis l’exemple « \(template.title) »")
+        .help(AppLocalization.text("Créer une copie locale de « {title} » en simulation", params: ["title": template.title]))
+        .accessibilityLabel(AppLocalization.text("Créer depuis l’exemple « {title} »", params: ["title": template.title]))
         .accessibilityHint(template.detail + " Ouvre une copie en simulation.")
         .feedbackTarget("library.template.\(template.id)")
     }

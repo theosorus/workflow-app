@@ -21,7 +21,9 @@ struct HarnessProfiles: Codable, Equatable {
         let path = directory.appendingPathComponent("Profiles.json")
         guard FileManager.default.fileExists(atPath: path.path) else { return HarnessProfiles() }
         let profiles = try JSONDecoder().decode(HarnessProfiles.self, from: Data(contentsOf: path))
-        guard profiles.version == 1 else { throw StudioError("Ce fichier de profils demande une version plus récente de l’app.") }
+        guard profiles.version == 1 else {
+            throw StudioError("Ce fichier de profils demande une version plus récente de l’app.", key: "profiles.unsupportedVersion")
+        }
         return profiles
     }
 
@@ -70,7 +72,8 @@ struct HarnessProfiles: Codable, Equatable {
             var config: [String: Any] = [:]
             if let providerID = rule.providerID {
                 guard let provider = profile.providers.first(where: { $0.id == providerID }) else {
-                    throw StudioError("Le fournisseur de \(harness.title) a été retiré. Choisis une connexion disponible.")
+                    throw StudioError("Le fournisseur de {harness} a été retiré. Choisis une connexion disponible.",
+                                      key: "profiles.providerRemoved", params: ["harness": harness.title])
                 }
                 try provider.validate(for: harness)
                 config["provider"] = try providerPayload(provider, models: rule.models, harness: harness)
@@ -88,14 +91,16 @@ struct HarnessProfiles: Codable, Equatable {
 
                 let skills = profile.skills.filter { rule.skills.contains($0.id) }
                 guard skills.count == rule.skills.count else {
-                    throw StudioError("Un skill de \(harness.title) a été retiré. Vérifie les ressources du workflow.")
+                    throw StudioError("Un skill de {harness} a été retiré. Vérifie les ressources du workflow.",
+                                      key: "profiles.skillRemoved", params: ["harness": harness.title])
                 }
                 if !skills.isEmpty { config["skills"] = skills.map { ["name": $0.name.trimmed, "path": $0.path] } }
 
                 if let selectedServers = rule.mcpServers {
                     let selected = profile.mcpServers.filter { selectedServers.contains($0.id) }
                     guard selected.count == selectedServers.count else {
-                        throw StudioError("Un serveur MCP de \(harness.title) a été retiré. Vérifie les ressources du workflow.")
+                        throw StudioError("Un serveur MCP de {harness} a été retiré. Vérifie les ressources du workflow.",
+                                          key: "profiles.serverRemoved", params: ["harness": harness.title])
                     }
                     var servers: [String: [String: Any]] = [:]
                     for server in selected {
@@ -137,7 +142,7 @@ struct HarnessProfiles: Codable, Equatable {
 
     mutating func setMCPValues(_ values: [String: String], for server: HarnessMCPServer) throws {
         guard values.allSatisfy({ !$0.key.isEmpty && !$0.key.contains("\0") && !$0.value.contains("\0") }) else {
-            throw StudioError("Les valeurs MCP doivent être des textes avec des noms non vides.")
+            throw StudioError("Les valeurs MCP doivent être des textes avec des noms non vides.", key: "profiles.invalidMCPValues")
         }
         secretEdits[server.id] = values.isEmpty ? .remove : .replace(try JSONEncoder().encode(values))
     }
@@ -218,17 +223,25 @@ struct ProfileIssue: LocalizedError, Equatable {
     let field: Field
     private let originalMessage: String
     private let key: String?
-    private let params: [String: String]
+    private let params: [String: JSONValue]
+    private let underlying: StudioError?
 
-    var message: String { AppLocalization.appMessage(originalMessage, key: key, params: params) }
+    var message: String {
+        underlying?.displayMessage ?? AppLocalization.runtimeMessage(
+            code: nil, key: key, params: params, localizedMessage: nil,
+            locale: nil, origin: nil, original: originalMessage
+        )
+    }
     var errorDescription: String? { message }
 
-    init(_ harness: Harness, _ field: Field, _ message: String, key: String? = nil, params: [String: String] = [:]) {
+    init(_ harness: Harness, _ field: Field, _ message: String, key: String? = nil,
+         params: [String: JSONValue] = [:], underlying: StudioError? = nil) {
         self.harness = harness
         self.field = field
         self.originalMessage = message
         self.key = key
         self.params = params
+        self.underlying = underlying
     }
 }
 
@@ -254,46 +267,61 @@ struct HarnessProfile: Codable, Equatable {
     func validateEdits(from previous: Self, for harness: Harness) throws {
         for provider in providers where !previous.providers.contains(provider) {
             guard !provider.name.trimmed.isEmpty || !provider.identifier.trimmed.isEmpty else {
-                throw ProfileIssue(harness, .name(provider.id), "Donne un nom au profil de \(harness.title).")
+                throw ProfileIssue(harness, .name(provider.id), "Donne un nom au profil de {harness}.",
+                                   key: "profiles.providerNameRequired", params: ["harness": .text(harness.title)])
             }
             try provider.validate(for: harness)
         }
         if skills != previous.skills {
             var names = Set<String>()
             for skill in skills where skill.name.trimmed.isEmpty || !names.insert(skill.name.trimmed).inserted {
-                throw ProfileIssue(harness, .skill(skill.id), "Donne un nom unique à ce skill de \(harness.title).")
+                throw ProfileIssue(harness, .skill(skill.id), "Donne un nom unique à ce skill de {harness}.",
+                                   key: "profiles.skillNameUnique", params: ["harness": .text(harness.title)])
             }
         }
         if mcpServers != previous.mcpServers {
             var names = Set<String>()
             for server in mcpServers where server.name.trimmed.isEmpty || !names.insert(server.name.trimmed).inserted {
-                throw ProfileIssue(harness, .server(server.id), "Donne un nom unique à ce serveur MCP de \(harness.title).")
+                throw ProfileIssue(harness, .server(server.id), "Donne un nom unique à ce serveur MCP de {harness}.",
+                                   key: "profiles.serverNameUnique", params: ["harness": .text(harness.title)])
             }
         }
         for server in mcpServers where !previous.mcpServers.contains(server) {
             guard server.name.trimmed.range(of: #"\A[A-Za-z0-9_-]+\z"#, options: .regularExpression) != nil else {
-                throw ProfileIssue(harness, .server(server.id), "Utilise des lettres, des chiffres, des tirets ou des soulignements.")
+                throw ProfileIssue(harness, .server(server.id), "Utilise des lettres, des chiffres, des tirets ou des soulignements.",
+                                   key: "profiles.invalidServerName")
             }
             switch server.transport {
             case .http:
-                do { try Self.checkHTTPURL(server.url, context: "le serveur \(server.name)") }
-                catch { throw ProfileIssue(harness, .url(server.id), error.localizedDescription) }
+                do {
+                    try Self.checkHTTPURL(server.url) {
+                        StudioError("Indique une URL HTTP ou HTTPS valide pour le serveur {name}.",
+                                    key: "profiles.invalidServerURL", params: ["name": server.name])
+                    }
+                } catch {
+                    let issue = error as? StudioError ?? StudioError(cause: error)
+                    throw ProfileIssue(harness, .url(server.id), issue.message, underlying: issue)
+                }
             case .stdio:
                 guard !server.command.trimmed.isEmpty else {
-                    throw ProfileIssue(harness, .command(server.id), "Renseigne la commande du serveur \(server.name).")
+                    throw ProfileIssue(harness, .command(server.id), "Renseigne la commande du serveur {name}.",
+                                       key: "profiles.serverCommandRequired", params: ["name": .text(server.name)])
                 }
                 do { _ = try server.arguments() }
-                catch { throw ProfileIssue(harness, .arguments(server.id), error.localizedDescription) }
+                catch {
+                    let issue = error as? StudioError ?? StudioError(cause: error)
+                    throw ProfileIssue(harness, .arguments(server.id), issue.message, underlying: issue)
+                }
             }
         }
     }
 
-    fileprivate static func checkHTTPURL(_ text: String, context: String) throws {
+    fileprivate static func checkHTTPURL(_ text: String, onInvalid: () -> StudioError) throws {
         guard let url = URLComponents(string: text.trimmed),
               let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
               let host = url.host, !host.isEmpty,
               url.user == nil, url.password == nil, url.fragment == nil else {
-            throw StudioError("Indique une URL HTTP ou HTTPS valide pour \(context).")
+            throw onInvalid()
         }
     }
 }
@@ -323,14 +351,23 @@ struct HarnessProvider: Codable, Equatable, Identifiable {
     fileprivate func validate(for harness: Harness) throws {
         let identifier = identifier.trimmed
         if harness == .opencode && identifier.isEmpty {
-            throw ProfileIssue(harness, .identifier(id), "Renseigne l’identifiant du fournisseur OpenCode « \(name) ».")
+            throw ProfileIssue(harness, .identifier(id), "Renseigne l’identifiant du fournisseur OpenCode « {name} ».",
+                               key: "profiles.openCodeIdentifierRequired", params: ["name": .text(name)])
         }
         if !identifier.isEmpty && identifier.range(of: #"\A[A-Za-z0-9_.-]+\z"#, options: .regularExpression) == nil {
-            throw ProfileIssue(harness, .identifier(id), "Utilise des lettres, des chiffres, des points, des tirets ou des soulignements.")
+            throw ProfileIssue(harness, .identifier(id), "Utilise des lettres, des chiffres, des points, des tirets ou des soulignements.",
+                               key: "profiles.invalidProviderIdentifier")
         }
         if !baseURL.trimmed.isEmpty {
-            do { try HarnessProfile.checkHTTPURL(baseURL, context: "le fournisseur de \(harness.title)") }
-            catch { throw ProfileIssue(harness, .baseURL(id), error.localizedDescription) }
+            do {
+                try HarnessProfile.checkHTTPURL(baseURL) {
+                    StudioError("Indique une URL HTTP ou HTTPS valide pour le fournisseur de {harness}.",
+                                key: "profiles.invalidProviderURL", params: ["harness": harness.title])
+                }
+            } catch {
+                let issue = error as? StudioError ?? StudioError(cause: error)
+                throw ProfileIssue(harness, .baseURL(id), issue.message, underlying: issue)
+            }
         }
     }
 }
@@ -375,7 +412,8 @@ struct HarnessMCPServer: Codable, Equatable, Identifiable {
 
     func arguments() throws -> [String] {
         guard let result = try? JSONDecoder().decode([String].self, from: Data(argumentsJSON.utf8)) else {
-            throw StudioError("Les arguments du serveur \(name) doivent être un tableau JSON de chaînes.")
+            throw StudioError("Les arguments du serveur {name} doivent être un tableau JSON de chaînes.",
+                              key: "profiles.invalidServerArguments", params: ["name": name])
         }
         return result
     }
@@ -398,10 +436,12 @@ private enum ProfileKeychain {
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         guard status == errSecSuccess, let data = result as? Data else {
-            let message = status == errSecItemNotFound
-                ? "Le secret référencé n’est plus dans le Trousseau. Remplace-le dans les réglages."
-                : "Impossible de lire un secret dans le Trousseau (\(status))."
-            throw StudioError(message)
+            let issue = status == errSecItemNotFound
+                ? StudioError("Le secret référencé n’est plus dans le Trousseau. Remplace-le dans les réglages.",
+                              key: "profiles.secretMissing")
+                : StudioError("Impossible de lire un secret dans le Trousseau (\(status)).",
+                              key: "profiles.secretReadFailed", params: ["status": String(status)])
+            throw issue
         }
         return data
     }
@@ -410,7 +450,10 @@ private enum ProfileKeychain {
         var query = attributes(account)
         query[kSecValueData as String] = data
         let status = SecItemAdd(query as CFDictionary, nil)
-        guard status == errSecSuccess else { throw StudioError("Impossible d’enregistrer un secret dans le Trousseau (\(status)).") }
+        guard status == errSecSuccess else {
+            throw StudioError("Impossible d’enregistrer un secret dans le Trousseau (\(status)).",
+                              key: "profiles.secretStoreFailed", params: ["status": String(status)])
+        }
     }
 
     static func discard(_ account: UUID) { SecItemDelete(attributes(account) as CFDictionary) }

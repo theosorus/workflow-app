@@ -36,7 +36,7 @@ extension GraphNode {
     }
 
     fileprivate var indexTitle: String {
-        let context = kind == .parallel ? detail : decision
+        let context = kind == .parallel ? displayDetail : decision
         return context.map { "\(controlTitle) · \($0)" } ?? controlTitle
     }
 
@@ -143,7 +143,9 @@ struct GraphLayout {
             let laneWidth = (width - (count - 1) * gap) / count
             children = columns(node.children.enumerated().map { index, lane in
                 // A numbered lane duplicates the fork. Keep explicit condition labels and empty lanes.
-                if node.kind == .parallel, lane.kind == .lane, lane.title == "Branche \(index + 1)", !lane.children.isEmpty {
+                if node.kind == .parallel, lane.kind == .lane,
+                   lane.titleKey == "graph.branch" || lane.title == "Branche \(index + 1)" || lane.title == "Branch \(index + 1)",
+                   !lane.children.isEmpty {
                     var column = sequence(lane.children, width: laneWidth)
                     let branch = Branch(index: index + 1, count: node.children.count)
                     for position in column.cards.indices where column.cards[position].branch == nil {
@@ -537,7 +539,7 @@ struct WorkflowCanvas: View {
     private func zoomControls(_ layout: GraphLayout, zoom: CGFloat, viewport: CGSize, proxy: ScrollViewProxy) -> some View {
         let center = CGPoint(x: viewport.width / 2, y: viewport.height / 2)
         let count = layout.cards.filter { $0.node.kind == .agent }.count
-        let title = count > 0 ? "\(count) agent\(count > 1 ? "s" : "")" : "Étapes"
+        let title = count > 0 ? AppLocalization.plural("graph.agentCount", count: count) : AppLocalization.text("Étapes")
         return HStack(spacing: 4) {
             StudioKeyButton { indexOpen.toggle() } label: {
                 HStack(spacing: 6) {
@@ -556,8 +558,8 @@ struct WorkflowCanvas: View {
             }
             .focused($focusedControl, equals: .index)
             .accessibilityFocused($accessibleControl, equals: .index)
-            .help("Retrouver une étape du graphe  ⇧⌘F")
-            .accessibilityLabel("Parcourir les étapes du graphe, \(title)")
+            .localizedHelp("Retrouver une étape du graphe  ⇧⌘F")
+            .accessibilityLabel(AppLocalization.text("graph.browseSteps", params: ["title": title]))
             .feedbackTarget("graph.index")
             Spacer(minLength: 0)
             panning(layout, zoom: zoom, viewport: viewport, proxy: proxy, toolbar: true)
@@ -572,8 +574,8 @@ struct WorkflowCanvas: View {
                 .frame(height: 28)
             }
             .buttonStyle(StudioPlainButton(selected: overview))
-            .help(overview ? "Revenir au zoom de lecture" : "Afficher le graphe entier")
-            .accessibilityLabel("Vue d’ensemble")
+            .help(AppLocalization.text(overview ? "Revenir au zoom de lecture" : "Afficher le graphe entier"))
+            .localizedAccessibilityLabel("Vue d’ensemble")
             .accessibilityAddTraits(overview ? .isSelected : [])
             .feedbackTarget("graph.fit")
             Divider().overlay(Palette.line).frame(height: 14).padding(.horizontal, 3)
@@ -582,8 +584,8 @@ struct WorkflowCanvas: View {
                     Image(systemName: "minus").frame(width: 28, height: 28)
                 }
                 .keyboardShortcut("-", modifiers: .command)
-                .help("Réduire le graphe  ⌘−")
-                .accessibilityLabel("Réduire le graphe")
+                .localizedHelp("Réduire le graphe  ⌘−")
+                .localizedAccessibilityLabel("Réduire le graphe")
                 .feedbackTarget("graph.zoom.out")
                 .disabled(zoom <= minZoom)
                 Button {
@@ -591,19 +593,19 @@ struct WorkflowCanvas: View {
                     overview = false
                     focusRequest += 1
                 } label: {
-                    Text("\(Int((zoom * 100).rounded())) %").monospacedDigit().frame(width: 48, height: 28)
+                    Text(AppLocalization.text("graph.zoomValue", params: ["count": AppLocalization.number(Int((zoom * 100).rounded()))])).monospacedDigit().frame(width: 48, height: 28)
                 }
                 .keyboardShortcut("0", modifiers: .command)
-                .help("Rétablir le zoom de lecture  ⌘0")
-                .accessibilityLabel("Rétablir le zoom de lecture")
-                .accessibilityValue("\(Int((zoom * 100).rounded())) pour cent")
+                .localizedHelp("Rétablir le zoom de lecture  ⌘0")
+                .localizedAccessibilityLabel("Rétablir le zoom de lecture")
+                .accessibilityValue(AppLocalization.text("graph.zoomPercent", params: ["count": AppLocalization.number(Int((zoom * 100).rounded()))]))
                 .feedbackTarget("graph.zoom.reset")
                 Button { zoomSteps += 1 } label: {
                     Image(systemName: "plus").frame(width: 28, height: 28)
                 }
                 .keyboardShortcut("+", modifiers: .command)
-                .help("Agrandir le graphe  ⌘+")
-                .accessibilityLabel("Agrandir le graphe")
+                .localizedHelp("Agrandir le graphe  ⌘+")
+                .localizedAccessibilityLabel("Agrandir le graphe")
                 .feedbackTarget("graph.zoom.in")
                 .disabled(zoom >= maxZoom)
             }
@@ -752,12 +754,15 @@ private struct GraphCard: View, Equatable {
             HStack(spacing: 6) {
                 if progress.running > 0 {
                     WorkSpinner(size: 11)
-                    Text(progress.latest?.headline ?? "Démarre").truncationMode(.middle)
+                    Text(progress.latest?.headline ?? AppLocalization.text("Démarre")).truncationMode(.middle)
                         .foregroundStyle(progress.latest?.blocked == nil ? Palette.sky : Palette.amber)
                         .help(progress.latest?.blocked ?? "")
                 } else if progress.failed > 0 {
                     Image(systemName: "exclamationmark.circle").foregroundStyle(Palette.rose)
-                    Text(progress.calls.count == 1 ? "Échec" : "\(progress.failed) échec\(progress.failed > 1 ? "s" : "") sur \(progress.calls.count)")
+                    Text(progress.calls.count == 1 ? AppLocalization.text("Échec")
+                          : AppLocalization.plural("graph.failedSummary", count: progress.failed, params: [
+                              "total": AppLocalization.number(progress.calls.count),
+                          ]))
                         .foregroundStyle(Palette.rose)
                 } else {
                     Image(systemName: "checkmark.circle").foregroundStyle(Palette.mint)
@@ -765,7 +770,10 @@ private struct GraphCard: View, Equatable {
                 }
                 Spacer(minLength: 4)
                 if progress.calls.count > 1 {
-                    Text("\(progress.done) / \(progress.calls.count)").monospacedDigit().foregroundStyle(Palette.muted).fixedSize()
+                    Text(AppLocalization.text("{done} / {count}", params: [
+                        "done": AppLocalization.number(progress.done),
+                        "count": AppLocalization.number(progress.calls.count),
+                    ])).monospacedDigit().foregroundStyle(Palette.muted).fixedSize()
                 } else if progress.running > 0, let start = progress.latest?.startedAt {
                     ElapsedTime(since: start).foregroundStyle(Palette.muted)
                 } else if let duration = progress.latest?.durationMs {
@@ -782,7 +790,7 @@ private struct GraphCard: View, Equatable {
                     Text(access.title)
                 }
                 Spacer(minLength: 4)
-                Text("L. \(node.line)").monospacedDigit().fixedSize()
+                Text(AppLocalization.text("L. {line}", params: ["line": AppLocalization.number(node.line)])).monospacedDigit().fixedSize()
             }
             .foregroundStyle(Palette.muted)
         }
@@ -917,8 +925,8 @@ private struct GraphIndex: View {
                         return .handled
                     }
                 if !query.isEmpty {
-                    Text("\(items.count)").monospacedDigit().font(.system(size: 11))
-                        .foregroundStyle(Palette.muted).accessibilityLabel("\(items.count) résultats")
+                    Text(AppLocalization.number(items.count)).monospacedDigit().font(.system(size: 11))
+                        .foregroundStyle(Palette.muted).accessibilityLabel(AppLocalization.plural("graph.results", count: items.count))
                 }
                 StudioIconButton(icon: "xmark", label: "Fermer la liste des étapes", action: close)
             }
@@ -952,8 +960,8 @@ private struct GraphIndex: View {
                                     .padding(.horizontal, 8).padding(.vertical, 6).frame(minHeight: 30)
                                 }
                                 .buttonStyle(StudioPlainButton(selected: node.id == cursor))
-                                .help("\(node.indexTitle) · Ligne \(node.line)")
-                                .accessibilityLabel([node.indexTitle, card.branch?.title, "Ligne \(node.line)"].compactMap { $0 }.joined(separator: ", "))
+                                .help(AppLocalization.text("graph.nodeLine", params: ["node": node.indexTitle, "line": AppLocalization.number(node.line)]))
+                                .accessibilityLabel([node.indexTitle, card.branch?.title, AppLocalization.text("runtime.lineNumber", params: ["line": AppLocalization.number(node.line)])].compactMap { $0 }.joined(separator: ", "))
                                 .accessibilityAddTraits(node.id == selection ? .isSelected : [])
                                 .feedbackTarget("graph.index.\(node.id)")
                             }

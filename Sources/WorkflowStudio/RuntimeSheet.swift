@@ -33,7 +33,7 @@ struct RuntimeSheet: View {
     @State private var profiles: HarnessProfiles
     @State private var pane: ConnectionPane
     @State private var issue: ProfileIssue?
-    @State private var failure: String?
+    @State private var failure: StudioError?
 
     init(studio: Studio, initialHarness: Harness = .claude,
          initialConnection: ConnectionSelection = .automatic, initialShowRuntime: Bool = false) {
@@ -59,6 +59,7 @@ struct RuntimeSheet: View {
         .font(.system(size: 13))
         .foregroundStyle(Palette.ink)
         .background(Palette.panel)
+        .environment(\.locale, AppLocalization.locale)
         .onChange(of: profiles) { clearErrors() }
         .onChange(of: settings) { clearErrors() }
     }
@@ -92,7 +93,7 @@ struct RuntimeSheet: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            if let message = issue?.message ?? failure {
+            if let message = issue?.message ?? failure?.displayMessage {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 12)).foregroundStyle(Palette.amber)
                     .lineLimit(3).help(message).textSelection(.enabled)
@@ -136,9 +137,10 @@ struct RuntimeSheet: View {
            !draft.cli.isEmpty || !draft.node.isEmpty {
             pane = .runtime
             issue = nil
-            failure = pathIssue == .missingNode
+            failure = StudioError(pathIssue == .missingNode
                 ? "Corrige le chemin de Node.js pour enregistrer."
-                : "Corrige le chemin de dw pour enregistrer."
+                : "Corrige le chemin de dw pour enregistrer.",
+                key: pathIssue == .missingNode ? "runtimePaths.invalidNode" : "runtimePaths.invalidCLI")
             return
         }
         do {
@@ -152,7 +154,7 @@ struct RuntimeSheet: View {
         } catch let problem as ProfileIssue {
             issue = problem
         } catch {
-            failure = error.localizedDescription
+            failure = StudioError(cause: error)
         }
     }
 }
@@ -189,14 +191,14 @@ struct RuntimePaths: View {
         let custom = !text.wrappedValue.isEmpty
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
-                Text(title).font(.system(size: 13, weight: .semibold))
+                Text(AppLocalization.viewText(title)).font(.system(size: 13, weight: .semibold))
                 if resolved != nil {
-                    Label(custom ? "Personnalisé" : "Détecté", systemImage: "checkmark.circle.fill")
+                    Label(AppLocalization.text(custom ? "Personnalisé" : "Détecté"), systemImage: "checkmark.circle.fill")
                         .font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.mint)
                 }
             }
             HStack(spacing: 8) {
-                TextField(title, text: text, prompt: Text(placeholder))
+                TextField(AppLocalization.viewText(title), text: text, prompt: Text(AppLocalization.viewText(placeholder)))
                     .textFieldStyle(.plain)
                     .focused($focus, equals: field)
                     .font(.system(size: 12, design: .monospaced))
@@ -210,18 +212,18 @@ struct RuntimePaths: View {
                     .help(resolved?.path ?? text.wrappedValue)
                     .feedbackTarget("connections.path.\(field.rawValue)")
                 if custom {
-                    StudioIconButton(icon: "arrow.counterclockwise", label: "Détecter \(title) automatiquement") {
+                    StudioIconButton(icon: "arrow.counterclockwise", label: AppLocalization.text("runtimePaths.detectTitle", params: ["title": AppLocalization.viewText(title)])) {
                         text.wrappedValue = ""
                     }
                     .feedbackTarget("connections.reset.\(field.rawValue)")
                 }
                 Button("Choisir…") {
                     let panel = NSOpenPanel()
-                    panel.title = "Choisir \(title)"
+                    panel.title = AppLocalization.text("runtimePaths.chooseTitle", params: ["title": AppLocalization.viewText(title)])
                     if panel.runModal() == .OK, let url = panel.url { text.wrappedValue = url.path }
                 }
                 .buttonStyle(StudioButton())
-                .accessibilityLabel("Choisir \(title)")
+                .accessibilityLabel(AppLocalization.text("runtimePaths.chooseTitle", params: ["title": AppLocalization.viewText(title)]))
             }
             if let resolved, !custom || resolved.path != text.wrappedValue || text.wrappedValue.count > 64 {
                 Text(resolved.path).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.muted)
@@ -244,7 +246,7 @@ struct ConnectionProbe: View {
     var report: ((ProfileIssue) -> Void)?
 
     private enum Result {
-        case idle, stopped, success(String), empty, failure(StudioError)
+        case idle, stopped, success(String), modelsFound(Int), empty, failure(StudioError)
     }
 
     private struct Status {
@@ -270,11 +272,11 @@ struct ConnectionProbe: View {
                     .frame(width: 28, height: 28).accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text(status.title).font(.system(size: 13, weight: .semibold))
+                Text(AppLocalization.viewText(status.title)).font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(status.tint)
                     .feedbackTarget("connections.check.\(status.id)")
-                Text(status.detail).font(.system(size: 12)).foregroundStyle(Palette.muted)
-                    .lineLimit(3).help(status.detail).textSelection(.enabled)
+                Text(AppLocalization.viewText(status.detail)).font(.system(size: 12)).foregroundStyle(Palette.muted)
+                    .lineLimit(3).help(AppLocalization.viewText(status.detail)).textSelection(.enabled)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if issue != nil {
@@ -291,7 +293,7 @@ struct ConnectionProbe: View {
                 .buttonStyle(StudioButton())
                 .feedbackTarget("connections.stop")
             } else {
-                Button(status.retry ? "Réessayer" : mode == .runtime ? "Tester le moteur" : "Tester l’accès") {
+                Button(AppLocalization.text(status.retry ? "Réessayer" : mode == .runtime ? "Tester le moteur" : "Tester l’accès")) {
                     request = UUID()
                 }
                 .buttonStyle(StudioButton())
@@ -327,6 +329,10 @@ struct ConnectionProbe: View {
             let detail = mode == .runtime ? "dw a analysé le script d’exemple."
                 : "La lecture du catalogue ne garantit pas l’accès à chaque modèle."
             return Status(id: "success", title: title, detail: detail, icon: "checkmark.circle.fill", tint: Palette.mint)
+        case let .modelsFound(count):
+            return Status(id: "success", title: AppLocalization.plural("runtime.modelsFound", count: count),
+                          detail: "La lecture du catalogue ne garantit pas l’accès à chaque modèle.",
+                          icon: "checkmark.circle.fill", tint: Palette.mint)
         case .empty:
             return Status(id: "empty", title: "Catalogue vide",
                           detail: "Aucun modèle renvoyé. Vérifie la connexion ou l’adresse et réessaie.",
@@ -351,7 +357,7 @@ struct ConnectionProbe: View {
                 let key = ModelCatalog.Key(harness: harness, providerID: providerID,
                                            revision: profiles.revision, runtime: runtime.settings)
                 let models = try await ModelCatalog.fetch(key, runtime: runtime, profiles: profiles)
-                outcome = models.isEmpty ? .empty : .success(AppLocalization.plural("runtime.modelsFound", count: models.count))
+                outcome = models.isEmpty ? .empty : .modelsFound(models.count)
             case .runtime:
                 _ = try await runtime.graph(of: #"export const meta = {name:"Test",description:"Test local"}; return true;"#)
                 outcome = .success("Moteur opérationnel")
