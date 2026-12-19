@@ -23,6 +23,15 @@ La capture fonctionne sur macOS avec les outils Swift et les dépendances déjà
 
 Le helper utilise une fenêtre AppKit transparente avec `NSHostingView`. Cette méthode rend les vues défilantes et les contrôles natifs qui disparaissent dans `ImageRenderer`. Il charge l’exemple embarqué dans une bibliothèque temporaire et utilise le harnais de simulation pour le builder et les runs. Le réglage fournisseur de démonstration vit uniquement en mémoire. La capture utilise le rendu hors écran. Vérifie séparément une interaction ou le lancement depuis le Finder si la tâche en dépend.
 
+## Vérifier la traduction anglaise
+
+```sh
+DW_CAPTURE_LANG=en .agents/skills/workflow-app-visual/scripts/capture.sh --screens all --output .build/visual/en
+swift .agents/skills/workflow-app-visual/scripts/ocr.swift .build/visual/en/*.png
+```
+
+`DW_CAPTURE_LANG=fr|en` impose la langue de l’interface aux captures. `ocr.swift` lit le texte réellement dessiné, y compris dans le graphe, et affiche une ligne `capture⇥texte` par ligne reconnue. En anglais, tout texte français restant est un oubli, sauf le contenu de démonstration : noms d’étapes, consignes et réponses des workflows d’exemple, fournisseur « Passerelle de développement ». Les textes d’accessibilité ne sont pas exposés par la capture hors écran : l’OCR ne voit que ce qui est affiché.
+
 ## Rejouer une itération dans le Builder
 
 ```sh

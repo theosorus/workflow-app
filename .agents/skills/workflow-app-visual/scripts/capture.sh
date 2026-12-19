@@ -7,6 +7,7 @@ Usage : capture.sh [--screens LISTE] [--size LARGEURxHAUTEUR] [--output DOSSIER]
 Vues : library, empty, search, welcome, invalid, inspector-closed, graph, script, builder, settings, workflow, launch, builder-models, activity, history, board, harnesses, live, live-graph, live-agent, all
 Par défaut : graph,builder,settings en 1200x780 points
 Destination par défaut : un nouveau dossier dans .build/visual/
+DW_CAPTURE_LANG=fr|en impose la langue de l’interface.
 HELP
 }
 

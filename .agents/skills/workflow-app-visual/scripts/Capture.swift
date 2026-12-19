@@ -22,6 +22,8 @@ struct Capture {
         }
     }
 
+    private static var captureLanguage: AppLocalization.Preference?
+
     private static func capture() async throws {
         let arguments = CommandLine.arguments
         guard arguments.count == 6 else { throw StudioError("Lance la capture avec capture.sh.") }
@@ -46,10 +48,18 @@ struct Capture {
             }
         }
         _ = NSApplication.shared
+        let environment = ProcessInfo.processInfo.environment
+        if let value = environment["DW_CAPTURE_LANG"] {
+            guard let language = AppLocalization.Preference(rawValue: value), language != .system else {
+                throw StudioError("DW_CAPTURE_LANG attend fr ou en.")
+            }
+            captureLanguage = language
+        }
 
         for screen in screens {
             let storage = scratch.appendingPathComponent(screen.rawValue, isDirectory: true)
             let studio = Studio(storage: storage)
+            if let language = captureLanguage { studio.setLanguage(language) }
             if [.harnesses, .live, .liveGraph, .liveAgent, .board].contains(screen) {
                 guard let fixture = ProcessInfo.processInfo.environment["DW_VISUAL_LIVE_FIXTURE"],
                       let script = ProcessInfo.processInfo.environment["DW_VISUAL_DEMO_SCRIPT"] else {
