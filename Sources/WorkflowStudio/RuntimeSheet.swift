@@ -165,7 +165,7 @@ struct RuntimePaths: View {
     @FocusState private var focus: Path?
 
     private enum Path: String {
-        case cli, node
+        case cli, node, traces
     }
 
     var body: some View {
@@ -181,10 +181,57 @@ struct RuntimePaths: View {
                 Text("Laisse les champs vides pour utiliser la détection automatique. Le fichier cli.js nécessite Node.js.")
                     .font(.system(size: 12)).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
+                Divider().overlay(Palette.line)
+                traces
             }
             .padding(20)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// Traces of runs and Builder turns, sent by dw to an OpenTelemetry receiver such as Phoenix.
+    private var traces: some View {
+        let enabled = Binding(get: { settings.tracesEnabled == true }, set: { settings.tracesEnabled = $0 ? true : nil })
+        let endpoint = Binding(get: { settings.tracesEndpoint ?? "" }, set: { settings.tracesEndpoint = $0.isEmpty ? nil : $0 })
+        let url = settings.tracesURL
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 10) {
+                Toggle(isOn: enabled) {
+                    Text("Envoyer les traces").font(.system(size: 13, weight: .semibold))
+                }
+                .toggleStyle(.switch).controlSize(.small).fixedSize()
+                .feedbackTarget("connections.traces.toggle")
+                if enabled.wrappedValue {
+                    TextField(AppLocalization.text("Adresse des traces"), text: endpoint,
+                              prompt: Text(verbatim: RuntimeSettings.defaultTracesEndpoint))
+                        .textFieldStyle(.plain)
+                        .focused($focus, equals: .traces)
+                        .font(.system(size: 12, design: .monospaced))
+                        .padding(.horizontal, 9).frame(height: 32)
+                        .background(Palette.background, in: RoundedRectangle(cornerRadius: 7))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 7)
+                                .strokeBorder(focus == .traces ? Palette.accent : url == nil ? Palette.rose : Palette.line)
+                                .allowsHitTesting(false)
+                        }
+                        .feedbackTarget("connections.traces.endpoint")
+                    Button("Ouvrir les traces") {
+                        if let url { NSWorkspace.shared.open(url) }
+                    }
+                    .buttonStyle(StudioButton())
+                    .disabled(url == nil)
+                    .feedbackTarget("connections.traces.open")
+                }
+            }
+            .frame(minHeight: 32)
+            Text("Chaque run et chaque tour du Builder envoie ses étapes à cette adresse : prompts, réponses, outils et jetons. Phoenix, installé sur ce Mac, les affiche.")
+                .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            if enabled.wrappedValue, url == nil {
+                Text("Indique une adresse http ou https.")
+                    .font(.system(size: 12)).foregroundStyle(Palette.rose)
+            }
+        }
     }
 
     private func path(_ field: Path, text: Binding<String>, title: String, resolved: URL?, placeholder: String) -> some View {

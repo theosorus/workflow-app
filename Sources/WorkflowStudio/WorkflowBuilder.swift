@@ -439,7 +439,9 @@ final class WorkflowBuilder {
             do {
                 let request = makeRequest(await harnesses())
                 let reply = try await withTemporaryFile("conversation.json", contents: try JSONEncoder().encode(request)) { file in
-                    try await runtime.builderTurn(["--request", "@\(file.path)"] + arguments, environment: environment,
+                    // Groups the turns of this conversation in the trace viewer.
+                    try await runtime.builderTurn(["--request", "@\(file.path)"] + arguments,
+                                                  environment: environment.merging(["DW_TRACES_SESSION": conversation.id.uuidString]) { _, session in session },
                                                   harness: author.harness) { event in
                         if let summary = event.summary { progress = summary }
                         if let lookup = event.lookup(root: project), !lookups.contains(lookup) { lookups.append(lookup) }                    }

@@ -1548,7 +1548,12 @@
     "Budget de sortie" : {"localizations":{"fr":{"stringUnit":{"state":"translated","value":"Budget de sortie"}},"en":{"stringUnit":{"state":"translated","value":"Output budget"}}}},
     "jetons" : {"localizations":{"fr":{"stringUnit":{"state":"translated","value":"jetons"}},"en":{"stringUnit":{"state":"translated","value":"tokens"}}}},
     "Auto" : {"localizations":{"fr":{"stringUnit":{"state":"translated","value":"Auto"}},"en":{"stringUnit":{"state":"translated","value":"Auto"}}}},
-    "Journal · {id}" : {"localizations":{"fr":{"stringUnit":{"state":"translated","value":"Journal · {id}"}},"en":{"stringUnit":{"state":"translated","value":"Log · {id}"}}}}
+    "Journal · {id}" : {"localizations":{"fr":{"stringUnit":{"state":"translated","value":"Journal · {id}"}},"en":{"stringUnit":{"state":"translated","value":"Log · {id}"}}}},
+    "Envoyer les traces" : {"localizations":{"fr":{"stringUnit":{"state":"translated","value":"Envoyer les traces"}},"en":{"stringUnit":{"state":"translated","value":"Send traces"}}}},
+    "Chaque run et chaque tour du Builder envoie ses étapes à cette adresse : prompts, réponses, outils et jetons. Phoenix, installé sur ce Mac, les affiche." : {"localizations":{"fr":{"stringUnit":{"state":"translated","value":"Chaque run et chaque tour du Builder envoie ses étapes à cette adresse : prompts, réponses, outils et jetons. Phoenix, installé sur ce Mac, les affiche."}},"en":{"stringUnit":{"state":"translated","value":"Every run and every Builder turn sends its steps to this address: prompts, replies, tools and tokens. Phoenix, installed on this Mac, displays them."}}}},
+    "Adresse des traces" : {"localizations":{"fr":{"stringUnit":{"state":"translated","value":"Adresse des traces"}},"en":{"stringUnit":{"state":"translated","value":"Traces address"}}}},
+    "Ouvrir les traces" : {"localizations":{"fr":{"stringUnit":{"state":"translated","value":"Ouvrir les traces"}},"en":{"stringUnit":{"state":"translated","value":"Open traces"}}}},
+    "Indique une adresse http ou https." : {"localizations":{"fr":{"stringUnit":{"state":"translated","value":"Indique une adresse http ou https."}},"en":{"stringUnit":{"state":"translated","value":"Enter an http or https address."}}}}
   },
   "version" : "1.0"
 }

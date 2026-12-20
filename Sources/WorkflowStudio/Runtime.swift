@@ -40,11 +40,28 @@ struct StudioError: LocalizedError, Equatable {
 }
 
 struct RuntimeSettings: Codable, Hashable {
+    /// Phoenix started on this Mac listens here (OTLP over HTTP and its interface).
+    static let defaultTracesEndpoint = "http://127.0.0.1:6006"
+
     var cli = ""
     var node = ""
+    /// Optional so settings saved by earlier versions still load.
+    var tracesEnabled: Bool? = nil
+    var tracesEndpoint: String? = nil
 
     var normalized: Self {
-        Self(cli: cli.trimmed, node: node.trimmed)
+        let endpoint = tracesEndpoint?.trimmed
+        return Self(cli: cli.trimmed, node: node.trimmed, tracesEnabled: tracesEnabled == true ? true : nil,
+                    tracesEndpoint: endpoint?.isEmpty == false ? endpoint : nil)
+    }
+
+    /// Where dw sends traces (DW_TRACES_ENDPOINT), nil when they are off or the address is unusable.
+    var tracesURL: URL? {
+        guard tracesEnabled == true else { return nil }
+        let text = tracesEndpoint?.trimmed.isEmpty == false ? tracesEndpoint!.trimmed : Self.defaultTracesEndpoint
+        guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              url.host?.isEmpty == false else { return nil }
+        return url
     }
 }
 
@@ -102,6 +119,10 @@ struct RuntimeClient {
         self.language = language
         var environment = ProcessInfo.processInfo.environment
         environment.removeValue(forKey: "DW_LANG")
+        // The Connexions setting decides, not the environment the app was started from.
+        environment.removeValue(forKey: "DW_TRACES_ENDPOINT")
+        environment.removeValue(forKey: "DW_TRACES_SESSION")
+        if let traces = settings.tracesURL { environment["DW_TRACES_ENDPOINT"] = traces.absoluteString }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let paths = [environment["PATH"], "/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin",
                      home + "/.volta/bin", home + "/.asdf/shims", "/usr/bin", "/bin"].compactMap { $0 }

@@ -23,6 +23,7 @@ struct Smoke {
             try checkArchiveRecovery()
             try checkLocalization()
             try await checkRuntimeLanguage()
+            try await checkTracesSettings()
             try await checkWorkflow(runtime)
             try await checkLanguagePersistence(runtime)
             let problems = AppLocalization.catalogProblems()
@@ -276,6 +277,36 @@ struct Smoke {
                           && !lines.contains("system"),
                           "La langue n’est pas transmise correctement à \(arguments.joined(separator: " ")).")
             }
+        }
+    }
+
+    private static func checkTracesSettings() async throws {
+        let legacy = try JSONDecoder().decode(RuntimeSettings.self, from: Data(#"{"cli":"","node":""}"#.utf8))
+        try check(legacy.tracesEnabled == nil && legacy.tracesURL == nil, "Des réglages anciens activent les traces.")
+        try check(RuntimeSettings(tracesEnabled: true).tracesURL?.absoluteString == RuntimeSettings.defaultTracesEndpoint,
+                  "Les traces activées n’utilisent pas l’adresse de Phoenix par défaut.")
+        try check(RuntimeSettings(tracesEnabled: true, tracesEndpoint: "ftp://host").tracesURL == nil,
+                  "Une adresse de traces non http est acceptée.")
+        try check(RuntimeSettings(tracesEnabled: false, tracesEndpoint: "  ").normalized == RuntimeSettings(),
+                  "Des réglages de traces vides ne se normalisent pas.")
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let executable = root.appendingPathComponent("dw-fixture")
+        try Data("""
+        #!/bin/sh
+        printf 'DW_TRACES_ENDPOINT=%s\\n' "${DW_TRACES_ENDPOINT-unset}"
+        """.utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        for (enabled, expected) in [(true, "http://127.0.0.1:7007"), (false, "unset")] {
+            let settings = RuntimeSettings(cli: executable.path, tracesEnabled: enabled, tracesEndpoint: "http://127.0.0.1:7007")
+            let job = try RuntimeClient(settings: settings).start(["runs"])
+            var lines: [String] = []
+            for await record in job.records {
+                if case let .line(data) = record { lines.append(String(decoding: data, as: UTF8.self)) }
+            }
+            try check(lines.first == "DW_TRACES_ENDPOINT=\(expected)", "L’adresse des traces n’est pas transmise à dw comme réglé (\(lines)).")
         }
     }
 

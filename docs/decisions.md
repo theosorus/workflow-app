@@ -117,3 +117,9 @@ Raison : sur le graphe, un clic pendant un run ouvrait l’inspecteur d’éditi
 
 Chaque processus `dw` reçoit `--lang fr|en`, jamais `system`, y compris les appels depuis les réglages. `DW_LANG` est retiré de l’environnement transmis. Les descripteurs publics optionnels `code`, `messageKey`, `params`, `origin`, `locale` et `localizedMessage` sont conservés dans les états et reçus. Leur rendu suit la langue courante de l’app, puis le français, puis le texte d’origine explicitement identifié ; un run en cours n’est ni arrêté ni relancé. Les textes `harness`, `script` et `user` ne sont jamais pseudo-traduits. L’app et le runtime communiquent uniquement par le CLI et les enveloppes JSON/NDJSON versionnées, sans import de code interne.
 
+
+## A24. Traces envoyées à Phoenix, réglées dans Connexions
+
+2026-12-20. Connexions > Moteur local propose « Envoyer les traces » et une adresse, `http://127.0.0.1:6006` par défaut (Phoenix installé sur le Mac). Activé, chaque processus `dw` reçoit `DW_TRACES_ENDPOINT` ; désactivé, la variable est retirée même si l’app l’a héritée. Chaque tour du Builder reçoit aussi `DW_TRACES_SESSION`, l’id de la conversation, pour que Phoenix regroupe ses tours. « Ouvrir les traces » ouvre l’adresse dans le navigateur, depuis le réglage ou la recherche (⌘K). Les réglages restent lisibles par les versions précédentes : les deux champs sont optionnels.
+
+Raison : relire tous les appels, Builder compris, dans un outil fait pour ça. Le runtime produit les traces (D25 du runtime) ; l’app ne fait que choisir l’adresse.

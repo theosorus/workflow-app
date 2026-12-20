@@ -53,6 +53,10 @@ struct StudioSearch: View {
             actions.insert(Result(id: "new", title: "Créer avec le Builder", details: "⌘N", icon: "sparkles",
                                   perform: studio.newBuilder), at: 0)
         }
+        if let traces = studio.library.settings.tracesURL {
+            actions.append(Result(id: "traces", title: "Ouvrir les traces", details: traces.host ?? traces.absoluteString,
+                                  icon: "point.3.connected.trianglepath.dotted", perform: { NSWorkspace.shared.open(traces) }))
+        }
         if studio.selectedFile != nil {
             actions.append(Result(id: "options", title: "Réglages du workflow", details: studio.selectedFile?.title ?? "",
                                   icon: "slider.horizontal.3", perform: studio.showWorkflowSettings))
