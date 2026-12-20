@@ -2,7 +2,7 @@
 set -euo pipefail
 
 project="$(cd "$(dirname "$0")/.." && pwd)"
-source_app="${1:-$project/dist/Dynamic Workflow.app}"
+source_app="${1:-${WORKFLOW_APP_OUTPUT_DIR:-/Applications}/Dynamic Workflow.app}"
 cli="$project/../workflow-runtime/dist/cli.js"
 mkdir -p "$project/.build"
 work="$(mktemp -d "$project/.build/probe.XXXXXX")"

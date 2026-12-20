@@ -24,6 +24,7 @@ struct Smoke {
             try checkLocalization()
             try await checkRuntimeLanguage()
             try await checkTracesSettings()
+            try checkInstalledRuntimeLookup()
             try await checkWorkflow(runtime)
             try await checkLanguagePersistence(runtime)
             let problems = AppLocalization.catalogProblems()
@@ -308,6 +309,27 @@ struct Smoke {
             }
             try check(lines.first == "DW_TRACES_ENDPOINT=\(expected)", "L’adresse des traces n’est pas transmise à dw comme réglé (\(lines)).")
         }
+    }
+
+    private static func checkInstalledRuntimeLookup() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cli = root.appendingPathComponent("project/workflow-runtime/dist/cli.js")
+        let app = root.appendingPathComponent("Applications/Dynamic Workflow.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: cli.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: app.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        try Data("// fixture\n".utf8).write(to: cli)
+        let info: [String: Any] = ["CFBundleIdentifier": "local.dynamic-workflow.smoke-\(UUID().uuidString)",
+                                   RuntimeClient.workspaceKey: root.appendingPathComponent("project").path]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            .write(to: app.appendingPathComponent("Contents/Info.plist"))
+        guard let bundle = Bundle(url: app) else { throw StudioError("Le paquet de test n’a pas pu être ouvert.") }
+
+        let found = RuntimeClient(settings: RuntimeSettings(cli: ""), roots: RuntimeClient.defaultRoots(bundle: bundle, currentDirectory: "/"))
+        try check(found.location?.resolvingSymlinksInPath().path == cli.resolvingSymlinksInPath().path,
+                  "Une app installée hors du projet ne trouve pas le runtime noté à la compilation (\(found.location?.path ?? "aucun")).")
+        try check(RuntimeClient.defaultRoots(bundle: .main, currentDirectory: "/").count == 2,
+                  "Un exécutable sans dossier de projet noté ajoute une racine de recherche.")
     }
 
     private static func checkLanguagePersistence(_ cli: URL) async throws {

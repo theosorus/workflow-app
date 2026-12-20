@@ -4,7 +4,7 @@ set -euo pipefail
 project="$(cd "$(dirname "$0")/.." && pwd)"
 runtime="$project/../workflow-runtime"
 scratch="$project/.build"
-destination="${WORKFLOW_APP_OUTPUT_DIR:-$project/dist}"
+destination="${WORKFLOW_APP_OUTPUT_DIR:-/Applications}"
 
 if [[ -z "${WORKFLOW_SKIP_RUNTIME_BUILD:-}" ]]; then
     if [[ ! -d "$runtime/node_modules" ]]; then
@@ -64,6 +64,8 @@ cat > "$output/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
+# Lets the installed app, away from the project, find workflow-runtime next to it.
+plutil -insert DWWorkspace -string "$(cd "$project/.." && pwd -P)" "$output/Contents/Info.plist"
 plutil -lint "$output/Contents/Info.plist" >/dev/null
 codesign --force --sign - "$output"
 codesign --verify --deep --strict "$output"

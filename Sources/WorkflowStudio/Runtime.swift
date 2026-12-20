@@ -112,8 +112,21 @@ struct RuntimeClient {
     let location: URL?
     private let environment: [String: String]
 
+    /// Info.plist key that build-app.sh fills with the folder holding workflow-runtime,
+    /// so an app installed outside the project, in /Applications, still finds its runtime.
+    static let workspaceKey = "DWWorkspace"
+
+    static func defaultRoots(bundle: Bundle = .main,
+                             currentDirectory: String = FileManager.default.currentDirectoryPath) -> [URL] {
+        var roots = [bundle.bundleURL, URL(fileURLWithPath: currentDirectory)]
+        if let workspace = bundle.object(forInfoDictionaryKey: workspaceKey) as? String, workspace.hasPrefix("/") {
+            roots.append(URL(fileURLWithPath: workspace, isDirectory: true))
+        }
+        return roots
+    }
+
     init(settings: RuntimeSettings, language: AppLocalization.Language = AppLocalization.language,
-         roots: [URL] = [Bundle.main.bundleURL, URL(fileURLWithPath: FileManager.default.currentDirectoryPath)]) {
+         roots: [URL] = RuntimeClient.defaultRoots()) {
         let settings = settings.normalized
         self.settings = settings
         self.language = language
