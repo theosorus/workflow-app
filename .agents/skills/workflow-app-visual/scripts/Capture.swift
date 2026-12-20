@@ -9,7 +9,7 @@ import SwiftUI
 struct Capture {
     enum Screen: String, CaseIterable {
         case library, empty, search, welcome, invalid, inspectorClosed = "inspector-closed"
-        case graph, script, builder, settings, workflow, launch, builderModels = "builder-models", activity, history
+        case graph, script, builder, settings, engine, workflow, launch, builderModels = "builder-models", activity, history
         case board, harnesses, live, liveGraph = "live-graph", liveAgent = "live-agent"
     }
 
@@ -86,6 +86,10 @@ struct Capture {
             case .settings:
                 configureExampleProvider(studio)
                 try await export(RuntimeSheet(studio: studio), size: CGSize(width: 760, height: 530), to: destination)
+            case .engine:
+                // Connexions > Moteur local, traces switched on to show their address.
+                studio.library.settings.tracesEnabled = true
+                try await export(RuntimeSheet(studio: studio, initialShowRuntime: true), size: CGSize(width: 760, height: 530), to: destination)
             case .workflow:
                 let provider = configureExampleProvider(studio)
                 var options = LaunchOptions(directory: studio.storage.path)
@@ -157,7 +161,7 @@ struct Capture {
                 studio.showLibrary()
                 try await wait("les exécutions récentes") { studio.recentRuns.count > 2 }
             }
-        case .graph, .settings, .workflow, .launch, .builderModels:
+        case .graph, .settings, .engine, .workflow, .launch, .builderModels:
             break
         case .script:
             studio.tab = .code

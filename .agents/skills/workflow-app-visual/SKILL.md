@@ -11,7 +11,7 @@ Depuis `workflow-app`, compile les sources de l’app et capture les vues réell
 .agents/skills/workflow-app-visual/scripts/capture.sh --screens graph,builder,settings
 ```
 
-Le helper affiche le chemin de chaque PNG. Ouvre les images obtenues pour examiner le contenu, le cadrage, la lisibilité et les contrôles touchés par la tâche. `--screens` accepte `graph`, `script`, `builder`, `settings`, `workflow`, `builder-models`, `launch`, `activity`, `history`, `board`, `harnesses`, `live`, `live-graph`, `live-agent` ou `all`. Les cinq dernières vues utilisent un workflow à trois harnais et un run arrêté à mi-parcours, rejoués localement par `live-fixture.mjs`. Utilise uniquement les vues utiles au changement. `--size 940x570` vérifie la fenêtre à sa taille minimale. Les réglages gardent la taille de leur feuille native.
+Le helper affiche le chemin de chaque PNG. Ouvre les images obtenues pour examiner le contenu, le cadrage, la lisibilité et les contrôles touchés par la tâche. `--screens` accepte `graph`, `script`, `builder`, `settings`, `engine` (Connexions > Moteur local, traces comprises), `workflow`, `builder-models`, `launch`, `activity`, `history`, `board`, `harnesses`, `live`, `live-graph`, `live-agent` ou `all`. Les cinq dernières vues utilisent un workflow à trois harnais et un run arrêté à mi-parcours, rejoués localement par `live-fixture.mjs`. Utilise uniquement les vues utiles au changement. `--size 940x570` vérifie la fenêtre à sa taille minimale. Les réglages gardent la taille de leur feuille native.
 
 Pour comparer avant et après, capture le même écran aux mêmes dimensions dans deux dossiers distincts avec `--output`. Par défaut chaque invocation crée un dossier sous `.build/visual/`.
 
