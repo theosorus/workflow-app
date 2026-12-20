@@ -5,6 +5,8 @@ struct StudioView: View {
     @State private var scriptSession = ScriptEditorSession()
     @State private var libraryQuery = ""
     @State private var searchAction: (() -> Void)?
+    /// Full screen hides the window controls, so their reserved space is freed.
+    @State private var fullScreen = false
 
     var body: some View {
         let _ = studio.languageRevision
@@ -36,6 +38,8 @@ struct StudioView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             studio.refreshDocument()
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { _ in fullScreen = true }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { _ in fullScreen = false }
         .onChange(of: studio.area == .workflow ? studio.library.selected : nil) {
             revealSelectedFile()
         }
@@ -132,7 +136,7 @@ struct StudioView: View {
             actions
             if studio.running { liveControls }
         }
-        .padding(.leading, 90).padding(.trailing, 12)
+        .padding(.leading, fullScreen ? 18 : 90).padding(.trailing, 12)
         .frame(height: 52)
     }
 
