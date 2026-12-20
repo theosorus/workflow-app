@@ -1,131 +1,131 @@
-# Décisions propres à l'app
+# App-specific decisions
 
-Les décisions transverses (runtime, format, harnais) sont dans le repo `workflow-runtime`, `docs/decisions.md`. Celles-ci les appliquent côté app.
+Cross-cutting decisions (runtime, format, harnesses) are in the `workflow-runtime` repo, `docs/decisions.md`. These apply them on the app side.
 
-## A1. App Mac, en local
+## A1. Mac app, local
 
-2026-12-15. Le client principal est une app Mac qui tourne en local (D12 côté runtime).
+2026-12-15. The main client is a Mac app that runs locally (D12 on the runtime side).
 
-## A2. Cliente du runtime, construite après lui
+## A2. Client of the runtime, built after it
 
-2026-12-15. Repo séparé, construit une fois l'interface publique du runtime disponible. Aucun import de son code interne (D3 côté runtime).
+2026-12-15. Separate repo, built once the runtime's public interface is available. No import of its internal code (D3 on the runtime side).
 
-## A3. Le script JS est la source de vérité
+## A3. The JS script is the source of truth
 
-2026-12-15. L'interface lit et modifie le script ; elle ne garde pas sa propre version d'un workflow (D10 côté runtime).
+2026-12-15. The interface reads and edits the script; it does not keep its own version of a workflow (D10 on the runtime side).
 
-## A4. Priorité au visuel
+## A4. Visuals first
 
-2026-12-15. L'essentiel de l'effort de l'app porte sur la vue graphique des workflows et l'édition des agents depuis cette vue.
+2026-12-15. Most of the app's effort goes into the graphical view of workflows and the editing of agents from that view.
 
-## A5. Première version en SwiftUI
+## A5. First version in SwiftUI
 
-2026-12-16. SwiftUI et Swift Package Manager produisent le bundle macOS local. Le graphe utilise une disposition statique et l’activité des agents passe par les événements NDJSON de `dw`.
+2026-12-16. SwiftUI and Swift Package Manager produce the local macOS bundle. The graph uses a static layout and agent activity goes through the NDJSON events of `dw`.
 
-## A6. Analyse du script par le CLI
+## A6. Script analysis by the CLI
 
-2026-12-16. `dw graph` fournit un graphe statique et les plages des arguments d’agent. L’inspecteur remplace ces plages dans le script. Les expressions de prompt calculées se modifient dans l’onglet Script. L’édition structurelle de JavaScript reste une question ouverte.
+2026-12-16. `dw graph` provides a static graph and the ranges of agent arguments. The inspector replaces these ranges in the script. Computed prompt expressions are edited in the Script tab. Structural editing of JavaScript remains an open question.
 
-## A7. Profils locaux et réglages par workflow
+## A7. Local profiles and per-workflow settings
 
-2026-12-16. L’app conserve les fournisseurs et les règles d’autorisation par harnais. Le Trousseau conserve les clés et les secrets MCP. `dw` reçoit au lancement les profils des harnais sélectionnés. Les arguments et limites peuvent être mémorisés par workflow, et les paramètres de lancement accompagnent la référence locale à un run pour permettre la reprise.
+2026-12-16. The app keeps the providers and the authorization rules per harness. The Keychain keeps the keys and MCP secrets. `dw` receives the profiles of the selected harnesses at launch. Arguments and limits can be remembered per workflow, and the launch parameters travel with the local reference to a run to allow resuming.
 
-## A8. Conversation et proposition du builder
+## A8. Builder conversation and proposal
 
-2026-12-16. Le builder passe par `dw builder`. L’app conserve les conversations, présente la proposition validée en graphe et laisse l’utilisateur choisir de l’appliquer ou de créer un fichier. Le cadrage couvre la taille, les questions de clarification, les entrées paramétrables, l’étape de vérification et la lecture seule.
+2026-12-16. The builder goes through `dw builder`. The app keeps the conversations, presents the validated proposal as a graph and lets the user choose to apply it or to create a file. The framing covers size, clarification questions, parameterizable inputs, the verification step and read-only mode.
 
-## A9. Connexions partagées et politique par workflow
+## A9. Shared connections and per-workflow policy
 
-2026-12-16. Cette décision affine A7. Les clés, endpoints, fournisseurs et définitions de ressources sont partagés dans l’app. Chaque workflow mémorise sa connexion par harnais, les modèles cochés, les permissions, les ressources et le harnais de lancement dans la bibliothèque locale. `dw models` découvre les modèles disponibles pour la connexion sélectionnée. Cocher un modèle autorise son utilisation sans modifier le mode Simulation. Les réglages déjà mémorisés d’un workflow sont migrés au premier chargement.
+2026-12-16. This decision refines A7. Keys, endpoints, providers and resource definitions are shared in the app. Each workflow remembers its connection per harness, the ticked models, the permissions, the resources and the launch harness in the local library. `dw models` discovers the models available for the selected connection. Ticking a model authorizes its use without changing Simulation mode. The settings already remembered for a workflow are migrated on first load.
 
-## A10. Modèle et provenance de la conversation
+## A10. Conversation model and provenance
 
-2026-12-16. Le choix d’auteur appartient à la conversation du Builder. Chaque réponse conserve le harnais et l’identifiant du modèle qui l’a produite. Le modèle d’auteur et les modèles autorisés pour exécuter le workflow ont des réglages distincts.
+2026-12-16. The choice of author belongs to the Builder conversation. Each answer keeps the harness and the identifier of the model that produced it. The author model and the models allowed to run the workflow have separate settings.
 
-## A11. Lancement d’une proposition et réponses au Builder
+## A11. Launching a proposal and answering the Builder
 
-2026-12-16. Le Builder affecte son harnais aux agents dont le script laisse le choix ouvert. À l’enregistrement, il initialise la connexion et le modèle d’exécution quand le workflow n’en a pas encore choisi pour ce harnais. La feuille de lancement affiche ce choix et propose une simulation ponctuelle qui conserve les réglages du workflow. Les clarifications présentent des choix cliquables et acceptent aussi une réponse libre.
+2026-12-16. The Builder assigns its harness to the agents whose script leaves the choice open. On save, it initializes the connection and the run model when the workflow has not yet chosen any for that harness. The launch sheet shows this choice and offers a one-off simulation that keeps the workflow's settings. Clarifications present clickable choices and also accept a free-form answer.
 
-## A12. Tableau, panneau encadré et couleurs d’état
+## A12. Board, framed panel and state colors
 
-2026-12-17. L’interface s’inspire d’Orchestrator, à la demande de l’utilisateur. L’accueil est un tableau avec une carte par workflow, rangée selon son dernier état (en cours, à toi de jouer, prêt à lancer, terminé). Une exécution en cours affiche le même tableau pour ses agents. Les surfaces sont neutres, l’action principale est blanche et une seule couleur désigne un état. Le rouge est réservé à ce qui attend l’utilisateur.
+2026-12-17. The interface is inspired by Orchestrator, at the user's request. The home screen is a board with one card per workflow, sorted by its latest state (running, your turn, ready to run, completed). A running execution shows the same board for its agents. Surfaces are neutral, the main action is white and a single color designates a state. Red is reserved for what is waiting on the user.
 
-## A13. Les harnais se reconnaissent à leur vrai logo
+## A13. Harnesses are recognized by their real logo
 
-2026-12-17. Les cartes d’agents, le graphe, l’inspecteur, l’historique et le lancement utilisent les logos de Claude Code, Codex et OpenCode. Leurs tracés viennent de `@lobehub/icons-static-svg` 1.107.0 (licence MIT) et sont embarqués dans `HarnessLogo.swift`, sans dépendance. La teinte du harnais reste discrète pour laisser la couleur aux états.
+2026-12-17. Agent cards, the graph, the inspector, the history and the launch use the logos of Claude Code, Codex and OpenCode. Their paths come from `@lobehub/icons-static-svg` 1.107.0 (MIT license) and are embedded in `HarnessLogo.swift`, with no dependency. The harness tint stays discreet to leave the color to states.
 
-## A14. Un harnais demandé suffit pour lancer
+## A14. A requested harness is enough to launch
 
-2026-12-17. Cette décision affine A9, A10 et A11.
+2026-12-17. This decision refines A9, A10 and A11.
 
-- Nommer un harnais dans la demande, ou le choisir sur une carte, l’autorise dans le workflow. Le lancement reste un clic explicite.
-- Sans modèle coché, un harnais utilise le modèle réglé dans sa propre configuration. Cocher des modèles restreint le choix. Une connexion avec un endpoint personnalisé demande toujours un modèle, car elle n’a pas de défaut.
-- Une nouvelle conversation reprend le dernier modèle utilisé avec le Builder.
-- Le dossier de travail proposé est celui que la demande mentionne, sinon le dernier projet utilisé.
+- Naming a harness in the request, or choosing it on a card, authorizes it in the workflow. Launching remains an explicit click.
+- With no model ticked, a harness uses the model set in its own configuration. Ticking models restricts the choice. A connection with a custom endpoint still requires a model, because it has no default.
+- A new conversation reuses the last model used with the Builder.
+- The proposed working folder is the one the request mentions, otherwise the last project used.
 
-Raison : « que des harnais Codex » produisait un workflow resté en simulation, sans modèle coché, qui échouait au lancement.
+Reason: "only Codex harnesses" produced a workflow left in simulation, with no model ticked, that failed at launch.
 
-## A15. Suivi sur le graphe et relance ciblée
+## A15. Tracking on the graph and targeted retry
 
-2026-12-17. Les événements de `dw` désignent le nœud du graphe dont vient chaque appel. Le graphe affiche donc l’avancement sur les cartes du script, tant que le script ouvert est celui qui a été lancé. Un agent en échec peut être relancé tel quel ou confié à un autre harnais. Ce choix modifie le script, puis passe par la reprise de `dw`. La case « Garder les réponses des agents en lecture seule » correspond à `--trust-read-only`. Elle est cochée quand la reprise part d’un agent en échec, et décochée depuis l’historique.
+2026-12-17. The `dw` events designate the graph node each call comes from. The graph therefore shows progress on the script's cards, as long as the open script is the one that was launched. A failed agent can be retried as is or handed to another harness. This choice modifies the script, then goes through `dw` resume. The "Garder les réponses des agents en lecture seule" checkbox corresponds to `--trust-read-only`. It is ticked when the resume starts from a failed agent, and unticked from the history.
 
-## A16. Lire les résultats comme des documents
+## A16. Reading results as documents
 
-2026-12-17. Les réponses des agents sont mises en forme (titres, listes, tableaux, code) dans le bilan comme dans les champs d’un résultat structuré. Les champs suivent l’ordre du script. La destination d’un lien est toujours affichée. Les limites de permissions restent visibles après le résultat et dans le détail de chaque agent. Un diff garde ses lignes et ses signes, en couleur.
+2026-12-17. Agent answers are formatted (headings, lists, tables, code) in the summary as well as in the fields of a structured result. Fields follow the script's order. A link's destination is always displayed. Permission limits remain visible after the result and in each agent's detail. A diff keeps its lines and signs, in color.
 
-« Appliquer » dans l’inspecteur d’un agent reporte ses modifications dans le script et enregistre le fichier dans le même geste (commit 7fc43a4). « Enregistrer » ne reste proposé que pour une modification faite ailleurs, par exemple dans l’éditeur JavaScript.
+"Apply" in an agent's inspector carries its changes over to the script and saves the file in the same gesture (commit 7fc43a4). "Save" is only offered for a change made elsewhere, for example in the JavaScript editor.
 
-Les fichiers modifiés précèdent le résultat, avec un accès au Finder. L’app ne liste que les éditions confirmées par l’outil de l’agent. Une commande shell peut modifier d’autres fichiers : la liste ne remplace pas `git diff`. Les copies isolées (`worktree`) qui contiennent des changements sont listées à part, car leur contenu n’est pas dans le dossier de travail.
+Modified files come before the result, with a Finder shortcut. The app lists only the edits confirmed by the agent's tool. A shell command can modify other files: the list does not replace `git diff`. Isolated copies (`worktree`) that contain changes are listed separately, because their content is not in the working folder.
 
-## A17. Le Builder travaille sur un dossier de projet
+## A17. The Builder works on a project folder
 
-2026-12-18. Le Builder reçoit le dossier du projet (`dw builder --cwd`) pour concevoir un workflow adapté. Il voit la carte du projet préparée par le runtime (arborescence, instructions, commandes, état Git) et peut en explorer la structure. Il ne lit pas le code : diagnostiquer revient au workflow. On choisit le dossier dans la demande : menu, dossiers récents avec leur dossier parent, ou glisser-déposer d’un dossier ou d’un de ses fichiers. Chaque réponse indique ce que le Builder a exploré (« Structure explorée »). Un dossier disparu bloque l’envoi avec une explication. Le workflow créé reprend ce dossier comme dossier de travail.
+2026-12-18. The Builder receives the project folder (`dw builder --cwd`) to design a suitable workflow. It sees the project map prepared by the runtime (tree, instructions, commands, Git state) and can explore its structure. It does not read the code: diagnosing is the workflow's job. The folder is chosen in the request: menu, recent folders with their parent folder, or drag-and-drop of a folder or one of its files. Each answer states what the Builder explored ("Structure explorée"). A folder that has disappeared blocks sending, with an explanation. The workflow created takes this folder as its working folder.
 
-Raison : sans le dossier, le Builder concevait le workflow à l’aveugle. Avec la lecture du code, il diagnostiquait à la place du workflow et figeait ses hypothèses dans les consignes.
+Reason: without the folder, the Builder designed the workflow blind. With code reading, it diagnosed in place of the workflow and froze its hypotheses in the instructions.
 
-## A18. Les boutons de harnais imposent une règle vérifiée
+## A18. Harness buttons impose a verified rule
 
-2026-12-18. Un clic sur un logo de harnais dans la demande l’impose au workflow, un second clic le retire. Le choix est mémorisé dans la conversation et envoyé à part du texte (`allowedHarnesses`). Le runtime le donne au Builder, puis vérifie chaque agent du script proposé et fait corriger les écarts. Ta bulle de message indique les harnais imposés. Nommer un harnais dans le texte reste possible pour un rôle précis, mais ce n’est qu’une indication.
+2026-12-18. A click on a harness logo in the request imposes it on the workflow, a second click removes it. The choice is remembered in the conversation and sent separately from the text (`allowedHarnesses`). The runtime gives it to the Builder, then checks every agent of the proposed script and has deviations corrected. Your message bubble indicates the imposed harnesses. Naming a harness in the text remains possible for a specific role, but it is only a hint.
 
-Raison : une phrase ajoutée au texte (« Avec OpenCode : … ») restait une suggestion que le modèle pouvait ignorer, et rien ne vérifiait la proposition.
+Reason: a sentence added to the text ("With OpenCode: ...") remained a suggestion that the model could ignore, and nothing verified the proposal.
 
-## A19. Un modèle refusé se remplace, il ne se reconnecte pas
+## A19. A refused model is replaced, not reconnected
 
-2026-12-18. Quand un fournisseur refuse un modèle (abonnement, accès), l’erreur le dit et ne propose pas de se reconnecter. La relance propose « avec <modèle du workflow> », qui retire le modèle écrit dans les agents en échec puis reprend le run. Les cartes OpenCode montrent le fournisseur (« openrouter · mistral-5-flash »), car le même modèle peut passer par un fournisseur et être refusé par un autre. Le Builder reçoit son propre modèle comme modèle par défaut de son harnais.
+2026-12-18. When a provider refuses a model (subscription, access), the error says so and does not suggest reconnecting. The retry offers "avec <modèle du workflow>", which removes the model written in the failed agents, then resumes the run. OpenCode cards show the provider ("openrouter · mistral-5-flash"), because the same model can go through one provider and be refused by another. The Builder receives its own model as the default model of its harness.
 
-Raison : le Builder avait écrit `mistral/mistral-5-flash` au lieu de `openrouter/mistralai/mistral-5-flash`. L’app conseillait alors de se reconnecter, et la relance refaisait le même appel.
+Reason: the Builder had written `mistral/mistral-5-flash` instead of `openrouter/mistralai/mistral-5-flash`. The app then advised reconnecting, and the retry made the same call again.
 
-## A20. Un worktree hors d’un dépôt Git est signalé avant le lancement
+## A20. A worktree outside a Git repository is flagged before launch
 
-2026-12-18. Si un agent du script travaille dans un worktree (`isolation: "worktree"`) et que le dossier de travail n’est pas dans un dépôt Git, la feuille de lancement le signale avant le run. L’erreur `WORKTREE` d’un agent est expliquée en français, avec quoi faire.
+2026-12-18. If a script agent works in a worktree (`isolation: "worktree"`) and the working folder is not in a Git repository, the launch sheet flags it before the run. An agent's `WORKTREE` error is explained in French, with what to do.
 
-## A21. Les animations ne coûtent rien au fil principal
+## A21. Animations cost the main thread nothing
 
-2026-12-18. L’indicateur « en cours » est animé par Core Animation, dans le serveur d’affichage, et non par une `TimelineView` SwiftUI. Les horloges périodiques partagent la même origine (`Date.wholeSeconds`) : plusieurs chronomètres déclenchent une seule mise à jour par seconde.
+2026-12-18. The "running" indicator is animated by Core Animation, in the display server, and not by a SwiftUI `TimelineView`. Periodic clocks share the same origin (`Date.wholeSeconds`): several timers trigger a single update per second.
 
-Raison : mesuré pendant un run, chaque indicateur faisait recalculer et remettre en page toute la fenêtre dix fois par seconde. L’app occupait un cœur entier (environ 100 % de CPU) tant qu’un run tournait, quel que soit l’écran. Après correction : environ 0,5 %.
+Reason: measured during a run, each indicator made the whole window recompute and re-layout ten times per second. The app used a full core (about 100% CPU) as long as a run was going, whatever the screen. After the fix: about 0.5%.
 
-## A22. Construire et suivre dans deux onglets distincts
+## A22. Build and follow in two separate tabs
 
-2026-12-18. Les onglets du workflow sont, dans l’ordre, Conception, Exécution et Script. Conception sert à éditer le graphe, sans état de run sur les cartes ; pendant un run, un bandeau y mène à Exécution. Exécution montre un encart de suivi (agents terminés sur le total prévu avec ceux en cours, en échec et à venir, durée, jetons d’entrée, de sortie et de cache, coût annoncé par les harnais, budget consommé), puis, au choix mémorisé dans la bibliothèque, le graphe lancé ou le tableau des agents. Sur le graphe, une étape ouvre son agent ou la liste de ses agents dans un panneau ; après le run, ce panneau montre le bilan. Le détail d’un agent a un bouton Retour (Échap) et le bouton de la barre de titre (⌘[) quitte d’abord l’agent avant de quitter le workflow.
+2026-12-18. The workflow tabs are, in order, Design, Run and Script. Design is for editing the graph, with no run state on the cards; during a run, a banner leads to Run. Run shows a tracking strip (agents finished out of the planned total with those running, failed and upcoming, duration, input, output and cache tokens, cost reported by the harnesses, budget consumed), then, depending on the choice remembered in the library, the launched graph or the agent board. On the graph, a step opens its agent or the list of its agents in a panel; after the run, this panel shows the summary. An agent's detail has a Back button (Esc) and the title bar button (⌘[) first leaves the agent before leaving the workflow.
 
-Raison : sur le graphe, un clic pendant un run ouvrait l’inspecteur d’édition au lieu des outils de l’agent, et revenir du détail d’un agent demandait de trouver « Tableau des agents » dans la liste. Comme dans n8n, l’édition et le suivi d’exécution ont chacun leur espace. Le script, moins utilisé au quotidien, passe en dernier.
+Reason: on the graph, a click during a run opened the editing inspector instead of the agent's tools, and coming back from an agent's detail required finding "Tableau des agents" in the list. As in n8n, editing and run tracking each get their own space. The script, less used day to day, comes last.
 
-## A23. Langue de l’interface et descripteurs publics
+## A23. Interface language and public descriptors
 
-2026-12-18. L’app propose français et anglais avec un bouton FR / EN visible. La préférence `system`, `fr` ou `en` est conservée dans `Library.json` ; une archive sans préférence utilise `system`. `system` lit uniquement la première langue préférée du Mac : base `fr` ou `en`, sinon repli `fr`. La bascule est immédiate dans les vues, menus, aides, labels d’accessibilité, nombres, dates et pluriels, sans réécrire les scripts, conversations ou résultats utilisateur.
+2026-12-18. The app offers French and English with a visible FR / EN button. The `system`, `fr` or `en` preference is kept in `Library.json`; an archive without a preference uses `system`. `system` reads only the Mac's first preferred language: base `fr` or `en`, otherwise falls back to `fr`. The switch is immediate in views, menus, help, accessibility labels, numbers, dates and plurals, without rewriting the user's scripts, conversations or results.
 
-Chaque processus `dw` reçoit `--lang fr|en`, jamais `system`, y compris les appels depuis les réglages. `DW_LANG` est retiré de l’environnement transmis. Les descripteurs publics optionnels `code`, `messageKey`, `params`, `origin`, `locale` et `localizedMessage` sont conservés dans les états et reçus. Leur rendu suit la langue courante de l’app, puis le français, puis le texte d’origine explicitement identifié ; un run en cours n’est ni arrêté ni relancé. Les textes `harness`, `script` et `user` ne sont jamais pseudo-traduits. L’app et le runtime communiquent uniquement par le CLI et les enveloppes JSON/NDJSON versionnées, sans import de code interne.
+Each `dw` process receives `--lang fr|en`, never `system`, including calls from the settings. `DW_LANG` is removed from the forwarded environment. The optional public descriptors `code`, `messageKey`, `params`, `origin`, `locale` and `localizedMessage` are kept in states and receipts. Their rendering follows the app's current language, then French, then the explicitly identified original text; a running run is neither stopped nor restarted. The `harness`, `script` and `user` texts are never pseudo-translated. The app and the runtime communicate only through the CLI and the versioned JSON/NDJSON envelopes, with no import of internal code.
 
 
-## A24. Traces envoyées à Phoenix, réglées dans Connexions
+## A24. Traces sent to Phoenix, set in Connections
 
-2026-12-20. Connexions > Moteur local propose « Envoyer les traces » et une adresse, `http://127.0.0.1:6006` par défaut (Phoenix installé sur le Mac). Activé, chaque processus `dw` reçoit `DW_TRACES_ENDPOINT` ; désactivé, la variable est retirée même si l’app l’a héritée. Chaque tour du Builder reçoit aussi `DW_TRACES_SESSION`, l’id de la conversation, pour que Phoenix regroupe ses tours. « Ouvrir les traces » ouvre l’adresse dans le navigateur, depuis le réglage ou la recherche (⌘K). Les réglages restent lisibles par les versions précédentes : les deux champs sont optionnels.
+2026-12-20. Connections > Local engine ("Moteur local") offers "Envoyer les traces" and an address, `http://127.0.0.1:6006` by default (Phoenix installed on the Mac). When enabled, each `dw` process receives `DW_TRACES_ENDPOINT`; when disabled, the variable is removed even if the app inherited it. Each Builder turn also receives `DW_TRACES_SESSION`, the conversation id, so that Phoenix groups its turns. "Ouvrir les traces" opens the address in the browser, from the setting or from search (⌘K). The settings remain readable by earlier versions: both fields are optional.
 
-Raison : relire tous les appels, Builder compris, dans un outil fait pour ça. Le runtime produit les traces (D25 du runtime) ; l’app ne fait que choisir l’adresse.
+Reason: to review all calls, Builder included, in a tool built for that. The runtime produces the traces (runtime D25); the app only chooses the address.
 
-## A25. App installée dans /Applications
+## A25. App installed in /Applications
 
-2026-12-20. `scripts/build-app.sh` installe l’app dans `/Applications` au lieu de `dist/`, par le même échange atomique qu’avant : une version ouverte continue de tourner et le lancement suivant ouvre la nouvelle. `WORKFLOW_APP_OUTPUT_DIR` choisit un autre dossier. Le script note dans `Info.plist` (clé `DWWorkspace`) le dossier qui contient `workflow-runtime`. L’app y cherche `workflow-runtime/dist/cli.js` après son propre emplacement et le dossier courant, avant `dw` dans le PATH. Un chemin choisi dans Connexions reste prioritaire.
+2026-12-20. `scripts/build-app.sh` installs the app in `/Applications` instead of `dist/`, through the same atomic swap as before: an open version keeps running and the next launch opens the new one. `WORKFLOW_APP_OUTPUT_DIR` chooses another folder. The script records in `Info.plist` (key `DWWorkspace`) the folder that contains `workflow-runtime`. The app looks there for `workflow-runtime/dist/cli.js` after its own location and the current folder, before `dw` in the PATH. A path chosen in Connections still takes priority.
 
-Raison : l’utilisateur veut l’app dans son dossier Applications, mise à jour à chaque compilation. Sans le dossier noté, l’app installée hors du projet ne trouvait plus le moteur, car `dw` n’est pas dans le PATH.
+Reason: the user wants the app in their Applications folder, updated at every build. Without the recorded folder, the app installed outside the project could no longer find the engine, because `dw` is not in the PATH.

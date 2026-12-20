@@ -130,16 +130,9 @@ Connections, library, conversations and logs are in `~/Library/Application Suppo
 
 ```sh
 ./scripts/smoke.sh
-./.agents/skills/workflow-app-visual/scripts/feedback.sh
 ```
 
-The integration test covers model discovery, per-workflow policy, the Builder dialogue, simulation and resume. The visual test drives the SwiftUI interface in an offscreen window with simulated data and writes a JSON report with PNGs. An optional `real` suite replays the full journey with the harnesses installed on your machine and spends credits.
-
-The screenshots in this README come from the same tooling, with the interface in English and simulated runs:
-
-```sh
-DW_CAPTURE_LANG=en .agents/skills/workflow-app-visual/scripts/capture.sh --screens all --size 1200x780
-```
+The integration test covers model discovery, per-workflow policy, the Builder dialogue, simulation and resume.
 
 ## Project map
 
@@ -148,6 +141,5 @@ DW_CAPTURE_LANG=en .agents/skills/workflow-app-visual/scripts/capture.sh --scree
 | [`workflow-runtime`](../workflow-runtime) | The engine and the `dw` CLI. The app talks to it only through its public interface: CLI, local API and event stream. |
 | `Sources/WorkflowStudio` | The SwiftUI app. |
 | `scripts/` | Build, install and smoke test scripts. |
-| `.agents/skills/workflow-app-visual` | Screenshot capture and UI journey tests. |
 
-Design notes, written in French: [UX audit](docs/ux-audit.md) · [Interface vision](docs/vision-ui.md) · [Decisions](docs/decisions.md) · [Open questions](docs/open-questions.md)
+Design notes: [Interface vision](docs/vision-ui.md) · [Decisions](docs/decisions.md) · [Open questions](docs/open-questions.md)

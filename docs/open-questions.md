@@ -1,15 +1,15 @@
-# Questions ouvertes côté app
+# Open questions on the app side
 
-Rien ici n'est décidé. Les questions qui touchent aussi le runtime renvoient à `workflow-runtime/docs/open-questions.md`.
+Nothing here is decided. Questions that also affect the runtime point to `workflow-runtime/docs/open-questions.md`.
 
-### QA2. Synchronisation graphe et script
+### QA2. Graph and script synchronization
 
-La première version affiche l’analyse statique du runtime et édite les arguments d’agents (A6). Reste à décider d’une forme canonique et d’une édition structurelle du graphe (runtime Q13 et Q14).
+The first version shows the runtime's static analysis and edits agent arguments (A6). Still to decide: a canonical form and structural editing of the graph (runtime Q13 and Q14).
 
-### QA3. Représenter la partie dynamique
+### QA3. Representing the dynamic part
 
-Le graphe montre l’état réel de chaque carte et, pour une boucle ou un fan-out, le nombre d’appels terminés (A15). Reste à décider comment déplier ces appels dans le graphe, et comment dessiner un `workflow()` imbriqué, dont les appels n’ont pas de carte.
+The graph shows the real state of each card and, for a loop or a fan-out, the number of completed calls (A15). Still to decide: how to expand these calls in the graph, and how to draw a nested `workflow()`, whose calls have no card.
 
-### QA4. Terminal d'un agent
+### QA4. An agent's terminal
 
-La première version utilise le flux structuré (A5). Reste à décider si certains harnais ont besoin d’un terminal interactif. Voir runtime Q18.
+The first version uses the structured stream (A5). Still to decide: whether some harnesses need an interactive terminal. See runtime Q18.

@@ -1,40 +1,40 @@
-# Ce que l'app doit permettre
+# What the app must allow
 
-Source : notes de cadrage du 2026-12-15. Les points "plus tard" ne sont pas dans la première version.
+Source: scoping notes from 2026-12-15. The "later" items are not in the first version.
 
-## Configurer
+## Configure
 
-- Enregistrer dans l’app les connexions, les clés API, les endpoints et les définitions de skills et de serveurs MCP.
-- Découvrir les modèles associés à une connexion. Cocher les modèles autorisés et choisir les harnais, leurs connexions et leurs valeurs par défaut pour chaque workflow.
-- Sélectionner les skills et les serveurs MCP utilisés par workflow. Régler ses permissions et voir dans Activité les écarts propres à chaque harnais.
-- Fixer les arguments et les budgets du workflow.
+- Register in the app the connections, API keys, endpoints and the definitions of skills and MCP servers.
+- Discover the models associated with a connection. Tick the allowed models and choose the harnesses, their connections and their defaults for each workflow.
+- Select the skills and MCP servers used per workflow. Set its permissions and see in Activity the gaps specific to each harness.
+- Set the workflow's arguments and budgets.
 
-## Créer un workflow
+## Create a workflow
 
-- À la main, ou avec le builder : un agent dédié, doté d'un skill d'écriture de workflows, avec le modèle de son choix.
-- Préciser le besoin dès le départ par des cases à cocher, dont "pose-moi des questions pour clarifier le besoin".
-- Choisir la directive de taille : `unrestricted`, `small`, `medium`, `large`.
-- Plus tard : un avis sur la pertinence d'un workflow pour la tâche (decision model).
+- By hand, or with the builder: a dedicated agent, equipped with a workflow-writing skill, with the model of your choice.
+- Specify the need up front with checkboxes, including "ask me questions to clarify the need".
+- Choose the size directive: `unrestricted`, `small`, `medium`, `large`.
+- Later: an opinion on how relevant a workflow is for the task (decision model).
 
-## Visualiser et éditer
+## Visualize and edit
 
-C'est la partie la plus importante de l'app.
+This is the most important part of the app.
 
-- Une fois le script créé, une vue graphique des agents, de leurs interactions, des boucles et des phases.
-- Un clic sur un agent montre tous ses paramètres : prompt, paramètres d'entrée, modèle, harnais, outils autorisés, schema, skills.
-- Ces paramètres se modifient à la volée dans l'interface, et le script JS est mis à jour en conséquence.
+- Once the script is created, a graphical view of the agents, their interactions, loops and phases.
+- A click on an agent shows all its parameters: prompt, input parameters, model, harness, allowed tools, schema, skills.
+- These parameters can be edited on the fly in the interface, and the JS script is updated accordingly.
 
-## Lancer et suivre
+## Run and follow
 
-- Lancer un workflow avec ses `args`.
-- Pendant un run, cliquer sur un agent pour accéder à son terminal (ou à son flux d'activité).
-- Suivre la consommation du budget.
+- Run a workflow with its `args`.
+- During a run, click an agent to reach its terminal (or its activity stream).
+- Follow budget consumption.
 
-## Bibliothèque
+## Library
 
-- Sauvegarder un workflow et retrouver tous ceux qu'on a sauvegardés.
+- Save a workflow and find all the ones you have saved.
 
-## Plus tard
+## Later
 
-- Comparer des workflows.
-- Juges exposés en MCP pour évaluer des workflows sur des critères précis, et boucles qui optimisent une fonction de coût.
+- Compare workflows.
+- Judges exposed over MCP to evaluate workflows on specific criteria, and loops that optimize a cost function.

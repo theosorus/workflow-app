@@ -5,3 +5,10 @@ dist/
 .env
 .env.*
 !.env.example
+
+# Local agent tooling and audits, kept out of the repository
+.agents/
+AGENTS.md
+docs/ux-audit.md
+scripts/local-codex.sh
+scripts/local-codex.mjs
