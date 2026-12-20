@@ -1,64 +1,153 @@
-# Dynamic Workflow pour macOS
+<div align="center">
 
-Application locale en SwiftUI pour créer, éditer et exécuter des workflows JavaScript avec `workflow-runtime`.
+# Dynamic Workflow
 
-## Compiler et ouvrir
+**A native Mac app to design, run and follow multi-agent workflows.**
+See your agents, their loops and their handoffs as a graph, not as a wall of code.
 
-Prérequis macOS 14 ou ultérieur, les outils en ligne de commande Xcode et Node.js 22 ou ultérieur. Garde `workflow-app` et `workflow-runtime` côte à côte.
+![macOS 14+](https://img.shields.io/badge/macOS-14%2B-111?logo=apple&logoColor=white)
+![SwiftUI](https://img.shields.io/badge/SwiftUI-Swift%20Package%20Manager-F05138?logo=swift&logoColor=white)
+![Node 22+](https://img.shields.io/badge/Node.js-22%2B-339933?logo=nodedotjs&logoColor=white)
+![Harnesses](https://img.shields.io/badge/harnesses-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20OpenCode-6e56cf)
+
+<br>
+
+<img src="docs/images/harnesses.png" alt="The Design view: a workflow graph with agents on three harnesses and the agent inspector" width="920">
+
+</div>
+
+<br>
+
+Dynamic Workflow is the desktop client of [`workflow-runtime`](../workflow-runtime). A workflow is a plain JavaScript script that decides which agents run, in what order, in parallel or in a loop. The app turns that script into a living diagram you can read, edit and launch, and it follows every run while it happens.
+
+The script stays the source of truth. Whatever you change in the interface (a prompt, a model, a harness, an agent's tools) is written back to the JavaScript file, and the app never executes a workflow itself: every run goes through the runtime.
+
+## Highlights
+
+- **A graph you can read.** Phases, parallel branches and loops are drawn as they are in the script. Each card shows its harness, its access (read-only or can write) and its line in the file.
+- **Mix harnesses in one workflow.** Claude Code plans, Codex builds, OpenCode tests. Switch an agent's harness with one click, or force the harnesses a whole workflow may use.
+- **A Builder that writes workflows for you.** Describe the job in plain language, answer a few clarifying questions, review the proposed graph, then create the workflow.
+- **Live runs.** Follow agents on a board or in the graph, open any agent to see its messages and tool calls as they stream, and watch tokens, duration and budget.
+- **Failures you can act on.** A failed agent gets a cause and three exits: reconnect, retry, or hand it to another harness. Answers that are still valid are reused.
+- **Permission gaps stay visible.** When a harness cannot enforce a permission, the interface says so instead of hiding it.
+- **Local and private.** Keys and MCP secrets live in the macOS Keychain. Everything else stays in a folder on your Mac.
+- **French and English**, switchable live from the title bar.
+
+## Tour
+
+### Board
+
+Every workflow sorted by its latest state: running, waiting for you, ready, completed. Start from a template or open any script from disk.
+
+<img src="docs/images/board.png" alt="The Board with workflows grouped by state and three starter templates" width="920">
+
+### Design
+
+Click a card to open the inspector: prompt, access, options and the exact JavaScript behind it. Right-click a card to change its harness immediately. Anything computed in the script stays editable in the code.
+
+<img src="docs/images/design.png" alt="The Design view with an agent selected and its prompt open in the inspector" width="920">
+
+### Builder
+
+Ask for a workflow in your own words. Name a harness to impose it on a role or on the whole workflow ("Codex writes, Claude Code reviews"). Pick a project folder and the Builder reads its structure, never its code, and tells you what it explored. Every proposal is checked by the runtime before you see it.
+
+<img src="docs/images/builder.png" alt="The Builder asking a clarifying question next to the current workflow graph" width="920">
+
+### Run
+
+While a workflow runs, the Design tab shows a banner that leads to the Run tab. The summary strip counts finished agents out of the planned total, duration, tokens, cost reported by the harnesses and budget.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/run-graph.png" alt="A running workflow drawn as a graph, each card in its harness colour"></td>
+    <td width="50%"><img src="docs/images/run-board.png" alt="The agent board with upcoming, running, to check and completed columns"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>The running graph</sub></td>
+    <td align="center"><sub>The agent board</sub></td>
+  </tr>
+</table>
+
+Open an agent to read its live stream: what it says, the commands it runs, the files it edits.
+
+<img src="docs/images/run-agent.png" alt="An agent detail view streaming its messages and tool calls" width="920">
+
+## Install
+
+Requirements: macOS 14 or later, the Xcode command line tools and Node.js 22 or later. Keep `workflow-app` and `workflow-runtime` side by side.
 
 ```sh
+git clone git@github.com:theosorus/workflow-runtime.git
+git clone git@github.com:theosorus/workflow-app.git
+cd workflow-app
 ./scripts/build-app.sh
-open "/Applications/Dynamic Workflow.app"
+open "dist/Dynamic Workflow.app"
 ```
 
-Le script installe l’app dans `/Applications` et remplace la version déjà installée, même ouverte : la nouvelle version sert au prochain lancement. `WORKFLOW_APP_OUTPUT_DIR` choisit un autre dossier. Le bundle est signé ad hoc pour un usage local.
+The app looks for `workflow-runtime/dist/cli.js` in the project, then for `dw` in your `PATH`. If you move the bundle, pick the CLI under **Connections > Local runtime**. The bundle is ad hoc signed, for local use.
 
-L’app cherche `workflow-runtime/dist/cli.js` autour d’elle, puis dans le dossier du projet noté à la compilation, puis `dw` dans le PATH. Si tu déplaces le projet, recompile l’app ou sélectionne le CLI sous **Connexions → Moteur local**.
+## Use it
 
-## Langue de l’interface
+### Connect a provider
 
-Le bouton **FR / EN** de la barre de titre bascule immédiatement toute l’interface, y compris les menus, les aides et les messages déjà reçus. Le choix est conservé dans `Library.json`. À la première ouverture, **Système** suit la première langue préférée du Mac : français ou anglais, avec repli sur le français pour toute autre langue. Les scripts, conversations et résultats existants ne sont jamais réécrits.
+By default the app reuses the sessions you already opened in `claude`, `codex` and `opencode`. Open **Connections** (`⌘,`) to register a key, an endpoint or a provider for any of them, or keep the connection the harness already has. Keys and MCP secrets go to the Keychain. The same screen adds the skills and MCP servers your workflows can reuse. [Harness contract and quirks](../workflow-runtime/docs/harness-profiles.md)
 
-Chaque nouvel appel à `dw` reçoit `--lang fr` ou `--lang en`, jamais `system`. Les descripteurs publics `messageKey`, `params`, `origin`, `locale` et `localizedMessage` permettent de réafficher les messages runtime dans la langue courante sans interrompre un run. Le contrat commun est documenté dans `../workflow-runtime/docs/i18n.md` et la décision locale dans [docs/decisions.md](docs/decisions.md).
+### Create a workflow
 
-## Connecter un fournisseur
+1. Click **+ Workflow** (`⌘N`) and describe what your agents should do. The logos under the message show the recognized harnesses; click one to impose it. The runtime checks every proposed agent against that choice.
+2. The button on the left chooses who writes the script. **Scope** sets the size, the clarifications and the constraints.
+3. Review the proposal as a graph or as JavaScript, ask for changes, then click **Create workflow**.
 
-L’app utilise par défaut les sessions déjà ouvertes dans `claude`, `codex` et `opencode`. Ouvre **Connexions** (⌘,) pour enregistrer une clé, un endpoint ou un fournisseur de Claude Code, Codex ou OpenCode. Tu peux aussi utiliser la connexion déjà établie dans le harnais. Les clés et les secrets MCP sont stockés dans le Trousseau. Cet écran sert aussi à ajouter les skills et serveurs MCP réutilisables par les workflows. [Contrat et particularités des harnais](../workflow-runtime/docs/harness-profiles.md)
+**Edit with Builder** starts again from the open script. **Apply to script** adds the proposal to your pending edits and **Save** writes the file.
 
-## Créer un workflow
+### Launch and follow
 
-1. Clique sur **+ Workflow** (⌘N) et décris ce que tes agents doivent faire. Nomme un harnais pour l’imposer à un rôle ou à tout le workflow, par exemple « Codex code, Claude Code relit ». Les logos sous le message montrent les harnais reconnus et en ajoutent un d’un clic.
-2. Le bouton de gauche choisit qui écrit le script. Une nouvelle conversation reprend le dernier choix. **Cadrage** règle la taille, les clarifications et les contraintes.
-3. Examine la proposition dans le graphe ou le JavaScript, demande des changements, puis clique sur **Créer le workflow**.
+1. **Run** (`⌘R`) opens a sheet with the script's harnesses, the working folder, the parameters and the limits. **Simulate** tests the path without any provider. **Switch to real** authorizes the harnesses a script names while the workflow is in simulation.
+2. With no model ticked, each harness uses the model from its own configuration. The **Models** tab restricts the choice.
+3. Three tabs separate building from following: **Design** (`⌘1`), **Run** (`⌘2`) and **Script** (`⌘3`). Click a step or a card for the live detail of an agent, and press `Esc` or `⌘[` to come back. A notification tells you when a run ends while the app is in the background.
 
-Clique sur les **logos de harnais** de la demande pour imposer ceux du workflow : le Builder ne peut utiliser qu’eux, et le runtime le vérifie sur chaque agent proposé.
+### Keyboard
 
-Choisis le **dossier du projet** dans la demande, ou glisses-y un dossier : le Builder s’appuie sur sa structure sans lire le code, et chaque réponse indique ce qu’il a exploré. Le workflow créé travaille dans ce dossier.
+| Shortcut | Action |
+| --- | --- |
+| `⌘N` | New workflow with the Builder |
+| `⇧⌘N` | New script by hand |
+| `⌘O` | Add an existing script |
+| `⌘R` | Run |
+| `⌘1` `⌘2` `⌘3` | Design, Run, Script |
+| `⌘K` | Search everywhere |
+| `⌘,` | Connections |
 
-**Modifier avec le Builder** repart du script ouvert. **Appliquer au script** ajoute alors la proposition aux modifications en cours et **Enregistrer** écrit le fichier.
+### Language
 
-## Lire et ajuster le graphe
+The **FR / EN** button in the title bar switches the whole interface at once, menus, help and messages already received included. **System** follows the first preferred language of your Mac, French or English, and falls back to French. Existing scripts, conversations and results are never rewritten. Each call to `dw` carries an explicit `--lang`, and the public message descriptors let the app redisplay runtime messages in the current language without interrupting a run. See [i18n](../workflow-runtime/docs/i18n.md).
 
-Chaque carte porte le logo de son harnais, son accès et sa ligne dans le script. Un clic ouvre l’inspecteur, où le harnais se change avec les quatre tuiles. Un clic droit sur la carte fait la même chose immédiatement. Les expressions calculées restent éditables dans le code. Toute modification passe par le script.
+### Where your data lives
 
-## Lancer et suivre
+Connections, library, conversations and logs are in `~/Library/Application Support/Dynamic Workflow`. Logs can contain agent inputs and results. Removing a workflow from the board leaves its file on disk.
 
-1. **Lancer** (⌘R) ouvre la feuille avec les harnais du script, le dossier de travail, les paramètres et les limites. Si le script nomme des harnais alors que le workflow est en simulation, **Passer en réel** les autorise. **Simuler** teste le parcours sans fournisseur.
-2. Sans modèle coché, chaque harnais utilise le modèle de sa propre configuration. L’onglet **Modèles** permet de restreindre le choix.
-3. Les onglets séparent la construction du suivi : **Conception** (⌘1) édite le graphe, **Exécution** (⌘2) suit les runs, **Script** (⌘3) montre la source. Pendant un run, un bandeau de Conception mène à Exécution. Exécution commence par un encart (agents terminés sur le total prévu, durée, jetons, coût annoncé par les harnais, budget), puis montre le graphe lancé ou le tableau des agents. Un clic sur une étape ou une carte montre le déroulé de l’agent en direct ; **Retour**, Échap ou ⌘[ y ramènent. Une notification signale la fin si l’app est en arrière-plan.
-4. Si un agent échoue, le bilan donne la cause et propose de se reconnecter, de le relancer ou de le confier à un autre harnais. Les réponses encore valides sont réutilisées.
-
-L’accueil range les workflows selon leur dernier état. Les choix de lancement sont mémorisés par fichier. **⌘⇧N** crée un script à la main, **⌘O** en ajoute un et **⌘K** recherche partout. Retirer un workflow du tableau laisse son fichier sur disque.
-
-Les connexions, la bibliothèque, les conversations et les journaux sont dans `~/Library/Application Support/Dynamic Workflow`. Les journaux peuvent contenir les entrées et résultats des agents.
-
-## Vérifier les parcours
+## Verify
 
 ```sh
 ./scripts/smoke.sh
 ./.agents/skills/workflow-app-visual/scripts/feedback.sh
 ```
 
-Le test d’intégration couvre notamment la découverte des modèles, la politique par workflow, le dialogue, la simulation et la reprise. Le test visuel exécute les actions de l’interface SwiftUI dans une fenêtre hors écran avec des données simulées et produit un rapport JSON et des PNG. La suite facultative `real` rejoue le parcours complet avec les vrais harnais de la machine et consomme des crédits.
+The integration test covers model discovery, per-workflow policy, the Builder dialogue, simulation and resume. The visual test drives the SwiftUI interface in an offscreen window with simulated data and writes a JSON report with PNGs. An optional `real` suite replays the full journey with the harnesses installed on your machine and spends credits.
 
-[Audit UX](docs/ux-audit.md) · [Vision de l’interface](docs/vision-ui.md) · [Décisions](docs/decisions.md) · [Questions ouvertes](docs/open-questions.md)
+The screenshots in this README come from the same tooling, with the interface in English and simulated runs:
+
+```sh
+DW_CAPTURE_LANG=en .agents/skills/workflow-app-visual/scripts/capture.sh --screens all --size 1200x780
+```
+
+## Project map
+
+| | |
+| --- | --- |
+| [`workflow-runtime`](../workflow-runtime) | The engine and the `dw` CLI. The app talks to it only through its public interface: CLI, local API and event stream. |
+| `Sources/WorkflowStudio` | The SwiftUI app. |
+| `scripts/` | Build, install and smoke test scripts. |
+| `.agents/skills/workflow-app-visual` | Screenshot capture and UI journey tests. |
+
+Design notes, written in French: [UX audit](docs/ux-audit.md) · [Interface vision](docs/vision-ui.md) · [Decisions](docs/decisions.md) · [Open questions](docs/open-questions.md)
