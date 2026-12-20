@@ -8,10 +8,12 @@ Prérequis macOS 14 ou ultérieur, les outils en ligne de commande Xcode et Node
 
 ```sh
 ./scripts/build-app.sh
-open "dist/Dynamic Workflow.app"
+open "/Applications/Dynamic Workflow.app"
 ```
 
-L’app cherche `workflow-runtime/dist/cli.js` dans le projet, puis `dw` dans le PATH. Si tu déplaces le bundle, sélectionne le CLI sous **Connexions → Runtime local**. Le bundle est signé ad hoc pour un usage local.
+Le script installe l’app dans `/Applications` et remplace la version déjà installée, même ouverte : la nouvelle version sert au prochain lancement. `WORKFLOW_APP_OUTPUT_DIR` choisit un autre dossier. Le bundle est signé ad hoc pour un usage local.
+
+L’app cherche `workflow-runtime/dist/cli.js` autour d’elle, puis dans le dossier du projet noté à la compilation, puis `dw` dans le PATH. Si tu déplaces le projet, recompile l’app ou sélectionne le CLI sous **Connexions → Moteur local**.
 
 ## Langue de l’interface
 

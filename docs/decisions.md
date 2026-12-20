@@ -123,3 +123,9 @@ Chaque processus `dw` reçoit `--lang fr|en`, jamais `system`, y compris les app
 2026-12-20. Connexions > Moteur local propose « Envoyer les traces » et une adresse, `http://127.0.0.1:6006` par défaut (Phoenix installé sur le Mac). Activé, chaque processus `dw` reçoit `DW_TRACES_ENDPOINT` ; désactivé, la variable est retirée même si l’app l’a héritée. Chaque tour du Builder reçoit aussi `DW_TRACES_SESSION`, l’id de la conversation, pour que Phoenix regroupe ses tours. « Ouvrir les traces » ouvre l’adresse dans le navigateur, depuis le réglage ou la recherche (⌘K). Les réglages restent lisibles par les versions précédentes : les deux champs sont optionnels.
 
 Raison : relire tous les appels, Builder compris, dans un outil fait pour ça. Le runtime produit les traces (D25 du runtime) ; l’app ne fait que choisir l’adresse.
+
+## A25. App installée dans /Applications
+
+2026-12-20. `scripts/build-app.sh` installe l’app dans `/Applications` au lieu de `dist/`, par le même échange atomique qu’avant : une version ouverte continue de tourner et le lancement suivant ouvre la nouvelle. `WORKFLOW_APP_OUTPUT_DIR` choisit un autre dossier. Le script note dans `Info.plist` (clé `DWWorkspace`) le dossier qui contient `workflow-runtime`. L’app y cherche `workflow-runtime/dist/cli.js` après son propre emplacement et le dossier courant, avant `dw` dans le PATH. Un chemin choisi dans Connexions reste prioritaire.
+
+Raison : l’utilisateur veut l’app dans son dossier Applications, mise à jour à chaque compilation. Sans le dossier noté, l’app installée hors du projet ne trouvait plus le moteur, car `dw` n’est pas dans le PATH.
